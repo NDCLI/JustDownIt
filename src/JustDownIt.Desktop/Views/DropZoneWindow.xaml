@@ -1,0 +1,25 @@
+<Window x:Class="JustDownIt.Desktop.Views.DropZoneWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Drop Zone"
+        Width="96"
+        Height="96"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True">
+    <Border CornerRadius="48"
+            Background="#E61A202C"
+            BorderBrush="#3B82F6"
+            BorderThickness="2"
+            Padding="8"
+            MouseLeftButtonDown="OnBorderMouseLeftButtonDown">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock Text="↓" FontSize="24" FontWeight="Bold" Foreground="#60A5FA" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding StatusText}" FontSize="10" Foreground="#F3F4F6" TextAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+    </Border>
+</Window>

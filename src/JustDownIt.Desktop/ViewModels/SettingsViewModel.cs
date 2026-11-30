@@ -1,0 +1,138 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Engine;
+using JustDownIt.Core.Models;
+using JustDownIt.Desktop.Services;
+
+namespace JustDownIt.Desktop.ViewModels;
+
+public sealed partial class SettingsViewModel : ObservableObject
+{
+    private readonly PortableSettings _settings;
+    private readonly PortableSettingsStore _settingsStore;
+    private readonly IBandwidthLimiter _bandwidthLimiter;
+    private readonly ThemeManagerService _themeManager;
+    private readonly IStartupRegistryService _startupRegistry;
+    private readonly IClipboardMonitorService _clipboardMonitor;
+
+    [ObservableProperty]
+    private string _defaultDownloadDirectory = string.Empty;
+
+    [ObservableProperty]
+    private int _defaultMaxConnections = 8;
+
+    [ObservableProperty]
+    private long _globalSpeedLimitKbps;
+
+    [ObservableProperty]
+    private string _selectedTheme = "Dark";
+
+    [ObservableProperty]
+    private string _accentColorHex = "#2563EB";
+
+    [ObservableProperty]
+    private bool _enableMiniWidget = true;
+
+    [ObservableProperty]
+    private bool _enableDropZone;
+
+    [ObservableProperty]
+    private bool _enableClipboardMonitor = true;
+
+    [ObservableProperty]
+    private bool _enableToastNotifications = true;
+
+    [ObservableProperty]
+    private bool _minimizeToTrayOnClose = true;
+
+    [ObservableProperty]
+    private bool _startWithWindows;
+
+    public SettingsViewModel(
+        PortableSettings settings,
+        PortableSettingsStore settingsStore,
+        IBandwidthLimiter bandwidthLimiter,
+        ThemeManagerService themeManager,
+        IStartupRegistryService startupRegistry,
+        IClipboardMonitorService clipboardMonitor)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
+        _bandwidthLimiter = bandwidthLimiter ?? throw new ArgumentNullException(nameof(bandwidthLimiter));
+        _themeManager = themeManager ?? throw new ArgumentNullException(nameof(themeManager));
+        _startupRegistry = startupRegistry ?? throw new ArgumentNullException(nameof(startupRegistry));
+        _clipboardMonitor = clipboardMonitor ?? throw new ArgumentNullException(nameof(clipboardMonitor));
+
+        LoadFromSettings();
+    }
+
+    public IReadOnlyList<string> AvailableThemes { get; } = ["Dark", "Light"];
+
+    public event EventHandler<bool>? CloseRequested;
+
+    public void LoadFromSettings()
+    {
+        DefaultDownloadDirectory = _settings.DefaultDownloadDirectory;
+        DefaultMaxConnections = _settings.DefaultMaxConnections;
+        GlobalSpeedLimitKbps = _settings.GlobalSpeedLimitBps / 1024L;
+        SelectedTheme = _settings.Theme;
+        AccentColorHex = _settings.AccentColorHex;
+        EnableMiniWidget = _settings.EnableMiniWidget;
+        EnableDropZone = _settings.EnableDropZone;
+        EnableClipboardMonitor = _settings.EnableClipboardMonitor;
+        EnableToastNotifications = _settings.EnableToastNotifications;
+        MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
+        StartWithWindows = _settings.StartWithWindows;
+    }
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        var previousStartup = _settings.StartWithWindows;
+
+        _settings.DefaultDownloadDirectory = string.IsNullOrWhiteSpace(DefaultDownloadDirectory)
+            ? _settings.DefaultDownloadDirectory
+            : DefaultDownloadDirectory.Trim();
+        _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 32);
+        _settings.GlobalSpeedLimitBps = Math.Max(0, GlobalSpeedLimitKbps) * 1024L;
+        _settings.Theme = SelectedTheme;
+        _settings.AccentColorHex = string.IsNullOrWhiteSpace(AccentColorHex) ? "#2563EB" : AccentColorHex.Trim();
+        _settings.EnableMiniWidget = EnableMiniWidget;
+        _settings.EnableDropZone = EnableDropZone;
+        _settings.EnableClipboardMonitor = EnableClipboardMonitor;
+        _settings.EnableToastNotifications = EnableToastNotifications;
+        _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+        _settings.StartWithWindows = StartWithWindows;
+
+        _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
+        _themeManager.ApplyTheme(_settings.Theme, _settings.AccentColorHex);
+
+        if (EnableClipboardMonitor)
+        {
+            _clipboardMonitor.Start();
+        }
+        else
+        {
+            _clipboardMonitor.Stop();
+        }
+
+        if (previousStartup != StartWithWindows)
+        {
+            var exePath = Environment.ProcessPath ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                _startupRegistry.SetEnabled(StartWithWindows, exePath);
+            }
+        }
+
+        await _settingsStore.SaveAsync(_settings).ConfigureAwait(false);
+        CloseRequested?.Invoke(this, true);
+    }
+
+    [RelayCommand]
+    private void Cancel()
+    {
+        CloseRequested?.Invoke(this, false);
+    }
+}

@@ -1,0 +1,116 @@
+<Window x:Class="JustDownIt.Desktop.Views.TaskbarMiniWidgetWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="JustDownIt Widget"
+        Width="204"
+        Height="38"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize">
+    <Grid>
+        <Border CornerRadius="8"
+                Background="#EC161920"
+                BorderBrush="#334155"
+                BorderThickness="1"
+                Padding="8,4"
+                Cursor="Hand"
+                MouseLeftButtonUp="OnWidgetClicked">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="4" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" LastChildFill="True">
+                    <Border DockPanel.Dock="Left"
+                            Background="#1D4ED8"
+                            CornerRadius="4"
+                            Padding="5,1"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ActiveCount}" Foreground="White" FontSize="11" FontWeight="Bold" />
+                    </Border>
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding PowerModeLabel}"
+                               Foreground="#94A3B8"
+                               FontSize="10"
+                               VerticalAlignment="Center"
+                               Margin="6,0,0,0" />
+                    <TextBlock Text="{Binding AggregateSpeedDisplay}"
+                               Foreground="#F8FAFC"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+
+                <ProgressBar Grid.Row="1"
+                             Minimum="0"
+                             Maximum="100"
+                             Value="{Binding AggregateProgressPercent, Mode=OneWay}"
+                             Height="3"
+                             Background="#1E293B"
+                             Foreground="#3B82F6"
+                             BorderThickness="0" />
+            </Grid>
+        </Border>
+
+        <Popup IsOpen="{Binding IsFlyoutOpen, Mode=TwoWay}"
+               StaysOpen="False"
+               Placement="Top"
+               AllowsTransparency="True">
+            <Border Width="290"
+                    MaxHeight="280"
+                    Background="#161920"
+                    BorderBrush="#334155"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right"
+                                Content="Open App"
+                                Command="{Binding OpenMainWindowCommand}"
+                                Padding="8,3"
+                                FontSize="11" />
+                        <TextBlock Text="Active Downloads"
+                                   Foreground="#F8FAFC"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding ActiveTasks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#1E2430" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding Filename}" Foreground="#F1F5F9" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SpeedDisplay}" Foreground="#94A3B8" FontSize="10" />
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="4" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="⏯"
+                                                    VerticalAlignment="Center"
+                                                    Padding="8,4"
+                                                    Command="{Binding DataContext.PauseOrResumeTaskCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</Window>

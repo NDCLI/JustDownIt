@@ -1,0 +1,68 @@
+using CommunityToolkit.WinUI.Notifications;
+using JustDownIt.Core.Models;
+using Microsoft.Extensions.Logging;
+
+namespace JustDownIt.Desktop.Services;
+
+public interface INotificationService
+{
+    void ShowDownloadCompleted(string filename, string finalPath);
+    void ShowDownloadFailed(string filename, string errorMessage);
+}
+
+public sealed class ToastNotificationService : INotificationService
+{
+    private readonly PortableSettings _settings;
+    private readonly ILogger<ToastNotificationService> _logger;
+    private readonly Action<string, string>? _fallbackNotifier;
+
+    public ToastNotificationService(
+        PortableSettings settings,
+        ILogger<ToastNotificationService> logger,
+        Action<string, string>? fallbackNotifier = null)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _fallbackNotifier = fallbackNotifier;
+    }
+
+    public void ShowDownloadCompleted(string filename, string finalPath)
+    {
+        if (!_settings.EnableToastNotifications)
+        {
+            return;
+        }
+
+        TryShowToast("Download Complete", $"{filename} saved to {finalPath}");
+    }
+
+    public void ShowDownloadFailed(string filename, string errorMessage)
+    {
+        if (!_settings.EnableToastNotifications)
+        {
+            return;
+        }
+
+        TryShowToast("Download Failed", $"{filename}: {errorMessage}");
+    }
+
+    private void TryShowToast(string title, string body)
+    {
+        try
+        {
+            new ToastContentBuilder()
+                .AddText(title)
+                .AddText(body)
+                .Show();
+        }
+        catch (Exception ex)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(ex, "WinRT Toast failed; invoking fallback notifier.");
+            }
+
+            _fallbackNotifier?.Invoke(title, body);
+        }
+    }
+}

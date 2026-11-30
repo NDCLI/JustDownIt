@@ -3,12 +3,205 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="JustDownIt"
-                 Width="1120"
-                 Height="700"
-                 WindowStartupLocation="CenterScreen">
+                 Width="1180"
+                 Height="740"
+                 MinWidth="920"
+                 MinHeight="560"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True">
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo ProgressState="{Binding TaskbarProgressState}"
+                         ProgressValue="{Binding TaskbarProgressValue}" />
+    </Window.TaskbarItemInfo>
+
     <Grid>
-        <ui:TextBlock HorizontalAlignment="Center"
-                      VerticalAlignment="Center"
-                      Text="JustDownIt — Phase 0 Scaffold" />
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="JustDownIt" Grid.Row="0" />
+
+        <!-- Top Action Bar -->
+        <Border Grid.Row="1" Padding="12,8" BorderBrush="#262C36" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <ui:Button Content="Add URL" Appearance="Primary" Command="{Binding AddUrlCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="Start" Command="{Binding StartSelectedCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Pause" Command="{Binding PauseSelectedCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Stop All" Command="{Binding StopAllCommand}" Margin="0,0,12,0" />
+                    <ToggleButton Content="Mini-Widget" IsChecked="{Binding IsMiniWidgetVisible, Mode=OneWay}" Command="{Binding ToggleMiniWidgetCommand}" Margin="0,0,6,0" Padding="10,6" />
+                    <ToggleButton Content="Drop Zone" IsChecked="{Binding IsDropZoneVisible, Mode=OneWay}" Command="{Binding ToggleDropZoneCommand}" Margin="0,0,6,0" Padding="10,6" />
+                    <ui:Button Content="Settings" Command="{Binding OpenSettingsCommand}" />
+                </StackPanel>
+
+                <ui:TextBox DockPanel.Dock="Right"
+                            Width="260"
+                            PlaceholderText="Search filename or URL..."
+                            Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
+        </Border>
+
+        <!-- Main Workspace -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Sidebar -->
+            <Border Grid.Column="0" Padding="12" BorderBrush="#262C36" BorderThickness="0,0,1,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="STATUS" FontSize="11" FontWeight="Bold" Opacity="0.65" Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding StatusFilters}"
+                                 SelectedItem="{Binding SelectedStatusFilter}"
+                                 BorderThickness="0"
+                                 Background="Transparent"
+                                 Margin="0,0,0,14" />
+
+                        <TextBlock Text="CATEGORIES" FontSize="11" FontWeight="Bold" Opacity="0.65" Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding CategoryFilters}"
+                                 SelectedItem="{Binding SelectedCategoryFilter}"
+                                 BorderThickness="0"
+                                 Background="Transparent"
+                                 Margin="0,0,0,14" />
+
+                        <TextBlock Text="QUEUES" FontSize="11" FontWeight="Bold" Opacity="0.65" Margin="0,0,0,6" />
+                        <ComboBox ItemsSource="{Binding Queues}"
+                                  DisplayMemberPath="Name"
+                                  SelectedValuePath="Id"
+                                  SelectedValue="{Binding SelectedQueueFilter}"
+                                  Margin="0,0,0,8" />
+                        <ui:Button Content="Show All Queues"
+                                   Command="{Binding ToggleInspectorCommand}"
+                                   Visibility="Collapsed" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- Center Data Grid + Collapsible Inspector -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <DataGrid Grid.Row="0"
+                          ItemsSource="{Binding FilteredDownloads}"
+                          SelectedItem="{Binding SelectedDownload}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          SelectionMode="Single"
+                          GridLinesVisibility="Horizontal"
+                          HeadersVisibility="Column"
+                          BorderThickness="0">
+                    <DataGrid.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Start / Resume" Command="{Binding PlacementTarget.DataContext.StartSelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Pause" Command="{Binding PlacementTarget.DataContext.PauseSelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
+                            <MenuItem Header="Open File" Command="{Binding PlacementTarget.DataContext.OpenSelectedFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Open Containing Folder" Command="{Binding PlacementTarget.DataContext.OpenSelectedFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Task Details / Refresh Link" Command="{Binding PlacementTarget.DataContext.OpenTaskDetailsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
+                            <MenuItem Header="Remove from List" Command="{Binding PlacementTarget.DataContext.RemoveSelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="Delete with File" Command="{Binding PlacementTarget.DataContext.DeleteSelectedWithFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
+
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Filename" Binding="{Binding Filename}" Width="2*" />
+                        <DataGridTextColumn Header="Size" Binding="{Binding SizeDisplay}" Width="140" />
+                        <DataGridTemplateColumn Header="Progress" Width="150">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid VerticalAlignment="Center" Margin="4,0">
+                                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="14" />
+                                        <TextBlock Text="{Binding ProgressPercent, StringFormat='{}{0:0.0}%'}"
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Speed" Binding="{Binding SpeedDisplay}" Width="95" />
+                        <DataGridTextColumn Header="ETA" Binding="{Binding EtaDisplay}" Width="75" />
+                        <DataGridTextColumn Header="Conn" Binding="{Binding ActiveConnections}" Width="55" />
+                        <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="105" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- Collapsible Bottom Inspector -->
+                <Expander Grid.Row="1"
+                          Header="Live Inspector (Speed Graph · Chunk Map · Logs)"
+                          IsExpanded="{Binding IsInspectorExpanded}"
+                          BorderBrush="#262C36"
+                          BorderThickness="0,1,0,0">
+                    <TabControl Height="150" Margin="8,4,8,8">
+                        <TabItem Header="Live Speed &amp; Chunk Map">
+                            <Grid Margin="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="340" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0" Background="#12161E" CornerRadius="6" Padding="8" Margin="0,0,12,0">
+                                    <Canvas Width="320" Height="72" ClipToBounds="True">
+                                        <Polyline Points="{Binding SpeedGraphPoints}"
+                                                  Stroke="#3B82F6"
+                                                  StrokeThickness="2" />
+                                    </Canvas>
+                                </Border>
+
+                                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding SelectedDownload.Chunks}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <UniformGrid Columns="8" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Margin="2" Padding="4" CornerRadius="4" Background="#1A202C">
+                                                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding ProgressRatio, Mode=OneWay}" Height="8"
+                                                                 Foreground="{Binding State, Converter={StaticResource ChunkStateToBrushConverter}}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="Connection Logs">
+                            <ListBox ItemsSource="{Binding SelectedItemLogs}" Margin="4">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock FontFamily="Consolas" FontSize="11">
+                                            <Run Text="{Binding Timestamp, StringFormat='[{0:HH:mm:ss}] '}" />
+                                            <Run Text="{Binding Level}" FontWeight="Bold" />
+                                            <Run Text=": " />
+                                            <Run Text="{Binding Message}" />
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </TabItem>
+                    </TabControl>
+                </Expander>
+            </Grid>
+        </Grid>
+
+        <!-- Bottom Status Bar -->
+        <Border Grid.Row="3" Padding="12,6" BorderBrush="#262C36" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding PowerProfileBadge}" FontSize="12" Opacity="0.8" />
+                <TextBlock Text="{Binding AggregateSpeedDisplay, StringFormat='Total Speed: {0}'}" FontSize="12" FontWeight="SemiBold" />
+            </DockPanel>
+        </Border>
     </Grid>
 </ui:FluentWindow>

@@ -1,7 +1,214 @@
+using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
+using JustDownIt.Core;
+using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Engine;
+using JustDownIt.Core.Models;
+using JustDownIt.Data;
+using JustDownIt.Desktop.Services;
+using JustDownIt.Desktop.ViewModels;
+using JustDownIt.Desktop.Views;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Serilog;
+using Wpf.Ui.Tray.Controls;
 
 namespace JustDownIt.Desktop;
 
-public partial class App : Application
+public partial class App : Application, IDisposable
 {
+    private ServiceProvider? _serviceProvider;
+    private NotifyIcon? _trayIcon;
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var baseDir = AppPaths.GetBaseDirectory();
+        var logsDir = AppPaths.GetLogsDirectory(baseDir);
+        System.IO.Directory.CreateDirectory(logsDir);
+
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.File(
+                System.IO.Path.Combine(logsDir, "justdownit-.log"),
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: 7,
+                formatProvider: CultureInfo.InvariantCulture)
+            .CreateLogger();
+
+        var settingsStore = new PortableSettingsStore(AppPaths.GetConfigFilePath(baseDir));
+        var settings = await settingsStore.LoadAsync();
+
+        var services = new ServiceCollection();
+        services.AddLogging(builder =>
+        {
+            builder.ClearProviders();
+            builder.AddSerilog(Log.Logger, dispose: true);
+        });
+
+        services.AddSingleton(settingsStore);
+        services.AddJustDownItCore(settings);
+        services.AddJustDownItData(AppPaths.GetDatabaseFilePath(baseDir));
+
+        // Desktop services
+        services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
+        services.AddSingleton<ThemeManagerService>();
+        services.AddSingleton<INotificationService, ToastNotificationService>();
+        services.AddSingleton<IStartupRegistryService, StartupRegistryService>();
+        services.AddSingleton<IWindowNavigator, WindowNavigator>();
+
+        // ViewModels
+        services.AddSingleton<MiniWidgetViewModel>();
+        services.AddSingleton<MainViewModel>();
+        services.AddTransient<AddDownloadViewModel>();
+        services.AddTransient<SettingsViewModel>();
+        services.AddTransient<TaskDetailsViewModel>();
+        services.AddTransient<DropZoneViewModel>();
+
+        // Views
+        services.AddSingleton<MainWindow>();
+        services.AddSingleton<TaskbarMiniWidgetWindow>();
+        services.AddSingleton<DropZoneWindow>();
+
+        _serviceProvider = services.BuildServiceProvider();
+
+        var migrator = _serviceProvider.GetRequiredService<DatabaseMigrator>();
+        await migrator.MigrateAsync();
+
+        var engine = _serviceProvider.GetRequiredService<IDownloadEngine>();
+        await engine.InitializeAsync();
+
+        var themeManager = _serviceProvider.GetRequiredService<ThemeManagerService>();
+        themeManager.ApplyTheme(settings.Theme, settings.AccentColorHex);
+
+        var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
+        MainWindow = mainWindow;
+
+        var navigator = _serviceProvider.GetRequiredService<IWindowNavigator>();
+        var mainVm = _serviceProvider.GetRequiredService<MainViewModel>();
+        var ecoPower = _serviceProvider.GetRequiredService<IEcoPowerService>();
+        var clipboard = _serviceProvider.GetRequiredService<IClipboardMonitorService>();
+
+        if (settings.EnableClipboardMonitor)
+        {
+            clipboard.Start();
+        }
+
+        SetupSystemTray(navigator, mainVm);
+
+        if (settings.EnableMiniWidget)
+        {
+            navigator.SetMiniWidgetVisible(true);
+        }
+
+        if (settings.EnableDropZone)
+        {
+            navigator.SetDropZoneVisible(true);
+        }
+
+        var startMinimized = e.Args.Any(static a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
+        if (startMinimized)
+        {
+            ecoPower.SetBackgroundMode(true);
+        }
+        else
+        {
+            mainWindow.Show();
+        }
+    }
+
+    private void SetupSystemTray(IWindowNavigator navigator, MainViewModel mainVm)
+    {
+        var menu = new ContextMenu();
+
+        var openItem = new System.Windows.Controls.MenuItem { Header = "Open JustDownIt" };
+        openItem.Click += (_, _) => navigator.ShowMainWindow();
+
+        var addItem = new System.Windows.Controls.MenuItem { Header = "Add Download..." };
+        addItem.Click += (_, _) => navigator.ShowAddDownloadDialog();
+
+        var pauseAllItem = new System.Windows.Controls.MenuItem { Header = "Pause All" };
+        pauseAllItem.Click += (_, _) => mainVm.StopAllCommand.Execute(null);
+
+        var widgetItem = new System.Windows.Controls.MenuItem { Header = "Toggle Mini-Widget" };
+        widgetItem.Click += (_, _) => mainVm.ToggleMiniWidgetCommand.Execute(null);
+
+        var dropZoneItem = new System.Windows.Controls.MenuItem { Header = "Toggle Drop Zone" };
+        dropZoneItem.Click += (_, _) => mainVm.ToggleDropZoneCommand.Execute(null);
+
+        var exitItem = new System.Windows.Controls.MenuItem { Header = "Exit" };
+        exitItem.Click += (_, _) => ShutdownApplication();
+
+        menu.Items.Add(openItem);
+        menu.Items.Add(addItem);
+        menu.Items.Add(pauseAllItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(widgetItem);
+        menu.Items.Add(dropZoneItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(exitItem);
+
+        _trayIcon = new NotifyIcon
+        {
+            TooltipText = "JustDownIt",
+            MenuOnRightClick = true,
+            FocusOnLeftClick = true,
+            Menu = menu
+        };
+
+#pragma warning disable CS8622
+        _trayIcon.LeftDoubleClick += (s, args) => navigator.ShowMainWindow();
+#pragma warning restore CS8622
+        _trayIcon.Register();
+    }
+
+    public void Dispose()
+    {
+        _trayIcon?.Dispose();
+        _trayIcon = null;
+        _serviceProvider?.Dispose();
+        _serviceProvider = null;
+        GC.SuppressFinalize(this);
+    }
+
+    private void ShutdownApplication()
+    {
+        if (MainWindow is MainWindow main)
+        {
+            main.ForceCloseForShutdown();
+        }
+
+        Shutdown();
+    }
+
+    protected override async void OnExit(ExitEventArgs e)
+    {
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Unregister();
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+
+        if (_serviceProvider is not null)
+        {
+            if (_serviceProvider.GetService<IClipboardMonitorService>() is { } clipboard)
+            {
+                clipboard.Dispose();
+            }
+
+            if (_serviceProvider.GetService<IDownloadEngine>() is { } engine)
+            {
+                await engine.DisposeAsync();
+            }
+
+            await _serviceProvider.DisposeAsync();
+            _serviceProvider = null;
+        }
+
+        await Log.CloseAndFlushAsync();
+        base.OnExit(e);
+    }
 }

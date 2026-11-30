@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using JustDownIt.Desktop.ViewModels;
+using JustDownIt.Desktop.Views;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace JustDownIt.Desktop.Services;
+
+public sealed class WindowNavigator : IWindowNavigator
+{
+    private readonly IServiceProvider _services;
+    private TaskbarMiniWidgetWindow? _miniWidgetWindow;
+    private DropZoneWindow? _dropZoneWindow;
+
+    public WindowNavigator(IServiceProvider services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+    }
+
+    public void ShowMainWindow()
+    {
+        var main = _services.GetRequiredService<MainWindow>();
+        if (!main.IsVisible)
+        {
+            main.Show();
+        }
+
+        if (main.WindowState == WindowState.Minimized)
+        {
+            main.WindowState = WindowState.Normal;
+        }
+
+        main.Activate();
+    }
+
+    public void ShowAddDownloadDialog(string? prefilledUrl = null)
+    {
+        var vm = _services.GetRequiredService<AddDownloadViewModel>();
+        if (!string.IsNullOrWhiteSpace(prefilledUrl))
+        {
+            vm.Url = prefilledUrl;
+        }
+
+        var dialog = new AddDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        dialog.ShowDialog();
+    }
+
+    public void ShowSettingsWindow()
+    {
+        var vm = _services.GetRequiredService<SettingsViewModel>();
+        vm.LoadFromSettings();
+
+        var window = new SettingsWindow(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        window.ShowDialog();
+    }
+
+    public void ShowTaskDetailsWindow(string downloadId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        var vm = _services.GetRequiredService<TaskDetailsViewModel>();
+        var window = new TaskDetailsWindow(vm, downloadId, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        window.Show();
+    }
+
+    public void SetMiniWidgetVisible(bool visible)
+    {
+        if (visible)
+        {
+            _miniWidgetWindow ??= _services.GetRequiredService<TaskbarMiniWidgetWindow>();
+            if (!_miniWidgetWindow.IsVisible)
+            {
+                _miniWidgetWindow.Show();
+            }
+        }
+        else if (_miniWidgetWindow is not null && _miniWidgetWindow.IsVisible)
+        {
+            _miniWidgetWindow.Hide();
+        }
+    }
+
+    public void SetDropZoneVisible(bool visible)
+    {
+        if (visible)
+        {
+            _dropZoneWindow ??= _services.GetRequiredService<DropZoneWindow>();
+            if (!_dropZoneWindow.IsVisible)
+            {
+                _dropZoneWindow.Show();
+            }
+        }
+        else if (_dropZoneWindow is not null && _dropZoneWindow.IsVisible)
+        {
+            _dropZoneWindow.Hide();
+        }
+    }
+
+    public void OpenFile(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = filePath,
+            UseShellExecute = true
+        });
+    }
+
+    public void OpenContainingFolder(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        if (File.Exists(filePath))
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{filePath}\"",
+                UseShellExecute = true
+            });
+            return;
+        }
+
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+        }
+    }
+
+    private static Window? GetVisibleOwner()
+    {
+        var main = Application.Current?.MainWindow;
+        return main is not null && main.IsVisible ? main : null;
+    }
+}

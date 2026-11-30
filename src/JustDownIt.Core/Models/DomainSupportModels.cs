@@ -80,4 +80,14 @@ public sealed class PortableSettings
     public int MaxRetries { get; set; } = 5;
     public int BaseRetryDelayMs { get; set; } = 400;
     public int ChunkCheckpointIntervalMs { get; set; } = 1500;
+
+    // UI & System preferences
+    public string Theme { get; set; } = "Dark";
+    public string AccentColorHex { get; set; } = "#2563EB";
+    public bool EnableMiniWidget { get; set; } = true;
+    public bool EnableDropZone { get; set; }
+    public bool EnableClipboardMonitor { get; set; } = true;
+    public bool EnableToastNotifications { get; set; } = true;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool StartWithWindows { get; set; }
 }
