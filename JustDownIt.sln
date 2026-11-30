@@ -1,0 +1,64 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{1A111111-1111-4111-8111-111111111101}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{1A111111-1111-4111-8111-111111111102}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.Core", "src\JustDownIt.Core\JustDownIt.Core.csproj", "{2B222222-2222-4222-8222-222222222201}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.Data", "src\JustDownIt.Data\JustDownIt.Data.csproj", "{2B222222-2222-4222-8222-222222222202}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.WebApi", "src\JustDownIt.WebApi\JustDownIt.WebApi.csproj", "{2B222222-2222-4222-8222-222222222203}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.NativeHost", "src\JustDownIt.NativeHost\JustDownIt.NativeHost.csproj", "{2B222222-2222-4222-8222-222222222204}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.Desktop", "src\JustDownIt.Desktop\JustDownIt.Desktop.csproj", "{2B222222-2222-4222-8222-222222222205}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JustDownIt.Tests", "tests\JustDownIt.Tests\JustDownIt.Tests.csproj", "{2B222222-2222-4222-8222-222222222206}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2B222222-2222-4222-8222-222222222201}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222201}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222201}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222201}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222202}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222202}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222202}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222202}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222203}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222203}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222203}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222203}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222204}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222204}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222204}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222204}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222205}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222205}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222205}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222205}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222206}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222206}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2B222222-2222-4222-8222-222222222206}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2B222222-2222-4222-8222-222222222206}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{2B222222-2222-4222-8222-222222222201} = {1A111111-1111-4111-8111-111111111101}
+		{2B222222-2222-4222-8222-222222222202} = {1A111111-1111-4111-8111-111111111101}
+		{2B222222-2222-4222-8222-222222222203} = {1A111111-1111-4111-8111-111111111101}
+		{2B222222-2222-4222-8222-222222222204} = {1A111111-1111-4111-8111-111111111101}
+		{2B222222-2222-4222-8222-222222222205} = {1A111111-1111-4111-8111-111111111101}
+		{2B222222-2222-4222-8222-222222222206} = {1A111111-1111-4111-8111-111111111102}
+	EndGlobalSection
+EndGlobal

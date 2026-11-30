@@ -1,0 +1,19 @@
+body {
+  margin: 0;
+  padding: 12px;
+  width: 300px;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #14161a;
+  color: #f3f4f6;
+}
+
+.container h1 {
+  margin: 0 0 8px 0;
+  font-size: 15px;
+}
+
+#status {
+  margin: 0 0 8px 0;
+  font-size: 12px;
+  color: #9ca3af;
+}

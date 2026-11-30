@@ -1,0 +1,23 @@
+# Build artifacts
+bin/
+obj/
+out/
+dist/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+
+# Portable runtime data & binaries
+*.db
+*.db-wal
+*.db-shm
+justdownit.db*
+config.json
+logs/
+*.jdi.part
+yt-dlp.exe
+ffmpeg.exe
