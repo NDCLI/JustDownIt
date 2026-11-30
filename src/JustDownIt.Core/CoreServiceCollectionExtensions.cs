@@ -1,4 +1,5 @@
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Eco;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 using JustDownIt.Core.Protocols;
@@ -15,6 +16,9 @@ public static class CoreServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton(settings ?? new PortableSettings());
+        services.AddSingleton<ISystemPowerStatusProvider, Win32PowerStatusProvider>();
+        services.AddSingleton<IEcoQoSController, Win32EcoQoSController>();
+        services.AddSingleton<IEcoPowerService, EcoPowerService>();
         services.AddSingleton<IBandwidthLimiter, TokenBucketBandwidthLimiter>();
         services.AddSingleton<IHashVerifier, HashVerifier>();
         services.AddSingleton<IDownloadProtocolHandler, HttpProtocolHandler>();

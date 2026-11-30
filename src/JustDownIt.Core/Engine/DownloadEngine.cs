@@ -18,6 +18,7 @@ public sealed class DownloadEngine : IDownloadEngine
     private readonly IBandwidthLimiter _bandwidthLimiter;
     private readonly IHashVerifier _hashVerifier;
     private readonly PortableSettings _settings;
+    private readonly IEcoPowerService? _ecoPowerService;
     private readonly ILogger<DownloadEngine> _logger;
 
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
@@ -33,7 +34,8 @@ public sealed class DownloadEngine : IDownloadEngine
         IBandwidthLimiter bandwidthLimiter,
         IHashVerifier hashVerifier,
         PortableSettings? settings,
-        ILogger<DownloadEngine> logger)
+        ILogger<DownloadEngine> logger,
+        IEcoPowerService? ecoPowerService = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _protocolHandlers = (protocolHandlers ?? throw new ArgumentNullException(nameof(protocolHandlers))).ToList();
@@ -41,6 +43,7 @@ public sealed class DownloadEngine : IDownloadEngine
         _hashVerifier = hashVerifier ?? throw new ArgumentNullException(nameof(hashVerifier));
         _settings = settings ?? new PortableSettings();
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _ecoPowerService = ecoPowerService;
 
         _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
     }
@@ -60,6 +63,7 @@ public sealed class DownloadEngine : IDownloadEngine
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        _ecoPowerService?.SetActiveDownloadCount(0);
         var items = await _repository.GetAllAsync(ct).ConfigureAwait(false);
         foreach (var item in items)
         {
@@ -176,6 +180,8 @@ public sealed class DownloadEngine : IDownloadEngine
             session.Dispose();
             return;
         }
+
+        _ecoPowerService?.SetActiveDownloadCount(_activeSessions.Count);
 
         if (item.Status is DownloadStatus.Paused or DownloadStatus.Failed)
         {
@@ -317,6 +323,9 @@ public sealed class DownloadEngine : IDownloadEngine
 
             var existingChunks = await _repository.GetChunksAsync(item.Id, ct).ConfigureAwait(false);
             var isFreshProbe = existingChunks.Count == 0 || item.TotalBytes < 0;
+            var effectivePolicy = _ecoPowerService?.GetEffectivePolicy(item.MaxConnections);
+            var effectiveMaxConnections = effectivePolicy?.MaxConnectionsPerFile ?? item.MaxConnections;
+            var bufferFlushBytes = effectivePolicy?.FlushBufferSizeBytes ?? _settings.BufferFlushSizeAcBytes;
 
             if (isFreshProbe)
             {
@@ -347,7 +356,7 @@ public sealed class DownloadEngine : IDownloadEngine
                 existingChunks = SegmentCoordinator.CreateInitialChunks(
                     item.Id,
                     item.TotalBytes,
-                    item.MaxConnections,
+                    effectiveMaxConnections,
                     item.SupportsRanges);
 
                 await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
@@ -371,8 +380,8 @@ public sealed class DownloadEngine : IDownloadEngine
                     coordinator: session.Coordinator,
                     fileWriter: writer,
                     bandwidthLimiter: _bandwidthLimiter,
-                    effectiveMaxConnections: item.MaxConnections,
-                    bufferFlushSizeBytes: _settings.BufferFlushSizeAcBytes,
+                    effectiveMaxConnections: effectiveMaxConnections,
+                    bufferFlushSizeBytes: bufferFlushBytes,
                     maxRetries: _settings.MaxRetries,
                     baseRetryDelayMs: _settings.BaseRetryDelayMs,
                     urlProvider: session.GetUrl,
@@ -473,7 +482,10 @@ public sealed class DownloadEngine : IDownloadEngine
     {
         _completedWorkStealCounts[session.Item.Id] = session.Coordinator.WorkStealCount;
         _bandwidthLimiter.RemoveDownloadLimit(session.Item.Id);
-        _activeSessions.TryRemove(session.Item.Id, out _);
+        if (_activeSessions.TryRemove(session.Item.Id, out _))
+        {
+            _ecoPowerService?.SetActiveDownloadCount(_activeSessions.Count);
+        }
     }
 
     private void EnsureMonitorLoopRunning()
@@ -510,7 +522,8 @@ public sealed class DownloadEngine : IDownloadEngine
 
     private async Task MonitorLoopAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
+        var currentIntervalMs = _ecoPowerService?.CurrentPolicy.UiRefreshIntervalMs ?? 300;
+        var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(currentIntervalMs));
         var lastCheckpoint = Stopwatch.GetTimestamp();
 
         try
@@ -520,6 +533,14 @@ public sealed class DownloadEngine : IDownloadEngine
                 if (_activeSessions.IsEmpty)
                 {
                     break;
+                }
+
+                var desiredIntervalMs = _ecoPowerService?.CurrentPolicy.UiRefreshIntervalMs ?? 300;
+                if (desiredIntervalMs != currentIntervalMs)
+                {
+                    timer.Dispose();
+                    currentIntervalMs = desiredIntervalMs;
+                    timer = new PeriodicTimer(TimeSpan.FromMilliseconds(currentIntervalMs));
                 }
 
                 EmitSnapshot();
@@ -546,6 +567,10 @@ public sealed class DownloadEngine : IDownloadEngine
         catch (OperationCanceledException)
         {
             // Expected on idle shutdown.
+        }
+        finally
+        {
+            timer.Dispose();
         }
     }
 
