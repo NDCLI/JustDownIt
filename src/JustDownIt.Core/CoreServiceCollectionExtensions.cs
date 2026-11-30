@@ -1,0 +1,27 @@
+using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Engine;
+using JustDownIt.Core.Models;
+using JustDownIt.Core.Protocols;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace JustDownIt.Core;
+
+public static class CoreServiceCollectionExtensions
+{
+    public static IServiceCollection AddJustDownItCore(
+        this IServiceCollection services,
+        PortableSettings? settings = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddSingleton(settings ?? new PortableSettings());
+        services.AddSingleton<IBandwidthLimiter, TokenBucketBandwidthLimiter>();
+        services.AddSingleton<IHashVerifier, HashVerifier>();
+        services.AddSingleton<IDownloadProtocolHandler, HttpProtocolHandler>();
+        services.AddSingleton<IDownloadProtocolHandler, FtpProtocolHandler>();
+        services.AddSingleton<IDownloadProtocolHandler, SftpProtocolHandler>();
+        services.AddSingleton<IDownloadEngine, DownloadEngine>();
+
+        return services;
+    }
+}

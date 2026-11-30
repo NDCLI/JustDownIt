@@ -1,0 +1,804 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Models;
+using Microsoft.Extensions.Logging;
+
+namespace JustDownIt.Core.Engine;
+
+/// <summary>
+/// Orchestrates multi-protocol downloads, SQLite chunk checkpointing, hash verification,
+/// link refresh, and Zero-CPU idle timer management.
+/// </summary>
+public sealed class DownloadEngine : IDownloadEngine
+{
+    private readonly IDownloadRepository _repository;
+    private readonly IReadOnlyList<IDownloadProtocolHandler> _protocolHandlers;
+    private readonly IBandwidthLimiter _bandwidthLimiter;
+    private readonly IHashVerifier _hashVerifier;
+    private readonly PortableSettings _settings;
+    private readonly ILogger<DownloadEngine> _logger;
+
+    private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _completedWorkStealCounts = new(StringComparer.Ordinal);
+    private readonly object _timerLock = new();
+    private CancellationTokenSource? _idleLoopCts;
+    private Task? _idleLoopTask;
+    private int _disposed;
+
+    public DownloadEngine(
+        IDownloadRepository repository,
+        IEnumerable<IDownloadProtocolHandler> protocolHandlers,
+        IBandwidthLimiter bandwidthLimiter,
+        IHashVerifier hashVerifier,
+        PortableSettings? settings,
+        ILogger<DownloadEngine> logger)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _protocolHandlers = (protocolHandlers ?? throw new ArgumentNullException(nameof(protocolHandlers))).ToList();
+        _bandwidthLimiter = bandwidthLimiter ?? throw new ArgumentNullException(nameof(bandwidthLimiter));
+        _hashVerifier = hashVerifier ?? throw new ArgumentNullException(nameof(hashVerifier));
+        _settings = settings ?? new PortableSettings();
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+        _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
+    }
+
+    public event EventHandler<EngineSnapshot>? SnapshotUpdated;
+
+    public bool IsIdleTimerRunning
+    {
+        get
+        {
+            lock (_timerLock)
+            {
+                return _idleLoopTask is not null && !_idleLoopTask.IsCompleted;
+            }
+        }
+    }
+
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        var items = await _repository.GetAllAsync(ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (item.Status is DownloadStatus.Downloading or DownloadStatus.Probing or DownloadStatus.Verifying or DownloadStatus.PostProcessing)
+            {
+                item.Status = DownloadStatus.Paused;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+                var chunks = await _repository.GetChunksAsync(item.Id, ct).ConfigureAwait(false);
+                if (chunks.Count > 0)
+                {
+                    foreach (var chunk in chunks)
+                    {
+                        if (chunk.State == ChunkState.Active)
+                        {
+                            chunk.State = ChunkState.Pending;
+                            chunk.UpdatedAt = DateTimeOffset.UtcNow;
+                        }
+                    }
+
+                    await _repository.SaveChunksAsync(item.Id, chunks, ct).ConfigureAwait(false);
+                }
+            }
+        }
+    }
+
+    public async Task<DownloadItem> EnqueueAsync(DownloadRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var uri = new Uri(request.Url, UriKind.Absolute);
+        var handler = ResolveHandler(uri);
+        var saveDir = Path.GetFullPath(request.SaveDirectory);
+        Directory.CreateDirectory(saveDir);
+
+        var now = DateTimeOffset.UtcNow;
+        var initialFilename = !string.IsNullOrWhiteSpace(request.Filename)
+            ? request.Filename
+            : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
+        if (string.IsNullOrWhiteSpace(initialFilename))
+        {
+            initialFilename = "download.bin";
+        }
+
+        var id = Guid.NewGuid().ToString("N");
+        var finalPath = GetUniqueFinalPath(Path.Combine(saveDir, initialFilename));
+        var actualFilename = Path.GetFileName(finalPath);
+
+        var item = new DownloadItem
+        {
+            Id = id,
+            Url = request.Url,
+            OriginalUrl = request.Url,
+            Filename = actualFilename,
+            SaveDirectory = saveDir,
+            FinalPath = finalPath,
+            TempPath = finalPath + ".jdi.part",
+            Protocol = handler.Protocol,
+            Status = DownloadStatus.Queued,
+            Category = string.IsNullOrWhiteSpace(request.Category) ? "General" : request.Category,
+            QueueId = string.IsNullOrWhiteSpace(request.QueueId) ? "main" : request.QueueId,
+            TotalBytes = -1,
+            DownloadedBytes = 0,
+            SupportsRanges = false,
+            HeadersJson = request.Headers is not null ? JsonSerializer.Serialize(request.Headers) : null,
+            CookiesJson = request.Cookies,
+            AuthType = request.Auth?.Type ?? AuthType.None,
+            AuthPayload = request.Auth is not null ? JsonSerializer.Serialize(request.Auth) : null,
+            ProxyJson = request.Proxy is not null ? JsonSerializer.Serialize(request.Proxy) : null,
+            MaxConnections = Math.Clamp(request.MaxConnections > 0 ? request.MaxConnections : _settings.DefaultMaxConnections, 1, 32),
+            SpeedLimitBps = Math.Max(0, request.SpeedLimitBps),
+            ExpectedHashAlgo = request.ExpectedHashAlgo?.ToString(),
+            ExpectedHashValue = request.ExpectedHashValue,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+        await _repository.AppendLogAsync(item.Id, "Info", $"Enqueued {item.Url}", ct).ConfigureAwait(false);
+
+        if (request.AutoStart)
+        {
+            await StartAsync(item.Id, ct).ConfigureAwait(false);
+        }
+
+        return item;
+    }
+
+    public async Task StartAsync(string downloadId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        if (_activeSessions.ContainsKey(downloadId))
+        {
+            return;
+        }
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Download '{downloadId}' not found.");
+
+        if (item.Status == DownloadStatus.Completed)
+        {
+            return;
+        }
+
+        var uri = new Uri(item.Url, UriKind.Absolute);
+        var handler = ResolveHandler(uri);
+
+        var session = new ActiveSession(item);
+        if (!_activeSessions.TryAdd(downloadId, session))
+        {
+            session.Dispose();
+            return;
+        }
+
+        if (item.Status is DownloadStatus.Paused or DownloadStatus.Failed)
+        {
+            item.Status = DownloadStatus.Queued;
+            item.ErrorMessage = null;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+        }
+
+        EnsureMonitorLoopRunning();
+
+        session.RunTask = Task.Run(() => ExecuteSessionAsync(session, handler), CancellationToken.None);
+        await Task.Yield();
+    }
+
+    public async Task PauseAsync(string downloadId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            session.RequestedStopStatus = DownloadStatus.Paused;
+            await session.CancelAsync().ConfigureAwait(false);
+            if (session.RunTask is not null)
+            {
+                await session.RunTask.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+            if (item is not null && item.Status is DownloadStatus.Queued or DownloadStatus.Failed)
+            {
+                item.Status = DownloadStatus.Paused;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public Task ResumeAsync(string downloadId, CancellationToken ct = default) =>
+        StartAsync(downloadId, ct);
+
+    public async Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            session.RequestedStopStatus = DownloadStatus.Canceled;
+            await session.CancelAsync().ConfigureAwait(false);
+            if (session.RunTask is not null)
+            {
+                await session.RunTask.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        if (item is not null)
+        {
+            item.Status = DownloadStatus.Canceled;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+            if (deleteFiles)
+            {
+                TryDeleteFile(item.TempPath);
+                TryDeleteFile(item.FinalPath);
+            }
+        }
+    }
+
+    public async Task RefreshDownloadUrlAsync(
+        string downloadId,
+        string newUrl,
+        IReadOnlyDictionary<string, string>? newHeaders = null,
+        string? cookies = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newUrl);
+
+        _ = new Uri(newUrl, UriKind.Absolute);
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Download '{downloadId}' not found.");
+
+        item.Url = newUrl;
+        if (newHeaders is not null)
+        {
+            item.HeadersJson = JsonSerializer.Serialize(newHeaders);
+        }
+
+        if (cookies is not null)
+        {
+            item.CookiesJson = cookies;
+        }
+
+        item.ErrorMessage = null;
+        item.UpdatedAt = DateTimeOffset.UtcNow;
+        await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+        await _repository.AppendLogAsync(downloadId, "Info", $"Refreshed download URL to {newUrl}", ct).ConfigureAwait(false);
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            session.UpdateLiveSource(newUrl, newHeaders, cookies);
+        }
+        else if (item.Status is DownloadStatus.Failed or DownloadStatus.Paused)
+        {
+            await ResumeAsync(downloadId, ct).ConfigureAwait(false);
+        }
+    }
+
+    public IReadOnlyList<DownloadProgressSnapshot> GetActiveSnapshots()
+    {
+        return _activeSessions.Values
+            .Select(static s => s.BuildSnapshot())
+            .ToList();
+    }
+
+    public int? GetWorkStealCount(string downloadId)
+    {
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            return session.Coordinator.WorkStealCount;
+        }
+
+        return _completedWorkStealCounts.TryGetValue(downloadId, out var count) ? count : null;
+    }
+
+    private async Task ExecuteSessionAsync(ActiveSession session, IDownloadProtocolHandler handler)
+    {
+        var item = session.Item;
+        var ct = session.Token;
+
+        try
+        {
+            _bandwidthLimiter.SetDownloadLimit(item.Id, item.SpeedLimitBps);
+
+            var existingChunks = await _repository.GetChunksAsync(item.Id, ct).ConfigureAwait(false);
+            var isFreshProbe = existingChunks.Count == 0 || item.TotalBytes < 0;
+
+            if (isFreshProbe)
+            {
+                item.Status = DownloadStatus.Probing;
+                item.StartedAt ??= DateTimeOffset.UtcNow;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+                var probeRequest = BuildProbeRequest(item, session);
+                var probe = await handler.ProbeAsync(probeRequest, ct).ConfigureAwait(false);
+
+                item.Url = probe.FinalUrl;
+                item.TotalBytes = probe.TotalBytes;
+                item.SupportsRanges = probe.SupportsRanges;
+                item.ETag = probe.ETag;
+                item.LastModified = probe.LastModified;
+                item.MimeType = probe.MimeType;
+
+                if (!string.IsNullOrWhiteSpace(probe.SuggestedFilename) &&
+                    string.Equals(item.Filename, Path.GetFileName(item.FinalPath), StringComparison.Ordinal))
+                {
+                    var resolved = GetUniqueFinalPath(Path.Combine(item.SaveDirectory, probe.SuggestedFilename));
+                    item.Filename = Path.GetFileName(resolved);
+                    item.FinalPath = resolved;
+                    item.TempPath = resolved + ".jdi.part";
+                }
+
+                existingChunks = SegmentCoordinator.CreateInitialChunks(
+                    item.Id,
+                    item.TotalBytes,
+                    item.MaxConnections,
+                    item.SupportsRanges);
+
+                await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
+                await _repository.AppendLogAsync(
+                    item.Id,
+                    "Info",
+                    $"Probe complete: {item.TotalBytes} bytes, Ranges={item.SupportsRanges}, Chunks={existingChunks.Count}, Proto={probe.NegotiatedHttpVersion ?? item.Protocol.ToString()}",
+                    ct).ConfigureAwait(false);
+            }
+
+            session.Coordinator.InitializeSegments(existingChunks);
+            item.Status = DownloadStatus.Downloading;
+            item.ErrorMessage = null;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+            await using (var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes))
+            {
+                var context = new DownloadTaskContext(
+                    item: item,
+                    coordinator: session.Coordinator,
+                    fileWriter: writer,
+                    bandwidthLimiter: _bandwidthLimiter,
+                    effectiveMaxConnections: item.MaxConnections,
+                    bufferFlushSizeBytes: _settings.BufferFlushSizeAcBytes,
+                    maxRetries: _settings.MaxRetries,
+                    baseRetryDelayMs: _settings.BaseRetryDelayMs,
+                    urlProvider: session.GetUrl,
+                    headersProvider: session.GetHeaders,
+                    cookiesProvider: session.GetCookies,
+                    authProvider: () => DeserializeAuth(item.AuthPayload),
+                    proxyProvider: () => DeserializeProxy(item.ProxyJson),
+                    liveBytesCallback: session.AddSpeedSampleBytes,
+                    logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None));
+
+                await handler.DownloadAsync(context, ct).ConfigureAwait(false);
+            }
+
+            // Persist completed chunk state before atomic rename.
+            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
+
+            var targetFinalPath = GetUniqueFinalPath(item.FinalPath);
+            item.FinalPath = targetFinalPath;
+            item.Filename = Path.GetFileName(targetFinalPath);
+            File.Move(item.TempPath, item.FinalPath, overwrite: true);
+
+            if (!string.IsNullOrWhiteSpace(item.ExpectedHashValue) &&
+                Enum.TryParse<HashAlgorithmType>(item.ExpectedHashAlgo, ignoreCase: true, out var algo))
+            {
+                item.Status = DownloadStatus.Verifying;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+
+                var verify = await _hashVerifier.VerifyAsync(item.FinalPath, algo, item.ExpectedHashValue, null, ct)
+                    .ConfigureAwait(false);
+                item.ActualHashValue = verify.ActualHash;
+                item.HashVerified = verify.IsMatch;
+
+                if (!verify.IsMatch)
+                {
+                    DetachActiveSession(session);
+                    item.Status = DownloadStatus.Failed;
+                    item.ErrorMessage = $"Hash mismatch ({algo}): expected {verify.ExpectedHash}, got {verify.ActualHash}.";
+                    item.UpdatedAt = DateTimeOffset.UtcNow;
+                    await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+                    await _repository.AppendLogAsync(item.Id, "Error", item.ErrorMessage, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            if (item.TotalBytes < 0)
+            {
+                item.TotalBytes = item.DownloadedBytes;
+            }
+
+            DetachActiveSession(session);
+            item.Status = DownloadStatus.Completed;
+            item.CompletedAt = DateTimeOffset.UtcNow;
+            item.UpdatedAt = item.CompletedAt.Value;
+            await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+            await _repository.AppendLogAsync(item.Id, "Info", $"Completed: {item.FinalPath}", CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            DetachActiveSession(session);
+            session.Coordinator.RequeueActiveAsPending();
+            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            item.Status = session.RequestedStopStatus ?? DownloadStatus.Paused;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
+            await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+            await _repository.AppendLogAsync(item.Id, "Info", $"Download {item.Status} at {item.DownloadedBytes} bytes.", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Download {DownloadId} failed.", item.Id);
+            DetachActiveSession(session);
+            session.Coordinator.RequeueActiveAsPending();
+            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            item.Status = DownloadStatus.Failed;
+            item.ErrorMessage = ex.Message;
+            item.RetryCount++;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
+            await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+            await _repository.AppendLogAsync(item.Id, "Error", ex.Message, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            DetachActiveSession(session);
+            session.Dispose();
+
+            EmitSnapshot();
+            StopMonitorLoopIfIdle();
+        }
+    }
+
+    private void DetachActiveSession(ActiveSession session)
+    {
+        _completedWorkStealCounts[session.Item.Id] = session.Coordinator.WorkStealCount;
+        _bandwidthLimiter.RemoveDownloadLimit(session.Item.Id);
+        _activeSessions.TryRemove(session.Item.Id, out _);
+    }
+
+    private void EnsureMonitorLoopRunning()
+    {
+        lock (_timerLock)
+        {
+            if (_idleLoopTask is not null && !_idleLoopTask.IsCompleted)
+            {
+                return;
+            }
+
+            _idleLoopCts?.Dispose();
+            _idleLoopCts = new CancellationTokenSource();
+            var ct = _idleLoopCts.Token;
+            _idleLoopTask = Task.Run(() => MonitorLoopAsync(ct), CancellationToken.None);
+        }
+    }
+
+    private void StopMonitorLoopIfIdle()
+    {
+        if (!_activeSessions.IsEmpty)
+        {
+            return;
+        }
+
+        lock (_timerLock)
+        {
+            if (_activeSessions.IsEmpty && _idleLoopCts is not null)
+            {
+                _idleLoopCts.Cancel();
+            }
+        }
+    }
+
+    private async Task MonitorLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
+        var lastCheckpoint = Stopwatch.GetTimestamp();
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                if (_activeSessions.IsEmpty)
+                {
+                    break;
+                }
+
+                EmitSnapshot();
+
+                if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= _settings.ChunkCheckpointIntervalMs)
+                {
+                    lastCheckpoint = Stopwatch.GetTimestamp();
+                    foreach (var session in _activeSessions.Values)
+                    {
+                        if (!_activeSessions.ContainsKey(session.Item.Id))
+                        {
+                            continue;
+                        }
+
+                        var chunks = session.Coordinator.GetSnapshot();
+                        var downloaded = session.Coordinator.GetDownloadedBytes();
+                        await _repository.SaveChunksAsync(session.Item.Id, chunks, ct).ConfigureAwait(false);
+                        await _repository.UpdateProgressAsync(session.Item.Id, downloaded, session.Item.Status, ct)
+                            .ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on idle shutdown.
+        }
+    }
+
+    private void EmitSnapshot()
+    {
+        var snapshots = GetActiveSnapshots();
+        var aggregateSpeed = snapshots.Sum(static s => s.SpeedBytesPerSecond);
+        SnapshotUpdated?.Invoke(this, new EngineSnapshot(snapshots.Count, aggregateSpeed, snapshots));
+    }
+
+    private IDownloadProtocolHandler ResolveHandler(Uri uri)
+    {
+        foreach (var handler in _protocolHandlers)
+        {
+            if (handler.CanHandle(uri))
+            {
+                return handler;
+            }
+        }
+
+        throw new NotSupportedException($"No protocol handler registered for URI scheme '{uri.Scheme}'.");
+    }
+
+    private static DownloadRequest BuildProbeRequest(DownloadItem item, ActiveSession session) =>
+        new()
+        {
+            Url = session.GetUrl(),
+            SaveDirectory = item.SaveDirectory,
+            Filename = item.Filename,
+            QueueId = item.QueueId,
+            Category = item.Category,
+            MaxConnections = item.MaxConnections,
+            SpeedLimitBps = item.SpeedLimitBps,
+            Headers = session.GetHeaders(),
+            Cookies = session.GetCookies(),
+            Auth = DeserializeAuth(item.AuthPayload),
+            Proxy = DeserializeProxy(item.ProxyJson)
+        };
+
+    private static Dictionary<string, string>? DeserializeHeaders(string? json) =>
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+
+    private static AuthConfig? DeserializeAuth(string? json) =>
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<AuthConfig>(json);
+
+    private static ProxyConfig? DeserializeProxy(string? json) =>
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ProxyConfig>(json);
+
+    private static string GetUniqueFinalPath(string desiredPath)
+    {
+        if (!File.Exists(desiredPath) && !File.Exists(desiredPath + ".jdi.part"))
+        {
+            return desiredPath;
+        }
+
+        var dir = Path.GetDirectoryName(desiredPath) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(desiredPath);
+        var ext = Path.GetExtension(desiredPath);
+
+        for (var i = 1; i < 10_000; i++)
+        {
+            var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
+            if (!File.Exists(candidate) && !File.Exists(candidate + ".jdi.part"))
+            {
+                return candidate;
+            }
+        }
+
+        return desiredPath;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Ignore cleanup failure for locked external files.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        foreach (var session in _activeSessions.Values)
+        {
+            session.RequestedStopStatus = DownloadStatus.Paused;
+            await session.CancelAsync().ConfigureAwait(false);
+        }
+
+        var pendingTasks = _activeSessions.Values
+            .Select(static s => s.RunTask)
+            .Where(static t => t is not null)
+            .Cast<Task>()
+            .ToArray();
+
+        if (pendingTasks.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(pendingTasks).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best effort on shutdown.
+            }
+        }
+
+        CancellationTokenSource? loopCts;
+        Task? loopTask;
+        lock (_timerLock)
+        {
+            loopCts = _idleLoopCts;
+            loopTask = _idleLoopTask;
+            _idleLoopCts = null;
+            _idleLoopTask = null;
+        }
+
+        if (loopCts is not null)
+        {
+            await loopCts.CancelAsync().ConfigureAwait(false);
+            if (loopTask is not null)
+            {
+                try
+                {
+                    await loopTask.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Expected on dispose.
+                }
+            }
+
+            loopCts.Dispose();
+        }
+    }
+
+    private sealed class ActiveSession : IDisposable
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _sourceLock = new();
+        private string _currentUrl;
+        private IReadOnlyDictionary<string, string>? _headers;
+        private string? _cookies;
+        private long _speedSampleBytes;
+        private long _lastSampleTimestamp = Stopwatch.GetTimestamp();
+        private double _smoothedSpeed;
+
+        public ActiveSession(DownloadItem item)
+        {
+            Item = item;
+            _currentUrl = item.Url;
+            _headers = DeserializeHeaders(item.HeadersJson);
+            _cookies = item.CookiesJson;
+        }
+
+        public DownloadItem Item { get; }
+        public SegmentCoordinator Coordinator { get; } = new();
+        public CancellationToken Token => _cts.Token;
+        public Task? RunTask { get; set; }
+        public DownloadStatus? RequestedStopStatus { get; set; }
+
+        public void AddSpeedSampleBytes(int bytes) => Interlocked.Add(ref _speedSampleBytes, bytes);
+
+        public string GetUrl()
+        {
+            lock (_sourceLock)
+            {
+                return _currentUrl;
+            }
+        }
+
+        public IReadOnlyDictionary<string, string>? GetHeaders()
+        {
+            lock (_sourceLock)
+            {
+                return _headers;
+            }
+        }
+
+        public string? GetCookies()
+        {
+            lock (_sourceLock)
+            {
+                return _cookies;
+            }
+        }
+
+        public void UpdateLiveSource(string newUrl, IReadOnlyDictionary<string, string>? headers, string? cookies)
+        {
+            lock (_sourceLock)
+            {
+                _currentUrl = newUrl;
+                if (headers is not null)
+                {
+                    _headers = headers;
+                }
+
+                if (cookies is not null)
+                {
+                    _cookies = cookies;
+                }
+            }
+        }
+
+        public Task CancelAsync() => _cts.CancelAsync();
+
+        public DownloadProgressSnapshot BuildSnapshot()
+        {
+            var now = Stopwatch.GetTimestamp();
+            var elapsed = Stopwatch.GetElapsedTime(_lastSampleTimestamp, now).TotalSeconds;
+            if (elapsed >= 0.1)
+            {
+                var sampleBytes = Interlocked.Exchange(ref _speedSampleBytes, 0);
+                var instant = sampleBytes / elapsed;
+                _smoothedSpeed = _smoothedSpeed <= 0 ? instant : (_smoothedSpeed * 0.6) + (instant * 0.4);
+                _lastSampleTimestamp = now;
+            }
+
+            var downloaded = Coordinator.GetDownloadedBytes();
+            var chunks = Coordinator.GetSnapshot()
+                .Select(static c => new ChunkSnapshot(c.ChunkIndex, c.StartOffset, c.EndOffset, c.CurrentOffset, c.State))
+                .ToList();
+
+            TimeSpan? eta = null;
+            if (Item.TotalBytes > downloaded && _smoothedSpeed > 1)
+            {
+                eta = TimeSpan.FromSeconds((Item.TotalBytes - downloaded) / _smoothedSpeed);
+            }
+
+            return new DownloadProgressSnapshot(
+                Item.Id,
+                Item.Filename,
+                Item.Status,
+                Item.TotalBytes,
+                downloaded,
+                _smoothedSpeed,
+                eta,
+                Coordinator.ActiveWorkerCount,
+                Coordinator.WorkStealCount,
+                chunks,
+                Item.ErrorMessage);
+        }
+
+        public void Dispose() => _cts.Dispose();
+    }
+}

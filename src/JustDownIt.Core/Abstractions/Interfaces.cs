@@ -1,0 +1,155 @@
+using JustDownIt.Core.Engine;
+using JustDownIt.Core.Models;
+
+namespace JustDownIt.Core.Abstractions;
+
+public interface IDownloadRepository
+{
+    Task<DownloadItem?> GetByIdAsync(string id, CancellationToken ct = default);
+    Task<IReadOnlyList<DownloadItem>> GetAllAsync(CancellationToken ct = default);
+    Task UpsertAsync(DownloadItem item, CancellationToken ct = default);
+    Task UpdateProgressAsync(string downloadId, long downloadedBytes, DownloadStatus status, CancellationToken ct = default);
+    Task DeleteAsync(string downloadId, CancellationToken ct = default);
+    Task SaveChunksAsync(string downloadId, IReadOnlyList<DownloadChunk> chunks, CancellationToken ct = default);
+    Task<IReadOnlyList<DownloadChunk>> GetChunksAsync(string downloadId, CancellationToken ct = default);
+    Task AppendLogAsync(string downloadId, string level, string message, CancellationToken ct = default);
+    Task<IReadOnlyList<DownloadLogEntry>> GetLogsAsync(string downloadId, int limit = 200, CancellationToken ct = default);
+}
+
+public interface IQueueRepository
+{
+    Task<IReadOnlyList<DownloadQueue>> GetAllAsync(CancellationToken ct = default);
+    Task UpsertAsync(DownloadQueue queue, CancellationToken ct = default);
+    Task DeleteAsync(string queueId, CancellationToken ct = default);
+}
+
+public interface ICategoryRuleRepository
+{
+    Task<IReadOnlyList<CategoryRule>> GetAllAsync(CancellationToken ct = default);
+    Task UpsertAsync(CategoryRule rule, CancellationToken ct = default);
+    Task DeleteAsync(string ruleId, CancellationToken ct = default);
+}
+
+public interface ISettingsRepository
+{
+    Task<string?> GetAsync(string key, CancellationToken ct = default);
+    Task SetAsync(string key, string value, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, string>> GetAllAsync(CancellationToken ct = default);
+}
+
+public interface ISegmentCoordinator
+{
+    int WorkStealCount { get; }
+    int ActiveWorkerCount { get; }
+    void InitializeSegments(IReadOnlyList<DownloadChunk> initialChunks);
+    bool TryAcquireNextSegment(out SegmentLease? lease);
+    bool TryStealWork(out SegmentLease? stolenLease);
+    bool TryClaimBytes(int chunkIndex, int bytesRead, out int acceptedBytes, out long writeOffset, out bool reachedChunkEnd);
+    void MarkFlushed(int chunkIndex, long newCommittedOffset);
+    void ResetUnflushed(int chunkIndex);
+    void MarkCompleted(int chunkIndex);
+    void MarkFailed(int chunkIndex);
+    void RequeueActiveAsPending();
+    long GetDownloadedBytes();
+    bool AreAllCompleted();
+    IReadOnlyList<DownloadChunk> GetSnapshot();
+}
+
+public interface IBandwidthLimiter
+{
+    long GlobalLimitBytesPerSecond { get; set; }
+    void SetDownloadLimit(string downloadId, long bytesPerSecond);
+    void RemoveDownloadLimit(string downloadId);
+    ValueTask ThrottleAsync(string downloadId, int byteCount, CancellationToken ct);
+}
+
+public interface IHashVerifier
+{
+    Task<string> ComputeAsync(string filePath, HashAlgorithmType algorithm, IProgress<double>? progress = null, CancellationToken ct = default);
+    Task<HashVerificationResult> VerifyAsync(string filePath, HashAlgorithmType algorithm, string expectedHash, IProgress<double>? progress = null, CancellationToken ct = default);
+}
+
+public interface IDownloadProtocolHandler
+{
+    DownloadProtocol Protocol { get; }
+    bool CanHandle(Uri uri);
+    Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken ct);
+    Task DownloadAsync(DownloadTaskContext context, CancellationToken ct);
+}
+
+public interface IDownloadEngine : IAsyncDisposable
+{
+    event EventHandler<EngineSnapshot>? SnapshotUpdated;
+    bool IsIdleTimerRunning { get; }
+    Task InitializeAsync(CancellationToken ct = default);
+    Task<DownloadItem> EnqueueAsync(DownloadRequest request, CancellationToken ct = default);
+    Task StartAsync(string downloadId, CancellationToken ct = default);
+    Task PauseAsync(string downloadId, CancellationToken ct = default);
+    Task ResumeAsync(string downloadId, CancellationToken ct = default);
+    Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default);
+    Task RefreshDownloadUrlAsync(string downloadId, string newUrl, IReadOnlyDictionary<string, string>? newHeaders = null, string? cookies = null, CancellationToken ct = default);
+    IReadOnlyList<DownloadProgressSnapshot> GetActiveSnapshots();
+    int? GetWorkStealCount(string downloadId);
+}
+
+public sealed class DownloadTaskContext
+{
+    private readonly Func<string> _urlProvider;
+    private readonly Func<IReadOnlyDictionary<string, string>?> _headersProvider;
+    private readonly Func<string?> _cookiesProvider;
+    private readonly Func<AuthConfig?> _authProvider;
+    private readonly Func<ProxyConfig?> _proxyProvider;
+    private readonly Action<int> _liveBytesCallback;
+    private readonly Func<string, string, Task> _logCallback;
+
+    public DownloadTaskContext(
+        DownloadItem item,
+        ISegmentCoordinator coordinator,
+        ZeroMergeFileWriter fileWriter,
+        IBandwidthLimiter bandwidthLimiter,
+        int effectiveMaxConnections,
+        int bufferFlushSizeBytes,
+        int maxRetries,
+        int baseRetryDelayMs,
+        Func<string> urlProvider,
+        Func<IReadOnlyDictionary<string, string>?> headersProvider,
+        Func<string?> cookiesProvider,
+        Func<AuthConfig?> authProvider,
+        Func<ProxyConfig?> proxyProvider,
+        Action<int> liveBytesCallback,
+        Func<string, string, Task> logCallback)
+    {
+        Item = item;
+        Coordinator = coordinator;
+        FileWriter = fileWriter;
+        BandwidthLimiter = bandwidthLimiter;
+        EffectiveMaxConnections = Math.Clamp(effectiveMaxConnections, 1, 32);
+        BufferFlushSizeBytes = Math.Clamp(bufferFlushSizeBytes, 65_536, 4_194_304);
+        MaxRetries = Math.Max(0, maxRetries);
+        BaseRetryDelayMs = Math.Max(50, baseRetryDelayMs);
+        _urlProvider = urlProvider;
+        _headersProvider = headersProvider;
+        _cookiesProvider = cookiesProvider;
+        _authProvider = authProvider;
+        _proxyProvider = proxyProvider;
+        _liveBytesCallback = liveBytesCallback;
+        _logCallback = logCallback;
+    }
+
+    public DownloadItem Item { get; }
+    public ISegmentCoordinator Coordinator { get; }
+    public ZeroMergeFileWriter FileWriter { get; }
+    public IBandwidthLimiter BandwidthLimiter { get; }
+    public int EffectiveMaxConnections { get; }
+    public int BufferFlushSizeBytes { get; }
+    public int MaxRetries { get; }
+    public int BaseRetryDelayMs { get; }
+
+    public string GetCurrentUrl() => _urlProvider();
+    public IReadOnlyDictionary<string, string>? GetHeaders() => _headersProvider();
+    public string? GetCookies() => _cookiesProvider();
+    public AuthConfig? GetAuth() => _authProvider();
+    public ProxyConfig? GetProxy() => _proxyProvider();
+    public void ReportLiveBytes(int byteCount) => _liveBytesCallback(byteCount);
+    public Task LogAsync(string level, string message) => _logCallback(level, message);
+}

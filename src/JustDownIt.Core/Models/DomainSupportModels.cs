@@ -1,0 +1,83 @@
+namespace JustDownIt.Core.Models;
+
+public sealed class DownloadLogEntry
+{
+    public long Id { get; set; }
+    public string DownloadId { get; set; } = string.Empty;
+    public DateTimeOffset Timestamp { get; set; }
+    public string Level { get; set; } = "Info";
+    public string Message { get; set; } = string.Empty;
+}
+
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Domain entity representing a download queue.")]
+public sealed class DownloadQueue
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public int MaxConcurrent { get; set; } = 4;
+    public bool ScheduleEnabled { get; set; }
+    public string? StartTime { get; set; }
+    public string? StopTime { get; set; }
+    public int DaysMask { get; set; } = 127;
+    public PostCompletionAction PostAction { get; set; }
+    public bool IsDefault { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class CategoryRule
+{
+    public string Id { get; set; } = string.Empty;
+    public string CategoryName { get; set; } = string.Empty;
+    public string TargetDirectory { get; set; } = string.Empty;
+    public int Priority { get; set; } = 100;
+    public CategoryRuleType RuleType { get; set; }
+    public string Pattern { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
+}
+
+public sealed record HashVerificationResult(
+    bool IsMatch,
+    HashAlgorithmType Algorithm,
+    string ExpectedHash,
+    string ActualHash);
+
+public sealed record ChunkSnapshot(
+    int ChunkIndex,
+    long StartOffset,
+    long EndOffset,
+    long CurrentOffset,
+    ChunkState State);
+
+public sealed record DownloadProgressSnapshot(
+    string DownloadId,
+    string Filename,
+    DownloadStatus Status,
+    long TotalBytes,
+    long DownloadedBytes,
+    double SpeedBytesPerSecond,
+    TimeSpan? EstimatedRemaining,
+    int ActiveConnections,
+    int WorkStealCount,
+    IReadOnlyList<ChunkSnapshot> Chunks,
+    string? ErrorMessage = null);
+
+public sealed record EngineSnapshot(
+    int ActiveDownloadCount,
+    double AggregateSpeedBytesPerSecond,
+    IReadOnlyList<DownloadProgressSnapshot> Items);
+
+public sealed class PortableSettings
+{
+    public string DefaultDownloadDirectory { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Downloads",
+        "JustDownIt");
+
+    public int DefaultMaxConnections { get; set; } = 8;
+    public long GlobalSpeedLimitBps { get; set; }
+    public int BufferFlushSizeAcBytes { get; set; } = 1_048_576;
+    public int BufferFlushSizeDcBytes { get; set; } = 4_194_304;
+    public int MaxRetries { get; set; } = 5;
+    public int BaseRetryDelayMs { get; set; } = 400;
+    public int ChunkCheckpointIntervalMs { get; set; } = 1500;
+}
