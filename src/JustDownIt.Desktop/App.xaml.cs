@@ -63,6 +63,9 @@ public partial class App : Application, IDisposable
         services.AddSingleton<MiniWidgetViewModel>();
         services.AddSingleton<MainViewModel>();
         services.AddTransient<AddDownloadViewModel>();
+        services.AddTransient<BatchDownloadViewModel>();
+        services.AddTransient<QueueManagerViewModel>();
+        services.AddTransient<PowerCountdownViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
         services.AddTransient<DropZoneViewModel>();
@@ -90,6 +93,14 @@ public partial class App : Application, IDisposable
         var mainVm = _serviceProvider.GetRequiredService<MainViewModel>();
         var ecoPower = _serviceProvider.GetRequiredService<IEcoPowerService>();
         var clipboard = _serviceProvider.GetRequiredService<IClipboardMonitorService>();
+        var queueManager = _serviceProvider.GetRequiredService<IQueueManager>();
+        var scheduler = _serviceProvider.GetRequiredService<ISchedulerService>();
+
+        queueManager.QueueCompleted += (_, args) =>
+        {
+            Dispatcher.InvokeAsync(() => navigator.ShowPowerCountdownDialog(args.Action));
+        };
+        scheduler.Start();
 
         if (settings.EnableClipboardMonitor)
         {
@@ -194,6 +205,11 @@ public partial class App : Application, IDisposable
 
         if (_serviceProvider is not null)
         {
+            if (_serviceProvider.GetService<ISchedulerService>() is { } scheduler)
+            {
+                await scheduler.DisposeAsync();
+            }
+
             if (_serviceProvider.GetService<IClipboardMonitorService>() is { } clipboard)
             {
                 clipboard.Dispose();

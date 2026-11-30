@@ -1,0 +1,59 @@
+<ui:FluentWindow x:Class="JustDownIt.Desktop.Views.BatchDownloadDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Batch Download"
+                 Width="720"
+                 Height="560"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="Batch Download &amp; Wildcard Expander" Grid.Row="0" ShowMaximize="False" />
+
+        <StackPanel Grid.Row="1" Margin="0,8,0,10">
+            <DockPanel Margin="0,0,0,4">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <ui:Button Content="Paste Clipboard" Command="{Binding PasteClipboardCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Import .txt" Click="OnImportTxtClicked" Margin="0,0,6,0" />
+                    <ui:Button Content="Preview" Appearance="Primary" Command="{Binding PreviewCommand}" />
+                </StackPanel>
+                <TextBlock Text="URLs or wildcard patterns (e.g. https://example.com/part_[01-50].zip)" VerticalAlignment="Center" FontWeight="SemiBold" />
+            </DockPanel>
+            <ui:TextBox Text="{Binding RawInput, UpdateSourceTrigger=PropertyChanged}"
+                        AcceptsReturn="True"
+                        Height="110"
+                        VerticalScrollBarVisibility="Auto" />
+        </StackPanel>
+
+        <DataGrid Grid.Row="2"
+                  ItemsSource="{Binding PreviewItems}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  CanUserAddRows="False"
+                  HeadersVisibility="Column"
+                  Margin="0,0,0,10">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Filename" Binding="{Binding SuggestedFilename}" Width="160" />
+                <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="100" />
+                <DataGridTextColumn Header="Target Directory" Binding="{Binding TargetDirectory}" Width="180" />
+                <DataGridTextColumn Header="URL" Binding="{Binding Url}" Width="*" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="3">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <CheckBox Content="Auto Start" IsChecked="{Binding AutoStart}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <ui:Button Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="Queue All" Appearance="Primary" Command="{Binding QueueAllCommand}" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Opacity="0.8" />
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

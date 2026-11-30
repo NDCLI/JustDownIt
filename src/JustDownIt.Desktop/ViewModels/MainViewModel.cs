@@ -513,6 +513,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void OpenBatchDownload()
+    {
+        _navigator.ShowBatchDownloadDialog();
+        _ = LoadAsync();
+    }
+
+    [RelayCommand]
+    private void OpenQueueManager()
+    {
+        _navigator.ShowQueueManagerWindow();
+        _ = LoadAsync();
+    }
+
+    [RelayCommand]
     private void ToggleMiniWidget()
     {
         IsMiniWidgetVisible = !IsMiniWidgetVisible;

@@ -90,4 +90,9 @@ public sealed class PortableSettings
     public bool EnableToastNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartWithWindows { get; set; }
+
+    // Post-processing preferences
+    public bool AutoExtractArchives { get; set; }
+    public bool ScanWithWindowsDefender { get; set; }
+    public string? AutoMoveCompletedDirectory { get; set; }
 }

@@ -1,0 +1,68 @@
+<ui:FluentWindow x:Class="JustDownIt.Desktop.Views.QueueManagerWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Queue Manager"
+                 Width="640"
+                 Height="460"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="Queues &amp; Scheduler" Grid.Row="0" ShowMaximize="False" />
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0">
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                    <ui:Button Content="Add" Command="{Binding AddQueueCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Delete" Command="{Binding DeleteSelectedCommand}" />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Queues}" SelectedItem="{Binding SelectedQueue}" DisplayMemberPath="Name" />
+            </DockPanel>
+
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="Queue Name" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:TextBox Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+
+                <TextBlock Text="Max Concurrent Downloads (1-16)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:NumberBox Value="{Binding EditMaxConcurrent}" Minimum="1" Maximum="16" Margin="0,0,0,10" />
+
+                <CheckBox Content="Enable Time Window Schedule" IsChecked="{Binding EditScheduleEnabled}" Margin="0,0,0,8" />
+
+                <Grid Margin="0,0,0,10" IsEnabled="{Binding EditScheduleEnabled}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Start Time (HH:mm)" Margin="0,0,0,4" />
+                        <ui:TextBox Text="{Binding EditStartTime, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Stop Time (HH:mm)" Margin="0,0,0,4" />
+                        <ui:TextBox Text="{Binding EditStopTime, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Action on Queue Completion" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ComboBox ItemsSource="{Binding PostActions}" SelectedItem="{Binding EditPostAction}" Margin="0,0,0,12" />
+
+                <StackPanel Orientation="Horizontal">
+                    <ui:Button Content="Save Queue" Appearance="Primary" Command="{Binding SaveSelectedCommand}" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="#22C55E" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

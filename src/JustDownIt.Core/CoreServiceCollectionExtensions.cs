@@ -1,4 +1,5 @@
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Automation;
 using JustDownIt.Core.Eco;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
@@ -25,6 +26,13 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<IDownloadProtocolHandler, FtpProtocolHandler>();
         services.AddSingleton<IDownloadProtocolHandler, SftpProtocolHandler>();
         services.AddSingleton<IDownloadEngine, DownloadEngine>();
+
+        services.AddSingleton<ICategorizationService, CategorizationService>();
+        services.AddSingleton<IBatchUrlExpander, BatchUrlExpander>();
+        services.AddSingleton<IPostProcessor, PostProcessor>();
+        services.AddSingleton<ISystemPowerActionExecutor, WindowsPowerActionExecutor>();
+        services.AddSingleton<IQueueManager, QueueManager>();
+        services.AddSingleton<ISchedulerService, SchedulerService>();
 
         return services;
     }

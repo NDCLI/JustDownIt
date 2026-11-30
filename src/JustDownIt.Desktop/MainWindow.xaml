@@ -29,6 +29,8 @@
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                     <ui:Button Content="Add URL" Appearance="Primary" Command="{Binding AddUrlCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="Batch" Command="{Binding OpenBatchDownloadCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Queues" Command="{Binding OpenQueueManagerCommand}" Margin="0,0,8,0" />
                     <ui:Button Content="Start" Command="{Binding StartSelectedCommand}" Margin="0,0,6,0" />
                     <ui:Button Content="Pause" Command="{Binding PauseSelectedCommand}" Margin="0,0,6,0" />
                     <ui:Button Content="Stop All" Command="{Binding StopAllCommand}" Margin="0,0,12,0" />

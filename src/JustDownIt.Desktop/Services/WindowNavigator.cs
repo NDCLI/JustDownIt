@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using JustDownIt.Core.Models;
 using JustDownIt.Desktop.ViewModels;
 using JustDownIt.Desktop.Views;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,6 +47,38 @@ public sealed class WindowNavigator : IWindowNavigator
         {
             Owner = GetVisibleOwner()
         };
+        dialog.ShowDialog();
+    }
+
+    public void ShowBatchDownloadDialog()
+    {
+        var vm = _services.GetRequiredService<BatchDownloadViewModel>();
+        var dialog = new BatchDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        dialog.ShowDialog();
+    }
+
+    public void ShowQueueManagerWindow()
+    {
+        var vm = _services.GetRequiredService<QueueManagerViewModel>();
+        var window = new QueueManagerWindow(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        window.ShowDialog();
+    }
+
+    public void ShowPowerCountdownDialog(PostCompletionAction action)
+    {
+        if (action == PostCompletionAction.None)
+        {
+            return;
+        }
+
+        var vm = _services.GetRequiredService<PowerCountdownViewModel>();
+        var dialog = new PowerCountdownDialog(vm, action, _services.GetRequiredService<ThemeManagerService>());
         dialog.ShowDialog();
     }
 

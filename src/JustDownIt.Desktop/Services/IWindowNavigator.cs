@@ -1,9 +1,14 @@
+using JustDownIt.Core.Models;
+
 namespace JustDownIt.Desktop.Services;
 
 public interface IWindowNavigator
 {
     void ShowMainWindow();
     void ShowAddDownloadDialog(string? prefilledUrl = null);
+    void ShowBatchDownloadDialog();
+    void ShowQueueManagerWindow();
+    void ShowPowerCountdownDialog(PostCompletionAction action);
     void ShowSettingsWindow();
     void ShowTaskDetailsWindow(string downloadId);
     void SetMiniWidgetVisible(bool visible);
