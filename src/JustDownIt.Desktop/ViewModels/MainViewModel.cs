@@ -513,6 +513,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void OpenMediaDownload()
+    {
+        _navigator.ShowMediaDownloadDialog();
+        _ = LoadAsync();
+    }
+
+    [RelayCommand]
     private void OpenBatchDownload()
     {
         _navigator.ShowBatchDownloadDialog();

@@ -54,6 +54,8 @@ public partial class App : Application, IDisposable
 
         // Desktop services
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
+        services.AddSingleton<INamedPipeIpcServer, NamedPipeIpcServer>();
+        services.AddSingleton<INativeMessagingInstaller, NativeMessagingInstaller>();
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<INotificationService, ToastNotificationService>();
         services.AddSingleton<IStartupRegistryService, StartupRegistryService>();
@@ -63,6 +65,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton<MiniWidgetViewModel>();
         services.AddSingleton<MainViewModel>();
         services.AddTransient<AddDownloadViewModel>();
+        services.AddTransient<MediaDownloadViewModel>();
         services.AddTransient<BatchDownloadViewModel>();
         services.AddTransient<QueueManagerViewModel>();
         services.AddTransient<PowerCountdownViewModel>();
@@ -95,12 +98,14 @@ public partial class App : Application, IDisposable
         var clipboard = _serviceProvider.GetRequiredService<IClipboardMonitorService>();
         var queueManager = _serviceProvider.GetRequiredService<IQueueManager>();
         var scheduler = _serviceProvider.GetRequiredService<ISchedulerService>();
+        var ipcServer = _serviceProvider.GetRequiredService<INamedPipeIpcServer>();
 
         queueManager.QueueCompleted += (_, args) =>
         {
             Dispatcher.InvokeAsync(() => navigator.ShowPowerCountdownDialog(args.Action));
         };
         scheduler.Start();
+        ipcServer.Start();
 
         if (settings.EnableClipboardMonitor)
         {
@@ -205,6 +210,11 @@ public partial class App : Application, IDisposable
 
         if (_serviceProvider is not null)
         {
+            if (_serviceProvider.GetService<INamedPipeIpcServer>() is { } ipc)
+            {
+                await ipc.DisposeAsync();
+            }
+
             if (_serviceProvider.GetService<ISchedulerService>() is { } scheduler)
             {
                 await scheduler.DisposeAsync();

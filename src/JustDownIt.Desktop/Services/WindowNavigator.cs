@@ -50,6 +50,21 @@ public sealed class WindowNavigator : IWindowNavigator
         dialog.ShowDialog();
     }
 
+    public void ShowMediaDownloadDialog(string? prefilledUrl = null)
+    {
+        var vm = _services.GetRequiredService<MediaDownloadViewModel>();
+        if (!string.IsNullOrWhiteSpace(prefilledUrl))
+        {
+            vm.Url = prefilledUrl;
+        }
+
+        var dialog = new MediaDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        dialog.ShowDialog();
+    }
+
     public void ShowBatchDownloadDialog()
     {
         var vm = _services.GetRequiredService<BatchDownloadViewModel>();

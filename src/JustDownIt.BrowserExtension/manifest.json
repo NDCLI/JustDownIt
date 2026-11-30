@@ -8,13 +8,15 @@
     "nativeMessaging",
     "storage",
     "webRequest",
-    "activeTab"
+    "activeTab",
+    "cookies"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
   },
   "content_scripts": [
     {
@@ -26,5 +28,11 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "JustDownIt"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "justdownit@justdownit.local",
+      "strict_min_version": "109.0"
+    }
   }
 }

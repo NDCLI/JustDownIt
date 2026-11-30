@@ -15,6 +15,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ThemeManagerService _themeManager;
     private readonly IStartupRegistryService _startupRegistry;
     private readonly IClipboardMonitorService _clipboardMonitor;
+    private readonly INativeMessagingInstaller? _nativeMessagingInstaller;
 
     [ObservableProperty]
     private string _defaultDownloadDirectory = string.Empty;
@@ -49,13 +50,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _startWithWindows;
 
+    [ObservableProperty]
+    private string _browserExtensionId = string.Empty;
+
+    [ObservableProperty]
+    private string? _browserIntegrationStatus;
+
     public SettingsViewModel(
         PortableSettings settings,
         PortableSettingsStore settingsStore,
         IBandwidthLimiter bandwidthLimiter,
         ThemeManagerService themeManager,
         IStartupRegistryService startupRegistry,
-        IClipboardMonitorService clipboardMonitor)
+        IClipboardMonitorService clipboardMonitor,
+        INativeMessagingInstaller? nativeMessagingInstaller = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -63,6 +71,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _themeManager = themeManager ?? throw new ArgumentNullException(nameof(themeManager));
         _startupRegistry = startupRegistry ?? throw new ArgumentNullException(nameof(startupRegistry));
         _clipboardMonitor = clipboardMonitor ?? throw new ArgumentNullException(nameof(clipboardMonitor));
+        _nativeMessagingInstaller = nativeMessagingInstaller;
 
         LoadFromSettings();
     }
@@ -128,6 +137,31 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         await _settingsStore.SaveAsync(_settings).ConfigureAwait(false);
         CloseRequested?.Invoke(this, true);
+    }
+
+    [RelayCommand]
+    private void InstallBrowserIntegration()
+    {
+        if (_nativeMessagingInstaller is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(BrowserExtensionId))
+        {
+            BrowserIntegrationStatus = "Enter the unpacked Chromium Extension ID first.";
+            return;
+        }
+
+        var keys = _nativeMessagingInstaller.InstallAll(BrowserExtensionId.Trim());
+        BrowserIntegrationStatus = $"Registered NativeHost for {keys.Count} browser(s) (Chrome/Edge/Brave/Firefox).";
+    }
+
+    [RelayCommand]
+    private void UninstallBrowserIntegration()
+    {
+        _nativeMessagingInstaller?.UninstallAll();
+        BrowserIntegrationStatus = "Removed browser Native Messaging host entries.";
     }
 
     [RelayCommand]

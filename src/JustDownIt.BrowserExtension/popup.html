@@ -7,9 +7,22 @@
 </head>
 <body>
   <main class="container">
-    <h1>JustDownIt</h1>
-    <p id="status">Desktop connection: initializing (Milestone 5)</p>
-    <ul id="streams"></ul>
+    <header class="header">
+      <h1>JustDownIt</h1>
+      <span id="connection-badge" class="badge offline">Checking...</span>
+    </header>
+
+    <label class="toggle-row">
+      <input type="checkbox" id="intercept-toggle" checked />
+      <span>Intercept browser downloads (&gt; 5 MB)</span>
+    </label>
+    <p class="hint">Hold <strong>Alt</strong> or <strong>Ctrl</strong> while clicking to bypass.</p>
+
+    <section class="streams-section">
+      <h2>Detected Media Streams</h2>
+      <ul id="streams-list"></ul>
+      <p id="empty-streams" class="hint">No HLS/DASH or video streams detected on this tab yet.</p>
+    </section>
   </main>
   <script src="popup.js"></script>
 </body>

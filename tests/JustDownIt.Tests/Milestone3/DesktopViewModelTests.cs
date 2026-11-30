@@ -116,6 +116,7 @@ public sealed class DesktopViewModelTests : IDisposable
         public bool MainShown { get; private set; }
         public void ShowMainWindow() => MainShown = true;
         public void ShowAddDownloadDialog(string? prefilledUrl = null) { }
+        public void ShowMediaDownloadDialog(string? prefilledUrl = null) { }
         public void ShowBatchDownloadDialog() { }
         public void ShowQueueManagerWindow() { }
         public void ShowPowerCountdownDialog(PostCompletionAction action) { }

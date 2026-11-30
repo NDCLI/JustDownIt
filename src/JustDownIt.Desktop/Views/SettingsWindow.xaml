@@ -59,7 +59,26 @@
                 <CheckBox Content="Monitor Clipboard for URLs (WM_CLIPBOARDUPDATE)" IsChecked="{Binding EnableClipboardMonitor}" Margin="0,0,0,6" />
                 <CheckBox Content="Enable Windows Toast Notifications" IsChecked="{Binding EnableToastNotifications}" Margin="0,0,0,6" />
                 <CheckBox Content="Minimize to System Tray on Close" IsChecked="{Binding MinimizeToTrayOnClose}" Margin="0,0,0,6" />
-                <CheckBox Content="Start with Windows (HKCU Run Registry)" IsChecked="{Binding StartWithWindows}" Margin="0,0,0,6" />
+                <CheckBox Content="Start with Windows (HKCU Run Registry)" IsChecked="{Binding StartWithWindows}" Margin="0,0,0,12" />
+
+                <Border BorderBrush="#262C36" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Browser Native Messaging Integration (Chrome / Edge / Brave / Firefox)" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox Grid.Column="0" Text="{Binding BrowserExtensionId, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Chromium Extension ID" />
+                            <ui:Button Grid.Column="2" Content="Install" Appearance="Primary" Command="{Binding InstallBrowserIntegrationCommand}" />
+                            <ui:Button Grid.Column="4" Content="Uninstall" Command="{Binding UninstallBrowserIntegrationCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding BrowserIntegrationStatus}" FontSize="11" Foreground="#60A5FA" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
 

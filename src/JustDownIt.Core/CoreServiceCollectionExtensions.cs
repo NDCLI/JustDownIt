@@ -2,6 +2,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Automation;
 using JustDownIt.Core.Eco;
 using JustDownIt.Core.Engine;
+using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
 using JustDownIt.Core.Protocols;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,6 +34,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ISystemPowerActionExecutor, WindowsPowerActionExecutor>();
         services.AddSingleton<IQueueManager, QueueManager>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
+        services.AddSingleton<IMediaEngine, YtDlpMediaEngine>();
 
         return services;
     }

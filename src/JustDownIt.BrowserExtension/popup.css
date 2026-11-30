@@ -1,19 +1,101 @@
 body {
   margin: 0;
   padding: 12px;
-  width: 300px;
+  width: 340px;
   font-family: "Segoe UI", system-ui, sans-serif;
-  background: #14161a;
+  background: #11141a;
   color: #f3f4f6;
 }
 
-.container h1 {
-  margin: 0 0 8px 0;
-  font-size: 15px;
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
 }
 
-#status {
-  margin: 0 0 8px 0;
+.header h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge.online {
+  background: #14532d;
+  color: #86efac;
+}
+
+.badge.offline {
+  background: #7f1d1d;
+  color: #fca5a5;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
+  cursor: pointer;
+}
+
+.hint {
+  margin: 6px 0 10px 0;
+  font-size: 11px;
   color: #9ca3af;
+}
+
+.streams-section h2 {
+  margin: 8px 0 6px 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9ca3af;
+}
+
+#streams-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.stream-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: #1b2029;
+  font-size: 11px;
+}
+
+.stream-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.dl-btn {
+  border: none;
+  border-radius: 4px;
+  padding: 4px 8px;
+  background: #2563eb;
+  color: white;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dl-btn:hover {
+  background: #1d4ed8;
 }
