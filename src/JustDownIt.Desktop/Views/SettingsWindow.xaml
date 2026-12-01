@@ -479,9 +479,79 @@
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource App.TextPrimary}"
                                                Margin="0,0,0,10" />
+
+                                    <TextBlock Text="{loc:Loc Settings_PerformanceModeLabel}"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,0,6" />
+                                    <Border CornerRadius="12"
+                                            Padding="4"
+                                            Margin="0,0,0,6"
+                                            HorizontalAlignment="Left"
+                                            Background="{DynamicResource App.BadgeBg}"
+                                            BorderBrush="{DynamicResource App.CardBorder}"
+                                            BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton GroupName="SettingsPerformanceMode"
+                                                         Tag="Turbo"
+                                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                                         IsChecked="{Binding IsTurboMode, Mode=OneWay}"
+                                                         Command="{Binding SelectPerformanceModeCommand}"
+                                                         CommandParameter="Turbo"
+                                                         Padding="14,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="Flash24" FontSize="13" Margin="0,0,5,0" />
+                                                    <TextBlock Text="{loc:Loc Mode_Turbo}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton GroupName="SettingsPerformanceMode"
+                                                         Tag="Balanced"
+                                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                                         IsChecked="{Binding IsBalancedMode, Mode=OneWay}"
+                                                         Command="{Binding SelectPerformanceModeCommand}"
+                                                         CommandParameter="Balanced"
+                                                         Padding="14,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="Options24" FontSize="13" Margin="0,0,5,0" />
+                                                    <TextBlock Text="{loc:Loc Mode_Balanced}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton GroupName="SettingsPerformanceMode"
+                                                         Tag="Marathon"
+                                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                                         IsChecked="{Binding IsMarathonMode, Mode=OneWay}"
+                                                         Command="{Binding SelectPerformanceModeCommand}"
+                                                         CommandParameter="Marathon"
+                                                         Padding="14,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="Clock24" FontSize="13" Margin="0,0,5,0" />
+                                                    <TextBlock Text="{loc:Loc Mode_Marathon}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Text="{Binding PerformanceModeDescription}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,12" />
+
+                                    <CheckBox Content="{loc:Loc Settings_PreventSleep}" IsChecked="{Binding PreventSleepWhileDownloading}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_TurboAutoScaling}" IsChecked="{Binding EnableTurboAutoScaling}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_AutoReconnect}" IsChecked="{Binding AutoReconnectOnNetworkDrop}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_LowImpactMode}" IsChecked="{Binding LowImpactPerformanceMode}" Margin="0,0,0,12" />
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="180" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{loc:Loc Settings_MinFreeDiskMb}"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="Wrap" />
+                                        <ui:NumberBox Grid.Column="2" Value="{Binding MinimumFreeDiskSpaceMb}" Minimum="0" Maximum="102400" />
+                                    </Grid>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />

@@ -14,6 +14,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     private readonly ICategorizationService _categorizer;
     private readonly IDownloadEngine _engine;
     private readonly PortableSettings _settings;
+    private readonly IQueueManager? _queueManager;
 
     [ObservableProperty]
     private string _rawInput = string.Empty;
@@ -31,12 +32,14 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         IBatchUrlExpander expander,
         ICategorizationService categorizer,
         IDownloadEngine engine,
-        PortableSettings settings)
+        PortableSettings settings,
+        IQueueManager? queueManager = null)
     {
         _expander = expander ?? throw new ArgumentNullException(nameof(expander));
         _categorizer = categorizer ?? throw new ArgumentNullException(nameof(categorizer));
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _queueManager = queueManager;
     }
 
     public ObservableCollection<BatchPreviewItem> PreviewItems { get; } = [];
@@ -99,6 +102,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             await PreviewAsync();
         }
 
+        var useManagedQueueDispatch = AutoStart && _queueManager is not null && PreviewItems.Count > 1;
         foreach (var item in PreviewItems)
         {
             await _engine.EnqueueAsync(new DownloadRequest
@@ -109,8 +113,13 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
                 Category = item.Category,
                 QueueId = SelectedQueueId,
                 MaxConnections = _settings.DefaultMaxConnections,
-                AutoStart = AutoStart
+                AutoStart = useManagedQueueDispatch ? false : AutoStart
             });
+        }
+
+        if (useManagedQueueDispatch && _queueManager is not null)
+        {
+            await _queueManager.DispatchPendingAsync();
         }
 
         CloseRequested?.Invoke(this, true);

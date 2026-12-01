@@ -172,6 +172,61 @@
         </Setter>
     </Style>
 
+    <!-- 3-Position Segmented Mode Switch (Turbo / Balanced / Marathon 24/7) -->
+    <Style x:Key="ThreeStateModeRadioStyle" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Pill"
+                            Background="Transparent"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource App.CardBgHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Tag" Value="Turbo" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Pill" Property="Background" Value="#FF2563EB" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Tag" Value="Balanced" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Pill" Property="Background" Value="#FF16A34A" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Tag" Value="Marathon" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Pill" Property="Background" Value="#FFD97706" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Global Green (ON) / Red (OFF) Toggle Switch style for every CheckBox across the app -->
     <Style TargetType="{x:Type CheckBox}">
         <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />

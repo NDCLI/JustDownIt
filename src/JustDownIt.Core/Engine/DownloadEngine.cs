@@ -27,6 +27,7 @@ public sealed class DownloadEngine : IDownloadEngine
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _completedWorkStealCounts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _networkInterruptedDownloadIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset NextRetryUtc, int Attempt)> _deferredNetworkRetries = new(StringComparer.Ordinal);
     private readonly object _timerLock = new();
     private CancellationTokenSource? _idleLoopCts;
     private Task? _idleLoopTask;
@@ -56,6 +57,7 @@ public sealed class DownloadEngine : IDownloadEngine
     }
 
     public event EventHandler<EngineSnapshot>? SnapshotUpdated;
+    public event EventHandler<string>? TaskStateChanged;
 
     public bool IsIdleTimerRunning
     {
@@ -190,6 +192,7 @@ public sealed class DownloadEngine : IDownloadEngine
         if (item.Status is DownloadStatus.Paused or DownloadStatus.Failed)
         {
             _networkInterruptedDownloadIds.TryRemove(downloadId, out _);
+            _deferredNetworkRetries.TryRemove(downloadId, out _);
             item.Status = DownloadStatus.Queued;
             item.ErrorMessage = null;
             item.UpdatedAt = DateTimeOffset.UtcNow;
@@ -234,6 +237,7 @@ public sealed class DownloadEngine : IDownloadEngine
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
         _networkInterruptedDownloadIds.TryRemove(downloadId, out _);
+        _deferredNetworkRetries.TryRemove(downloadId, out _);
 
         if (_activeSessions.TryGetValue(downloadId, out var session))
         {
@@ -383,6 +387,17 @@ public sealed class DownloadEngine : IDownloadEngine
                 }
 
                 session.Coordinator.InitializeSegments(existingChunks);
+                if (item.TotalBytes > 0)
+                {
+                    var remainingNeeded = Math.Max(0L, item.TotalBytes - session.Coordinator.GetDownloadedBytes());
+                    var reserveBytes = Math.Max(0L, _settings.MinimumFreeDiskSpaceMb) * 1_048_576L;
+                    if (!HasSufficientDiskSpace(item.SaveDirectory, remainingNeeded, reserveBytes, out var freeBytes))
+                    {
+                        throw new IOException(
+                            $"Insufficient disk space in '{item.SaveDirectory}': need {remainingNeeded + reserveBytes:N0} bytes (including reserve), only {freeBytes:N0} bytes free.");
+                    }
+                }
+
                 item.Status = DownloadStatus.Downloading;
                 item.ErrorMessage = null;
                 item.UpdatedAt = DateTimeOffset.UtcNow;
@@ -398,7 +413,9 @@ public sealed class DownloadEngine : IDownloadEngine
                         bandwidthLimiter: _bandwidthLimiter,
                         effectiveMaxConnections: effectiveMaxConnections,
                         bufferFlushSizeBytes: bufferFlushBytes,
-                        maxRetries: _settings.MaxRetries,
+                        maxRetries: _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                            ? Math.Max(_settings.MaxRetries, 8)
+                            : _settings.MaxRetries,
                         baseRetryDelayMs: _settings.BaseRetryDelayMs,
                         urlProvider: session.GetUrl,
                         headersProvider: session.GetHeaders,
@@ -411,7 +428,9 @@ public sealed class DownloadEngine : IDownloadEngine
                         autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
                         lowImpactMode: _settings.LowImpactPerformanceMode,
                         enableTurboAutoScaling: _settings.EnableTurboAutoScaling,
-                        isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower);
+                        isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower,
+                        performanceMode: _settings.PerformanceMode,
+                        activeDownloadCount: Math.Max(1, _activeSessions.Count));
 
                     await handler.DownloadAsync(context, ct).ConfigureAwait(false);
                     break;
@@ -524,11 +543,13 @@ public sealed class DownloadEngine : IDownloadEngine
 
             DetachActiveSession(session);
             _networkInterruptedDownloadIds.TryRemove(item.Id, out _);
+            _deferredNetworkRetries.TryRemove(item.Id, out _);
             item.Status = DownloadStatus.Completed;
             item.CompletedAt = DateTimeOffset.UtcNow;
             item.UpdatedAt = item.CompletedAt.Value;
             await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
             await _repository.AppendLogAsync(item.Id, "Info", $"Completed: {item.FinalPath}", CancellationToken.None).ConfigureAwait(false);
+            TaskStateChanged?.Invoke(this, item.Id);
         }
         catch (OperationCanceledException)
         {
@@ -542,6 +563,7 @@ public sealed class DownloadEngine : IDownloadEngine
             await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
             await _repository.AppendLogAsync(item.Id, "Info", $"Download {item.Status} at {item.DownloadedBytes} bytes.", CancellationToken.None)
                 .ConfigureAwait(false);
+            TaskStateChanged?.Invoke(this, item.Id);
         }
         catch (Exception ex)
         {
@@ -557,11 +579,16 @@ public sealed class DownloadEngine : IDownloadEngine
             if (_settings.AutoReconnectOnNetworkDrop && IsTransientNetworkException(ex))
             {
                 _networkInterruptedDownloadIds.TryAdd(item.Id, 0);
+                if (_settings.PerformanceMode == DownloadPerformanceMode.Marathon)
+                {
+                    ScheduleDeferredMarathonRetry(item.Id);
+                }
             }
 
             await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
             await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
             await _repository.AppendLogAsync(item.Id, "Error", ex.Message, CancellationToken.None).ConfigureAwait(false);
+            TaskStateChanged?.Invoke(this, item.Id);
         }
         finally
         {
@@ -623,8 +650,104 @@ public sealed class DownloadEngine : IDownloadEngine
         });
     }
 
+    public async Task<int> RetryDeferredNetworkFailuresAsync(CancellationToken ct = default)
+    {
+        if (_deferredNetworkRetries.IsEmpty || Volatile.Read(ref _disposed) != 0)
+        {
+            return 0;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var retried = 0;
+        foreach (var (id, entry) in _deferredNetworkRetries.ToArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry.NextRetryUtc > now)
+            {
+                continue;
+            }
+
+            if (_deferredNetworkRetries.TryRemove(id, out _))
+            {
+                try
+                {
+                    var item = await _repository.GetByIdAsync(id, ct).ConfigureAwait(false);
+                    if (item is not null && item.Status == DownloadStatus.Failed)
+                    {
+                        await ResumeAsync(id, ct).ConfigureAwait(false);
+                        retried++;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Deferred Marathon retry failed for {DownloadId}.", id);
+                }
+            }
+        }
+
+        return retried;
+    }
+
+    private void ScheduleDeferredMarathonRetry(string downloadId)
+    {
+        var nextAttempt = _deferredNetworkRetries.TryGetValue(downloadId, out var prev) ? prev.Attempt + 1 : 1;
+        if (nextAttempt > 24)
+        {
+            return;
+        }
+
+        var delaySeconds = nextAttempt switch
+        {
+            1 => 60,
+            2 => 180,
+            3 => 300,
+            _ => 900
+        };
+        _deferredNetworkRetries[downloadId] = (DateTimeOffset.UtcNow.AddSeconds(delaySeconds), nextAttempt);
+    }
+
+    internal static bool HasSufficientDiskSpace(
+        string directoryPath,
+        long remainingBytes,
+        long minFreeReserveBytes,
+        out long availableFreeBytes)
+    {
+        availableFreeBytes = long.MaxValue;
+        if (remainingBytes <= 0 && minFreeReserveBytes <= 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(directoryPath));
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return true;
+            }
+
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady)
+            {
+                return true;
+            }
+
+            availableFreeBytes = drive.AvailableFreeSpace;
+            return availableFreeBytes >= remainingBytes + Math.Max(0L, minFreeReserveBytes);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
     private void DetachActiveSession(ActiveSession session)
     {
+        if (_completedWorkStealCounts.Count > 512)
+        {
+            _completedWorkStealCounts.Clear();
+        }
+
         _completedWorkStealCounts[session.Item.Id] = session.Coordinator.WorkStealCount;
         _bandwidthLimiter.RemoveDownloadLimit(session.Item.Id);
         if (_activeSessions.TryRemove(session.Item.Id, out _))
@@ -690,9 +813,11 @@ public sealed class DownloadEngine : IDownloadEngine
 
                 EmitSnapshot();
 
-                var checkpointIntervalMs = _settings.LowImpactPerformanceMode
-                    ? Math.Max(_settings.ChunkCheckpointIntervalMs, 2500)
-                    : _settings.ChunkCheckpointIntervalMs;
+                var checkpointIntervalMs = _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                    ? Math.Max(_settings.ChunkCheckpointIntervalMs, 5000)
+                    : _settings.LowImpactPerformanceMode
+                        ? Math.Max(_settings.ChunkCheckpointIntervalMs, 2500)
+                        : _settings.ChunkCheckpointIntervalMs;
                 if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= checkpointIntervalMs)
                 {
                     lastCheckpoint = Stopwatch.GetTimestamp();
@@ -704,13 +829,19 @@ public sealed class DownloadEngine : IDownloadEngine
                             continue;
                         }
 
-                        var chunks = session.Coordinator.GetSnapshot();
                         var downloaded = session.Coordinator.GetDownloadedBytes();
+                        if (downloaded == session.LastCheckpointedBytes)
+                        {
+                            continue;
+                        }
+
+                        var chunks = session.Coordinator.GetSnapshot();
                         await _repository.SaveChunksAsync(session.Item.Id, chunks, ct).ConfigureAwait(false);
                         if (session.Item.Status == DownloadStatus.Downloading && _activeSessions.ContainsKey(session.Item.Id))
                         {
                             await _repository.UpdateProgressAsync(session.Item.Id, downloaded, DownloadStatus.Downloading, ct)
                                 .ConfigureAwait(false);
+                            session.LastCheckpointedBytes = downloaded;
                         }
                     }
                 }
@@ -926,6 +1057,7 @@ public sealed class DownloadEngine : IDownloadEngine
         public CancellationToken Token => _cts.Token;
         public Task? RunTask { get; set; }
         public DownloadStatus? RequestedStopStatus { get; set; }
+        public long LastCheckpointedBytes { get; set; } = -1;
 
         public void AddSpeedSampleBytes(int bytes) => Interlocked.Add(ref _speedSampleBytes, bytes);
 

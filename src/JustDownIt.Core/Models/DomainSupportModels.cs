@@ -84,6 +84,34 @@ public sealed class PortableSettings
     public bool AutoReconnectOnNetworkDrop { get; set; } = true;
     public bool LowImpactPerformanceMode { get; set; }
     public bool EnableTurboAutoScaling { get; set; } = true;
+    public DownloadPerformanceMode PerformanceMode { get; set; } = DownloadPerformanceMode.Turbo;
+    public int MaxConcurrentDownloads { get; set; } = 3;
+    public bool PreventSleepWhileDownloading { get; set; } = true;
+    public long MinimumFreeDiskSpaceMb { get; set; } = 512;
+
+    public void ApplyPerformanceMode(DownloadPerformanceMode mode)
+    {
+        PerformanceMode = mode;
+        switch (mode)
+        {
+            case DownloadPerformanceMode.Turbo:
+                EnableTurboAutoScaling = true;
+                LowImpactPerformanceMode = false;
+                break;
+
+            case DownloadPerformanceMode.Balanced:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = false;
+                break;
+
+            case DownloadPerformanceMode.Marathon:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = true;
+                AutoReconnectOnNetworkDrop = true;
+                PreventSleepWhileDownloading = true;
+                break;
+        }
+    }
 
     // UI, Appearance & Localization preferences
     public string Language { get; set; } = "system";

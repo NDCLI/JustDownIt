@@ -55,6 +55,61 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _enableTurboAutoScaling = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTurboMode))]
+    [NotifyPropertyChangedFor(nameof(IsBalancedMode))]
+    [NotifyPropertyChangedFor(nameof(IsMarathonMode))]
+    [NotifyPropertyChangedFor(nameof(PerformanceModeDescription))]
+    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Turbo;
+
+    [ObservableProperty]
+    private bool _preventSleepWhileDownloading = true;
+
+    [ObservableProperty]
+    private long _minimumFreeDiskSpaceMb = 512;
+
+    public bool IsTurboMode => SelectedPerformanceMode == DownloadPerformanceMode.Turbo;
+    public bool IsBalancedMode => SelectedPerformanceMode == DownloadPerformanceMode.Balanced;
+    public bool IsMarathonMode => SelectedPerformanceMode == DownloadPerformanceMode.Marathon;
+
+    public string PerformanceModeDescription => SelectedPerformanceMode switch
+    {
+        DownloadPerformanceMode.Marathon => _localization.Get("Mode_Marathon_Desc"),
+        DownloadPerformanceMode.Balanced => _localization.Get("Mode_Balanced_Desc"),
+        _ => _localization.Get("Mode_Turbo_Desc")
+    };
+
+    [RelayCommand]
+    private void SelectPerformanceMode(string? modeName)
+    {
+        if (string.IsNullOrWhiteSpace(modeName) ||
+            !Enum.TryParse<DownloadPerformanceMode>(modeName, ignoreCase: true, out var mode))
+        {
+            return;
+        }
+
+        SelectedPerformanceMode = mode;
+        switch (mode)
+        {
+            case DownloadPerformanceMode.Turbo:
+                EnableTurboAutoScaling = true;
+                LowImpactPerformanceMode = false;
+                break;
+
+            case DownloadPerformanceMode.Balanced:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = false;
+                break;
+
+            case DownloadPerformanceMode.Marathon:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = true;
+                AutoReconnectOnNetworkDrop = true;
+                PreventSleepWhileDownloading = true;
+                break;
+        }
+    }
+
+    [ObservableProperty]
     private string _selectedLanguage = "system";
 
     [ObservableProperty]
@@ -285,6 +340,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AutoReconnectOnNetworkDrop = _settings.AutoReconnectOnNetworkDrop;
             LowImpactPerformanceMode = _settings.LowImpactPerformanceMode;
             EnableTurboAutoScaling = _settings.EnableTurboAutoScaling;
+            SelectedPerformanceMode = _settings.PerformanceMode;
+            PreventSleepWhileDownloading = _settings.PreventSleepWhileDownloading;
+            MinimumFreeDiskSpaceMb = Math.Clamp(_settings.MinimumFreeDiskSpaceMb, 0, 102_400);
 
             SelectedLanguage = LocalizationManager.NormalizeCode(_settings.Language);
             SelectedTheme = normalized.Theme;
@@ -601,6 +659,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.AutoReconnectOnNetworkDrop = AutoReconnectOnNetworkDrop;
         _settings.LowImpactPerformanceMode = LowImpactPerformanceMode;
         _settings.EnableTurboAutoScaling = EnableTurboAutoScaling;
+        _settings.PerformanceMode = SelectedPerformanceMode;
+        _settings.PreventSleepWhileDownloading = PreventSleepWhileDownloading;
+        _settings.MinimumFreeDiskSpaceMb = Math.Clamp(MinimumFreeDiskSpaceMb, 0, 102_400);
 
         var normalized = ThemeManagerService.NormalizeAppearance(new PortableSettings
         {

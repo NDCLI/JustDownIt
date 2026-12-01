@@ -16,6 +16,7 @@ public sealed class EcoPowerService : IEcoPowerService
 
     private readonly ISystemPowerStatusProvider _powerStatusProvider;
     private readonly IEcoQoSController _ecoQoSController;
+    private readonly ISystemAwakeService? _systemAwakeService;
     private readonly PortableSettings _settings;
     private readonly object _sync = new();
 
@@ -28,11 +29,13 @@ public sealed class EcoPowerService : IEcoPowerService
     public EcoPowerService(
         ISystemPowerStatusProvider powerStatusProvider,
         IEcoQoSController ecoQoSController,
-        PortableSettings? settings = null)
+        PortableSettings? settings = null,
+        ISystemAwakeService? systemAwakeService = null)
     {
         _powerStatusProvider = powerStatusProvider ?? throw new ArgumentNullException(nameof(powerStatusProvider));
         _ecoQoSController = ecoQoSController ?? throw new ArgumentNullException(nameof(ecoQoSController));
         _settings = settings ?? new PortableSettings();
+        _systemAwakeService = systemAwakeService;
 
         _powerStatusProvider.PowerModeChanged += OnPowerModeChanged;
 
@@ -162,6 +165,9 @@ public sealed class EcoPowerService : IEcoPowerService
     {
         var preferEco = ShouldEnableEcoQoS_NoLock();
         _ecoQoSController.SetEcoMode(preferEco);
+        _systemAwakeService?.SetKeepingAwake(
+            _activeDownloadCount > 0 &&
+            (_settings.PreventSleepWhileDownloading || _settings.PerformanceMode == DownloadPerformanceMode.Marathon));
 
         var nextPolicy = BuildPolicy(_currentProfile, Math.Clamp(_settings.DefaultMaxConnections, 1, 48), preferEco);
         if (nextPolicy == _currentPolicy)
@@ -174,6 +180,7 @@ public sealed class EcoPowerService : IEcoPowerService
     }
 
     private bool ShouldEnableEcoQoS_NoLock() =>
+        _settings.PerformanceMode == DownloadPerformanceMode.Marathon ||
         _settings.LowImpactPerformanceMode ||
         _activeDownloadCount == 0 ||
         _isBackgroundMode ||
@@ -199,6 +206,14 @@ public sealed class EcoPowerService : IEcoPowerService
                 AnimationsEnabled: false,
                 PreferEcoQoS: preferEcoQoS),
 
+            _ when _settings.PerformanceMode == DownloadPerformanceMode.Marathon => new EcoPolicy(
+                Profile: PowerProfile.AcPower,
+                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 16),
+                FlushBufferSizeBytes: 4_194_304,
+                UiRefreshIntervalMs: 750,
+                AnimationsEnabled: true,
+                PreferEcoQoS: true),
+
             _ when _settings.LowImpactPerformanceMode => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
                 MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 8),
@@ -206,6 +221,14 @@ public sealed class EcoPowerService : IEcoPowerService
                 UiRefreshIntervalMs: 600,
                 AnimationsEnabled: true,
                 PreferEcoQoS: true),
+
+            _ when _settings.PerformanceMode == DownloadPerformanceMode.Balanced => new EcoPolicy(
+                Profile: PowerProfile.AcPower,
+                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 24),
+                FlushBufferSizeBytes: Math.Clamp(_settings.BufferFlushSizeAcBytes, 65_536, 4_194_304),
+                UiRefreshIntervalMs: AcUiRefreshIntervalMs,
+                AnimationsEnabled: true,
+                PreferEcoQoS: preferEcoQoS),
 
             _ => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
@@ -232,6 +255,7 @@ public sealed class EcoPowerService : IEcoPowerService
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             _powerStatusProvider.PowerModeChanged -= OnPowerModeChanged;
+            _systemAwakeService?.SetKeepingAwake(false);
         }
     }
 }

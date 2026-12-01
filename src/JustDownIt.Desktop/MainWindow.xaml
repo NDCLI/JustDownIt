@@ -601,21 +601,70 @@
                 BorderBrush="{DynamicResource App.DividerBrush}"
                 BorderThickness="0,1,0,0">
             <DockPanel>
-                <Border DockPanel.Dock="Right"
-                        CornerRadius="10"
-                        Padding="10,3"
-                        Background="{DynamicResource App.AccentSubtleBrush}">
-                    <StackPanel Orientation="Horizontal">
-                        <ui:SymbolIcon Symbol="Flash24"
-                                       FontSize="13"
-                                       Foreground="{DynamicResource App.AccentVividBrush}"
-                                       Margin="0,0,5,0" />
-                        <TextBlock Text="{Binding PowerProfileBadge}"
-                                   FontSize="{DynamicResource App.FontSize.Xs}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource App.TextPrimary}" />
-                    </StackPanel>
-                </Border>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 3-Position Operating Mode Switch -->
+                    <Border CornerRadius="12"
+                            Padding="3"
+                            Margin="0,0,10,0"
+                            Background="{DynamicResource App.BadgeBg}"
+                            BorderBrush="{DynamicResource App.CardBorder}"
+                            BorderThickness="1"
+                            ToolTip="{Binding PerformanceModeTooltip}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton GroupName="MainPerformanceMode"
+                                         Tag="Turbo"
+                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                         IsChecked="{Binding IsTurboMode, Mode=OneWay}"
+                                         Command="{Binding SetPerformanceModeCommand}"
+                                         CommandParameter="Turbo"
+                                         ToolTip="{loc:Loc Mode_Turbo_Desc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Flash24" FontSize="12" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Mode_Turbo}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainPerformanceMode"
+                                         Tag="Balanced"
+                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                         IsChecked="{Binding IsBalancedMode, Mode=OneWay}"
+                                         Command="{Binding SetPerformanceModeCommand}"
+                                         CommandParameter="Balanced"
+                                         ToolTip="{loc:Loc Mode_Balanced_Desc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Options24" FontSize="12" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Mode_Balanced}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainPerformanceMode"
+                                         Tag="Marathon"
+                                         Style="{StaticResource ThreeStateModeRadioStyle}"
+                                         IsChecked="{Binding IsMarathonMode, Mode=OneWay}"
+                                         Command="{Binding SetPerformanceModeCommand}"
+                                         CommandParameter="Marathon"
+                                         ToolTip="{loc:Loc Mode_Marathon_Desc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Clock24" FontSize="12" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Mode_Marathon}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
+
+                    <Border CornerRadius="10"
+                            Padding="10,3"
+                            Background="{DynamicResource App.AccentSubtleBrush}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Flash24"
+                                           FontSize="13"
+                                           Foreground="{DynamicResource App.AccentVividBrush}"
+                                           Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding PowerProfileBadge}"
+                                       FontSize="{DynamicResource App.FontSize.Xs}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource App.TextPrimary}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{loc:Loc Status_TotalSpeed}"

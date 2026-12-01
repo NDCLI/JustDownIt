@@ -68,3 +68,10 @@ public enum CategoryRuleType
     RegexFilename = 1,
     RegexDomain = 2
 }
+
+public enum DownloadPerformanceMode
+{
+    Turbo = 0,
+    Balanced = 1,
+    Marathon = 2
+}

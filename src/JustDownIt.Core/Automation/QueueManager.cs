@@ -13,17 +13,20 @@ public sealed class QueueManager : IQueueManager, IDisposable
     private readonly IQueueRepository _queueRepository;
     private readonly IDownloadRepository _downloadRepository;
     private readonly IDownloadEngine _engine;
+    private readonly PortableSettings _settings;
     private readonly SemaphoreSlim _dispatchLock = new(1, 1);
     private readonly HashSet<string> _queuesWithActiveCycle = new(StringComparer.Ordinal);
 
     public QueueManager(
         IQueueRepository queueRepository,
         IDownloadRepository downloadRepository,
-        IDownloadEngine engine)
+        IDownloadEngine engine,
+        PortableSettings? settings = null)
     {
         _queueRepository = queueRepository ?? throw new ArgumentNullException(nameof(queueRepository));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        _settings = settings ?? new PortableSettings();
     }
 
     public event EventHandler<QueueCompletedEventArgs>? QueueCompleted;
@@ -101,7 +104,10 @@ public sealed class QueueManager : IQueueManager, IDisposable
                     _queuesWithActiveCycle.Add(queue.Id);
                 }
 
-                var slotsAvailable = Math.Max(0, queue.MaxConcurrent - active.Count);
+                var effectiveLimit = _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                    ? Math.Clamp(Math.Min(queue.MaxConcurrent, 2), 1, 2)
+                    : Math.Clamp(queue.MaxConcurrent, 1, 16);
+                var slotsAvailable = Math.Max(0, effectiveLimit - active.Count);
                 for (var i = 0; i < Math.Min(slotsAvailable, queued.Count); i++)
                 {
                     await _engine.StartAsync(queued[i].Id, ct).ConfigureAwait(false);

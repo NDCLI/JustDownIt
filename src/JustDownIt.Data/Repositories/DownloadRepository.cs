@@ -276,4 +276,36 @@ public sealed class DownloadRepository : IDownloadRepository
             return rows.AsList();
         }, ct);
     }
+
+    public Task PruneOldLogsAsync(int maxLogsPerDownload = 500, CancellationToken ct = default)
+    {
+        var keep = Math.Clamp(maxLogsPerDownload, 50, 5000);
+        return _connectionFactory.ExecuteWithRetryAsync(async conn =>
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                """
+                DELETE FROM download_logs
+                WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id,
+                               ROW_NUMBER() OVER (PARTITION BY download_id ORDER BY id DESC) AS rn
+                        FROM download_logs
+                    )
+                    WHERE rn > @Keep
+                );
+                """,
+                new { Keep = keep },
+                cancellationToken: ct)).ConfigureAwait(false);
+        }, ct);
+    }
+
+    public Task CheckpointWalAsync(CancellationToken ct = default)
+    {
+        return _connectionFactory.ExecuteWithRetryAsync(async conn =>
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "PRAGMA wal_checkpoint(TRUNCATE);",
+                cancellationToken: ct)).ConfigureAwait(false);
+        }, ct);
+    }
 }

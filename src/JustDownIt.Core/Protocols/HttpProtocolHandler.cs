@@ -195,15 +195,30 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         bool supportsRanges,
         bool enableTurboAutoScaling,
         bool lowImpactMode,
-        bool isAcPower)
+        bool isAcPower,
+        DownloadPerformanceMode performanceMode = DownloadPerformanceMode.Turbo,
+        int activeDownloadCount = 1)
     {
         if (!supportsRanges)
         {
             return 1;
         }
 
+        var concurrentFiles = Math.Max(1, activeDownloadCount);
         var baseCount = Math.Clamp(requestedConnections, 1, 48);
-        if (enableTurboAutoScaling && !lowImpactMode && isAcPower && totalBytes > 0)
+
+        if (performanceMode == DownloadPerformanceMode.Marathon)
+        {
+            // Steady, server-friendly concurrency for 100+ files across days without port/IP exhaustion.
+            var marathonCap = Math.Max(4, 32 / concurrentFiles);
+            baseCount = Math.Min(baseCount, Math.Min(16, marathonCap));
+        }
+        else if (performanceMode == DownloadPerformanceMode.Balanced)
+        {
+            var balancedCap = Math.Max(4, 48 / concurrentFiles);
+            baseCount = Math.Min(baseCount, Math.Min(24, balancedCap));
+        }
+        else if (enableTurboAutoScaling && !lowImpactMode && isAcPower && totalBytes > 0)
         {
             var turboTarget = totalBytes switch
             {
@@ -212,7 +227,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 >= 4L * 1024 * 1024 => 16,
                 _ => baseCount
             };
-            baseCount = Math.Max(baseCount, turboTarget);
+            var sharedTurboBudget = Math.Max(8, 64 / concurrentFiles);
+            baseCount = Math.Min(Math.Max(baseCount, turboTarget), sharedTurboBudget);
         }
 
         if (totalBytes > 0)
@@ -241,7 +257,9 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 context.Item.SupportsRanges,
                 context.EnableTurboAutoScaling,
                 context.LowImpactMode,
-                context.IsAcPower);
+                context.IsAcPower,
+                context.PerformanceMode,
+                context.ActiveDownloadCount);
 
             var workerBudget = new WorkerConcurrencyBudget(workerCount);
             var workers = new Task[workerCount];
@@ -426,7 +444,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         try
         {
             using var maxWaitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            maxWaitCts.CancelAfter(TimeSpan.FromMinutes(5));
+            var waitMinutes = context.PerformanceMode == DownloadPerformanceMode.Marathon ? 60 : 5;
+            maxWaitCts.CancelAfter(TimeSpan.FromMinutes(waitMinutes));
 
             while (!context.IsNetworkAvailable() && !maxWaitCts.IsCancellationRequested)
             {
@@ -1128,6 +1147,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
                 if (addresses.Length > 0)
                 {
+                    if (_dnsCache.Count > 256)
+                    {
+                        _dnsCache.Clear();
+                    }
+
                     _dnsCache[host] = (addresses, now + DnsCacheTtlMs);
                 }
             }

@@ -6,6 +6,7 @@ using System.Windows.Shell;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
@@ -29,6 +30,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Action<Action> _uiDispatcher;
     private readonly ITorrentEngine? _torrentEngine;
     private readonly ILocalizationService _localization;
+    private readonly PortableSettingsStore? _settingsStore;
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
     private readonly List<double> _rawSpeedSamples = [];
     private HashSet<string> _lastActiveDownloadIds = new(StringComparer.Ordinal);
@@ -123,6 +125,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _powerProfileBadge = "AC Power";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTurboMode))]
+    [NotifyPropertyChangedFor(nameof(IsBalancedMode))]
+    [NotifyPropertyChangedFor(nameof(IsMarathonMode))]
+    [NotifyPropertyChangedFor(nameof(PerformanceModeTooltip))]
+    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Turbo;
+
+    public bool IsTurboMode => SelectedPerformanceMode == DownloadPerformanceMode.Turbo;
+    public bool IsBalancedMode => SelectedPerformanceMode == DownloadPerformanceMode.Balanced;
+    public bool IsMarathonMode => SelectedPerformanceMode == DownloadPerformanceMode.Marathon;
+
+    public string PerformanceModeTooltip => SelectedPerformanceMode switch
+    {
+        DownloadPerformanceMode.Marathon => _localization.Get("Mode_Marathon_Desc"),
+        DownloadPerformanceMode.Balanced => _localization.Get("Mode_Balanced_Desc"),
+        _ => _localization.Get("Mode_Turbo_Desc")
+    };
+
+    [ObservableProperty]
     private int _activeDownloadCount;
 
     [ObservableProperty]
@@ -152,7 +172,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MiniWidgetViewModel miniWidgetViewModel,
         Action<Action>? uiDispatcher = null,
         ITorrentEngine? torrentEngine = null,
-        ILocalizationService? localizationService = null)
+        ILocalizationService? localizationService = null,
+        PortableSettingsStore? settingsStore = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
@@ -166,6 +187,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _uiDispatcher = uiDispatcher ?? DefaultWpfDispatch;
         _torrentEngine = torrentEngine;
         _localization = localizationService ?? LocalizationManager.Instance;
+        _settingsStore = settingsStore;
+        _selectedPerformanceMode = _settings.PerformanceMode;
 
         _snapshotThrottler = new UiThrottleDispatcher<EngineSnapshot>(
             () => _ecoPowerService.CurrentPolicy.UiRefreshIntervalMs,
@@ -1048,12 +1071,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task SetPerformanceModeAsync(string? modeName)
+    {
+        if (string.IsNullOrWhiteSpace(modeName) ||
+            !Enum.TryParse<DownloadPerformanceMode>(modeName, ignoreCase: true, out var mode))
+        {
+            return;
+        }
+
+        _settings.ApplyPerformanceMode(mode);
+        SelectedPerformanceMode = mode;
+        _ecoPowerService.RefreshPowerStatus();
+
+        if (_settingsStore is not null)
+        {
+            try
+            {
+                await _settingsStore.SaveAsync(_settings).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // Keep live mode active even if disk config is momentarily locked.
+            }
+        }
+    }
+
+    [RelayCommand]
     private void OpenSettings()
     {
         _navigator.ShowSettingsWindow();
         ShowSpeedGraph = _settings.ShowSpeedGraphInInspector;
         IsMiniWidgetVisible = _settings.EnableMiniWidget;
         IsDropZoneVisible = _settings.EnableDropZone;
+        SelectedPerformanceMode = _settings.PerformanceMode;
     }
 
     [RelayCommand]

@@ -15,6 +15,8 @@ public interface IDownloadRepository
     Task<IReadOnlyList<DownloadChunk>> GetChunksAsync(string downloadId, CancellationToken ct = default);
     Task AppendLogAsync(string downloadId, string level, string message, CancellationToken ct = default);
     Task<IReadOnlyList<DownloadLogEntry>> GetLogsAsync(string downloadId, int limit = 200, CancellationToken ct = default);
+    Task PruneOldLogsAsync(int maxLogsPerDownload = 500, CancellationToken ct = default) => Task.CompletedTask;
+    Task CheckpointWalAsync(CancellationToken ct = default) => Task.CompletedTask;
 }
 
 public interface IQueueRepository
@@ -82,6 +84,7 @@ public interface IDownloadProtocolHandler
 public interface IDownloadEngine : IAsyncDisposable
 {
     event EventHandler<EngineSnapshot>? SnapshotUpdated;
+    event EventHandler<string>? TaskStateChanged { add { } remove { } }
     bool IsIdleTimerRunning { get; }
     Task InitializeAsync(CancellationToken ct = default);
     Task<DownloadItem> EnqueueAsync(DownloadRequest request, CancellationToken ct = default);
@@ -90,6 +93,7 @@ public interface IDownloadEngine : IAsyncDisposable
     Task ResumeAsync(string downloadId, CancellationToken ct = default);
     Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default);
     Task RefreshDownloadUrlAsync(string downloadId, string newUrl, IReadOnlyDictionary<string, string>? newHeaders = null, string? cookies = null, CancellationToken ct = default);
+    Task<int> RetryDeferredNetworkFailuresAsync(CancellationToken ct = default) => Task.FromResult(0);
     IReadOnlyList<DownloadProgressSnapshot> GetActiveSnapshots();
     int? GetWorkStealCount(string downloadId);
 }
@@ -126,7 +130,9 @@ public sealed class DownloadTaskContext
         bool lowImpactMode = false,
         Func<bool>? isNetworkAvailableProvider = null,
         bool enableTurboAutoScaling = true,
-        bool isAcPower = true)
+        bool isAcPower = true,
+        DownloadPerformanceMode performanceMode = DownloadPerformanceMode.Turbo,
+        int activeDownloadCount = 1)
     {
         Item = item;
         Coordinator = coordinator;
@@ -141,6 +147,8 @@ public sealed class DownloadTaskContext
         LowImpactMode = lowImpactMode;
         EnableTurboAutoScaling = enableTurboAutoScaling;
         IsAcPower = isAcPower;
+        PerformanceMode = performanceMode;
+        ActiveDownloadCount = Math.Max(1, activeDownloadCount);
         _urlProvider = urlProvider;
         _headersProvider = headersProvider;
         _cookiesProvider = cookiesProvider;
@@ -164,6 +172,8 @@ public sealed class DownloadTaskContext
     public bool LowImpactMode { get; }
     public bool EnableTurboAutoScaling { get; }
     public bool IsAcPower { get; }
+    public DownloadPerformanceMode PerformanceMode { get; }
+    public int ActiveDownloadCount { get; }
 
     public string GetCurrentUrl() => _urlProvider();
     public IReadOnlyDictionary<string, string>? GetHeaders() => _headersProvider();
