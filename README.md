@@ -24,7 +24,8 @@
 ---
 
 <div align="center">
-  <img src="docs/screenshots/justdownit-main-demo.jpg" alt="JustDownIt Main Interface Demo" width="960" />
+  <img width="1218" height="764" alt="image" src="https://github.com/user-attachments/assets/53ec2605-cc65-42e8-86b3-86d6a31ea19f" />
+
   <br />
   <sub><em>Giao diện chính JustDownIt — Tải song song nhiều tệp 5 GB, biểu đồ thông lượng trực tiếp, chi tiết tệp tải & cụm 5 chế độ phát sáng.</em></sub>
 </div>
