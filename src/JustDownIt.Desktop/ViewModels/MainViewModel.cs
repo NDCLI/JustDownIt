@@ -31,6 +31,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly ILocalizationService _localization;
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
     private readonly List<double> _rawSpeedSamples = [];
+    private HashSet<string> _lastActiveDownloadIds = new(StringComparer.Ordinal);
     private bool _syncingFilters;
     private int _disposed;
 
@@ -204,23 +205,51 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var items = await _downloadRepository.GetAllAsync(ct).ConfigureAwait(false);
         var queues = await _queueRepository.GetAllAsync(ct).ConfigureAwait(false);
+        var activeSnapshots = _engine.GetActiveSnapshots();
 
         _uiDispatcher(() =>
         {
+            var selectedId = SelectedDownload?.Id;
+            var previousQueue = string.IsNullOrWhiteSpace(SelectedQueueFilter) ? "All" : SelectedQueueFilter;
+
             AllDownloads.Clear();
             foreach (var item in items)
             {
-                AllDownloads.Add(new DownloadRowViewModel(item));
+                var row = new DownloadRowViewModel(item);
+                var activeSnap = activeSnapshots.FirstOrDefault(s => string.Equals(s.DownloadId, item.Id, StringComparison.Ordinal));
+                if (activeSnap is not null)
+                {
+                    row.ApplySnapshot(activeSnap);
+                }
+
+                AllDownloads.Add(row);
             }
 
-            Queues.Clear();
-            Queues.Add(new DownloadQueue { Id = "All", Name = _localization.Get("Main_AllQueues") });
-            foreach (var q in queues)
+            _syncingFilters = true;
+            try
             {
-                Queues.Add(q);
+                Queues.Clear();
+                Queues.Add(new DownloadQueue { Id = "All", Name = _localization.Get("Main_AllQueues") });
+                foreach (var q in queues)
+                {
+                    Queues.Add(q);
+                }
+
+                SelectedQueueFilter = Queues.Any(q => string.Equals(q.Id, previousQueue, StringComparison.OrdinalIgnoreCase))
+                    ? previousQueue
+                    : "All";
+            }
+            finally
+            {
+                _syncingFilters = false;
             }
 
             ApplyFilters();
+
+            if (!string.IsNullOrWhiteSpace(selectedId))
+            {
+                SelectedDownload = FilteredDownloads.FirstOrDefault(r => string.Equals(r.Id, selectedId, StringComparison.Ordinal));
+            }
         });
     }
 
@@ -379,7 +408,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedQueueFilterChanged(string value) => ApplyFilters();
+    partial void OnSelectedQueueFilterChanged(string value)
+    {
+        if (_syncingFilters)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _syncingFilters = true;
+            try
+            {
+                SelectedQueueFilter = "All";
+            }
+            finally
+            {
+                _syncingFilters = false;
+            }
+        }
+
+        ApplyFilters();
+    }
+
     partial void OnSearchQueryChanged(string value) => ApplyFilters();
 
     partial void OnSelectedDownloadChanged(DownloadRowViewModel? value)
@@ -395,6 +446,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void ApplyFilters()
     {
+        var selectedId = SelectedDownload?.Id;
         FilteredDownloads.Clear();
         foreach (var row in AllDownloads)
         {
@@ -404,6 +456,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             FilteredDownloads.Add(row);
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedId))
+        {
+            SelectedDownload = FilteredDownloads.FirstOrDefault(r => string.Equals(r.Id, selectedId, StringComparison.Ordinal));
         }
 
         UpdateFilterCounts();
@@ -438,6 +495,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var activeIds = new HashSet<string>(StringComparer.Ordinal);
         long totalBytes = 0;
         long downloadedBytes = 0;
+        var hasMissingActiveRow = false;
+        var statusChanged = false;
 
         foreach (var snap in snapshot.Items)
         {
@@ -451,9 +510,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var row = AllDownloads.FirstOrDefault(r => string.Equals(r.Id, snap.DownloadId, StringComparison.Ordinal));
             if (row is not null)
             {
+                var prevStatus = row.Status;
                 row.ApplySnapshot(snap);
+                if (prevStatus != row.Status)
+                {
+                    statusChanged = true;
+                }
+            }
+            else
+            {
+                hasMissingActiveRow = true;
             }
         }
+
+        var hadInactiveTransition = _lastActiveDownloadIds.Any(id => !activeIds.Contains(id));
+        _lastActiveDownloadIds = activeIds;
 
         if (snapshot.ActiveDownloadCount > 0)
         {
@@ -467,42 +538,65 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 TaskbarProgressState = TaskbarItemProgressState.Indeterminate;
                 TaskbarProgressValue = 0;
             }
+
+            if (hasMissingActiveRow || hadInactiveTransition)
+            {
+                _ = SyncNonActiveRowsFromRepositoryAsync(activeIds, snapshot.Items);
+            }
         }
         else
         {
             TaskbarProgressState = TaskbarItemProgressState.None;
             TaskbarProgressValue = 0;
-            _ = SyncNonActiveRowsFromRepositoryAsync(activeIds);
+            _ = SyncNonActiveRowsFromRepositoryAsync(activeIds, snapshot.Items);
+        }
+
+        if (statusChanged)
+        {
+            ApplyFilters();
+        }
+        else
+        {
+            UpdateFilterCounts();
         }
 
         if (!_ecoPowerService.IsBackgroundMode && IsInspectorExpanded)
         {
             UpdateSpeedGraph(snapshot.AggregateSpeedBytesPerSecond);
         }
-
-        UpdateFilterCounts();
     }
 
-    private async Task SyncNonActiveRowsFromRepositoryAsync(HashSet<string> activeIds)
+    private async Task SyncNonActiveRowsFromRepositoryAsync(
+        HashSet<string> activeIds,
+        IReadOnlyList<DownloadProgressSnapshot>? liveSnapshots = null)
     {
         try
         {
             var all = await _downloadRepository.GetAllAsync().ConfigureAwait(false);
+            var activeSnapshots = liveSnapshots ?? _engine.GetActiveSnapshots();
+
             _uiDispatcher(() =>
             {
                 var changed = false;
                 foreach (var item in all)
                 {
-                    if (activeIds.Contains(item.Id))
-                    {
-                        continue;
-                    }
-
                     var row = AllDownloads.FirstOrDefault(r => string.Equals(r.Id, item.Id, StringComparison.Ordinal));
                     if (row is null)
                     {
-                        AllDownloads.Insert(0, new DownloadRowViewModel(item));
+                        var inserted = new DownloadRowViewModel(item);
+                        var activeSnap = activeSnapshots.FirstOrDefault(s => string.Equals(s.DownloadId, item.Id, StringComparison.Ordinal));
+                        if (activeSnap is not null)
+                        {
+                            inserted.ApplySnapshot(activeSnap);
+                        }
+
+                        AllDownloads.Insert(0, inserted);
                         changed = true;
+                        continue;
+                    }
+
+                    if (activeIds.Contains(item.Id))
+                    {
                         continue;
                     }
 
@@ -670,7 +764,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        if (!string.Equals(SelectedQueueFilter, "All", StringComparison.OrdinalIgnoreCase) &&
+        if (!string.IsNullOrWhiteSpace(SelectedQueueFilter) &&
+            !string.Equals(SelectedQueueFilter, "All", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(row.QueueId, SelectedQueueFilter, StringComparison.OrdinalIgnoreCase))
         {
             return false;

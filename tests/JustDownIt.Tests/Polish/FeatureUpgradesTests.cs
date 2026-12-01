@@ -529,6 +529,90 @@ public sealed class FeatureUpgradesTests : IDisposable
         vm.Dispose();
     }
 
+    [Fact]
+    public async Task MainViewModel_PreservesSelectedQueueFilterAcrossLoad_AndSyncsActiveRowsLive()
+    {
+        var repo = new InMemoryListRepo();
+        await repo.UpsertAsync(new DownloadItem
+        {
+            Id = "d-queued",
+            Filename = "first.zip",
+            Category = "Archives",
+            QueueId = "main",
+            Protocol = DownloadProtocol.Http,
+            Status = DownloadStatus.Downloading
+        });
+
+        var engine = new FakeEngine();
+        var nav = new FakeNavigator();
+        var vm = new MainViewModel(
+            engine,
+            repo,
+            new FakeQueueRepo(),
+            new FakeEco(),
+            new FakeClipboard(),
+            new PortableSettings { DefaultDownloadDirectory = _tempDir },
+            nav,
+            new FakeNotifications(),
+            new MiniWidgetViewModel(engine, nav),
+            uiDispatcher: static a => a(),
+            localizationService: new FakeLocalization());
+
+        // Simulate WPF ComboBox pushing null into SelectedQueueFilter when Queues.Clear() fires
+        vm.Queues.CollectionChanged += (_, _) =>
+        {
+            if (vm.Queues.Count == 0)
+            {
+                vm.SelectedQueueFilter = null!;
+            }
+        };
+
+        await vm.LoadAsync();
+
+        Assert.Equal("All", vm.SelectedQueueFilter);
+        var loadedRow = Assert.Single(vm.FilteredDownloads);
+        Assert.Equal("d-queued", loadedRow.Id);
+
+        // Even if SelectedQueueFilter is explicitly set to null/whitespace, rows must still display
+        vm.SelectedQueueFilter = null!;
+        Assert.Single(vm.FilteredDownloads);
+
+        // Switching filter to Downloading and receiving a brand new active download externally via snapshot syncs it live
+        vm.SelectedStatusFilter = "Downloading";
+        await repo.UpsertAsync(new DownloadItem
+        {
+            Id = "d-new",
+            Filename = "second.iso",
+            Category = "Programs",
+            QueueId = "main",
+            Protocol = DownloadProtocol.Http,
+            Status = DownloadStatus.Queued
+        });
+
+        vm.ApplySnapshotOnUi(new EngineSnapshot(
+            1,
+            2_500_000,
+            [
+                new DownloadProgressSnapshot(
+                    "d-new",
+                    "second.iso",
+                    DownloadStatus.Downloading,
+                    10_000_000,
+                    2_500_000,
+                    2_500_000,
+                    TimeSpan.FromSeconds(3),
+                    8,
+                    0,
+                    [])
+            ]));
+
+        // Give fire-and-forget SyncNonActiveRowsFromRepositoryAsync a moment to insert the missing row
+        await Task.Delay(100);
+        Assert.Contains(vm.FilteredDownloads, r => r.Id == "d-new");
+
+        vm.Dispose();
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -731,5 +815,31 @@ public sealed class FeatureUpgradesTests : IDisposable
         public string Get(string key) => LocalizationManager.EnglishStrings.TryGetValue(key, out var val) ? val : key;
         public string Format(string key, params object[] args) => string.Format(Culture, Get(key), args);
         public void SetLanguage(string? languageCode) => CurrentLanguageCode = string.IsNullOrWhiteSpace(languageCode) ? "en" : languageCode;
+    }
+
+    private sealed class InMemoryListRepo : IDownloadRepository
+    {
+        private readonly List<DownloadItem> _items = [];
+
+        public Task<DownloadItem?> GetByIdAsync(string id, CancellationToken ct = default) =>
+            Task.FromResult(_items.FirstOrDefault(i => i.Id == id));
+
+        public Task<IReadOnlyList<DownloadItem>> GetAllAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<DownloadItem>>(_items.ToList());
+
+        public Task UpsertAsync(DownloadItem item, CancellationToken ct = default)
+        {
+            var idx = _items.FindIndex(i => i.Id == item.Id);
+            if (idx >= 0) _items[idx] = item;
+            else _items.Add(item);
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateProgressAsync(string downloadId, long downloadedBytes, DownloadStatus status, CancellationToken ct = default) => Task.CompletedTask;
+        public Task DeleteAsync(string downloadId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveChunksAsync(string downloadId, IReadOnlyList<DownloadChunk> chunks, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<DownloadChunk>> GetChunksAsync(string downloadId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<DownloadChunk>>([]);
+        public Task AppendLogAsync(string downloadId, string level, string message, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<DownloadLogEntry>> GetLogsAsync(string downloadId, int limit = 200, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<DownloadLogEntry>>([]);
     }
 }
