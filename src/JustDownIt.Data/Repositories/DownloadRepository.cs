@@ -1,6 +1,7 @@
 using Dapper;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Security;
 
 namespace JustDownIt.Data.Repositories;
 
@@ -19,10 +20,16 @@ public sealed class DownloadRepository : IDownloadRepository
 
         return _connectionFactory.ExecuteWithRetryAsync(async conn =>
         {
-            return await conn.QuerySingleOrDefaultAsync<DownloadItem>(new CommandDefinition(
+            var item = await conn.QuerySingleOrDefaultAsync<DownloadItem>(new CommandDefinition(
                 "SELECT * FROM downloads WHERE id = @Id;",
                 new { Id = id },
                 cancellationToken: ct)).ConfigureAwait(false);
+            if (item is not null)
+            {
+                UnprotectSecrets(item);
+            }
+
+            return item;
         }, ct);
     }
 
@@ -33,13 +40,24 @@ public sealed class DownloadRepository : IDownloadRepository
             var rows = await conn.QueryAsync<DownloadItem>(new CommandDefinition(
                 "SELECT * FROM downloads ORDER BY created_at DESC;",
                 cancellationToken: ct)).ConfigureAwait(false);
-            return rows.AsList();
+            var list = rows.AsList();
+            foreach (var row in list)
+            {
+                UnprotectSecrets(row);
+            }
+
+            return list;
         }, ct);
     }
 
     public Task UpsertAsync(DownloadItem item, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(item);
+
+        var storageCopy = item.ShallowClone();
+        storageCopy.AuthPayload = SecretProtector.Protect(storageCopy.AuthPayload);
+        storageCopy.CookiesJson = SecretProtector.Protect(storageCopy.CookiesJson);
+        storageCopy.ProxyJson = SecretProtector.Protect(storageCopy.ProxyJson);
 
         return _connectionFactory.ExecuteWithRetryAsync(async conn =>
         {
@@ -104,9 +122,16 @@ public sealed class DownloadRepository : IDownloadRepository
                     completed_at = excluded.completed_at,
                     updated_at = excluded.updated_at;
                 """,
-                item,
+                storageCopy,
                 cancellationToken: ct)).ConfigureAwait(false);
         }, ct);
+    }
+
+    private static void UnprotectSecrets(DownloadItem item)
+    {
+        item.AuthPayload = SecretProtector.Unprotect(item.AuthPayload);
+        item.CookiesJson = SecretProtector.Unprotect(item.CookiesJson);
+        item.ProxyJson = SecretProtector.Unprotect(item.ProxyJson);
     }
 
     public Task UpdateProgressAsync(

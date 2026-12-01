@@ -66,7 +66,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
                 var suggestedName = ResolveFilename(headResponse, headFinalUri, request.Filename);
                 var finalUrl = headFinalUri.AbsoluteUri;
-                var eTag = headResponse.Headers.ETag?.Tag;
+                var eTag = headResponse.Headers.ETag?.ToString();
                 var lastMod = headResponse.Content.Headers.LastModified?.ToString("R", CultureInfo.InvariantCulture);
                 var mimeType = headMime;
                 var httpVer = headResponse.Version.ToString();
@@ -171,7 +171,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 TotalBytes: totalBytes,
                 SupportsRanges: supportsRanges && totalBytes > 0,
                 SuggestedFilename: name,
-                ETag: rangeResponse.Headers.ETag?.Tag,
+                ETag: rangeResponse.Headers.ETag?.ToString(),
                 LastModified: rangeResponse.Content.Headers.LastModified?.ToString("R", CultureInfo.InvariantCulture),
                 MimeType: rangeResponse.Content.Headers.ContentType?.MediaType,
                 FinalUrl: effectiveUrl,
@@ -192,16 +192,37 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         try
         {
+            using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            RemoteResourceChangedException? remoteChangedEx = null;
             var workerCount = context.Item.SupportsRanges ? context.EffectiveMaxConnections : 1;
             var workers = new Task[workerCount];
 
             for (var i = 0; i < workerCount; i++)
             {
                 var workerId = i;
-                workers[i] = RunWorkerAsync(workerId, client, context, ct);
+                workers[i] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await RunWorkerAsync(workerId, client, context, sessionCts.Token).ConfigureAwait(false);
+                    }
+                    catch (RemoteResourceChangedException ex)
+                    {
+                        Interlocked.CompareExchange(ref remoteChangedEx, ex, null);
+                        await sessionCts.CancelAsync().ConfigureAwait(false);
+                        throw;
+                    }
+                }, CancellationToken.None);
             }
 
-            await Task.WhenAll(workers).ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(workers).ConfigureAwait(false);
+            }
+            catch when (remoteChangedEx is not null && !ct.IsCancellationRequested)
+            {
+                throw remoteChangedEx;
+            }
         }
         finally
         {
@@ -252,6 +273,13 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                throw;
+            }
+            catch (RemoteResourceChangedException ex)
+            {
+                context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+                await context.LogAsync("Warning", $"Worker {workerId} chunk {lease.ChunkIndex} detected remote file change: {ex.Message}")
+                    .ConfigureAwait(false);
                 throw;
             }
             catch (NonRetryableHttpException ex)
@@ -384,6 +412,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
 
         var uri = new Uri(context.GetCurrentUrl(), UriKind.Absolute);
+        var sentIfRange = false;
 
         using var response = await SendWithHttp3FallbackAsync(
             client,
@@ -399,12 +428,19 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 if (context.Item.SupportsRanges && rangeEnd >= 0)
                 {
                     req.Headers.Range = new RangeHeaderValue(startFrom, rangeEnd);
+                    sentIfRange = TryAttachIfRangeHeader(req, context.Item.ETag, context.Item.LastModified);
                 }
 
                 return req;
             },
             HttpCompletionOption.ResponseHeadersRead,
             ct).ConfigureAwait(false);
+
+        if (response.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            throw new RemoteResourceChangedException(
+                $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}) for range {startFrom}-{rangeEnd}.");
+        }
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.Gone or HttpStatusCode.NotFound)
         {
@@ -437,11 +473,18 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         response.EnsureSuccessStatusCode();
 
-        if (context.Item.SupportsRanges &&
-            startFrom > 0 &&
-            response.StatusCode != HttpStatusCode.PartialContent)
+        if (context.Item.SupportsRanges && rangeEnd >= 0 && response.StatusCode == HttpStatusCode.OK)
         {
-            throw new InvalidOperationException("Server ignored Range header on resumed segment.");
+            if (sentIfRange || startFrom > 0)
+            {
+                throw new RemoteResourceChangedException(
+                    "Server returned 200 OK instead of 206 Partial Content for a conditional/resumed range request.");
+            }
+        }
+
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            ValidatePartialContentConsistency(context.Item, response);
         }
 
         await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -611,6 +654,51 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                (hre.Message.Contains("QUIC", StringComparison.OrdinalIgnoreCase) ||
                 hre.Message.Contains("HTTP/3", StringComparison.OrdinalIgnoreCase) ||
                 hre.Message.Contains("HTTP_3", StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool TryAttachIfRangeHeader(HttpRequestMessage request, string? eTag, string? lastModified)
+    {
+        if (!string.IsNullOrWhiteSpace(eTag) &&
+            EntityTagHeaderValue.TryParse(eTag.Trim(), out var parsedETag) &&
+            !parsedETag.IsWeak)
+        {
+            request.Headers.IfRange = new RangeConditionHeaderValue(parsedETag);
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(lastModified) &&
+            DateTimeOffset.TryParse(
+                lastModified.Trim(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedDate))
+        {
+            request.Headers.IfRange = new RangeConditionHeaderValue(parsedDate);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void ValidatePartialContentConsistency(DownloadItem item, HttpResponseMessage response)
+    {
+        if (response.Content.Headers.ContentRange?.Length is long contentRangeTotal &&
+            item.TotalBytes > 0 &&
+            contentRangeTotal != item.TotalBytes)
+        {
+            throw new RemoteResourceChangedException(
+                $"Remote file size changed from {item.TotalBytes} to {contentRangeTotal} bytes.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.ETag) &&
+            EntityTagHeaderValue.TryParse(item.ETag.Trim(), out var expectedTag) &&
+            !expectedTag.IsWeak &&
+            response.Headers.ETag is { IsWeak: false } actualTag &&
+            !string.Equals(expectedTag.Tag, actualTag.Tag, StringComparison.Ordinal))
+        {
+            throw new RemoteResourceChangedException(
+                $"Remote ETag changed from {expectedTag.Tag} to {actualTag.Tag}.");
+        }
     }
 
     private static HttpRequestMessage CreateRequest(

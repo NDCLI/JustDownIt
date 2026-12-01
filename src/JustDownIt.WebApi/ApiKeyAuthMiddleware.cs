@@ -30,8 +30,11 @@ internal sealed class ApiKeyAuthMiddleware
         {
             provided = headerValues.ToString();
         }
-        else if (context.Request.Query.TryGetValue("access_token", out var queryValues))
+        else if (path.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase) &&
+                 context.Request.Query.TryGetValue("access_token", out var queryValues))
         {
+            // Browser WebSockets cannot send custom X-Api-Key headers during SignalR handshake;
+            // restrict query-string tokens strictly to /hubs/* to avoid leaking keys in REST URLs/logs.
             provided = queryValues.ToString();
         }
 

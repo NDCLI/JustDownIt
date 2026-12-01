@@ -337,78 +337,101 @@ public sealed class DownloadEngine : IDownloadEngine
             var effectiveMaxConnections = effectivePolicy?.MaxConnectionsPerFile ?? item.MaxConnections;
             var bufferFlushBytes = effectivePolicy?.FlushBufferSizeBytes ?? _settings.BufferFlushSizeAcBytes;
 
-            if (isFreshProbe)
+            for (var remoteChangeAttempt = 0; remoteChangeAttempt < 2; remoteChangeAttempt++)
             {
-                item.Status = DownloadStatus.Probing;
-                item.StartedAt ??= DateTimeOffset.UtcNow;
+                if (isFreshProbe)
+                {
+                    item.Status = DownloadStatus.Probing;
+                    item.StartedAt ??= DateTimeOffset.UtcNow;
+                    item.UpdatedAt = DateTimeOffset.UtcNow;
+                    await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+                    var probeRequest = BuildProbeRequest(item, session);
+                    var probe = await handler.ProbeAsync(probeRequest, ct).ConfigureAwait(false);
+
+                    item.Url = probe.FinalUrl;
+                    item.TotalBytes = probe.TotalBytes;
+                    item.SupportsRanges = probe.SupportsRanges;
+                    item.ETag = probe.ETag;
+                    item.LastModified = probe.LastModified;
+                    item.MimeType = probe.MimeType;
+
+                    if (!string.IsNullOrWhiteSpace(probe.SuggestedFilename) &&
+                        string.Equals(item.Filename, Path.GetFileName(item.FinalPath), StringComparison.Ordinal))
+                    {
+                        var safeSuggested = SanitizeLeafFilename(probe.SuggestedFilename);
+                        var resolved = EnsurePathInsideDirectory(
+                            item.SaveDirectory,
+                            GetUniqueFinalPath(Path.Combine(item.SaveDirectory, safeSuggested)));
+                        item.Filename = Path.GetFileName(resolved);
+                        item.FinalPath = resolved;
+                        item.TempPath = resolved + ".jdi.part";
+                    }
+
+                    existingChunks = SegmentCoordinator.CreateInitialChunks(
+                        item.Id,
+                        item.TotalBytes,
+                        effectiveMaxConnections,
+                        item.SupportsRanges);
+
+                    await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
+                    await _repository.AppendLogAsync(
+                        item.Id,
+                        "Info",
+                        $"Probe complete: {item.TotalBytes} bytes, Ranges={item.SupportsRanges}, Chunks={existingChunks.Count}, Proto={probe.NegotiatedHttpVersion ?? item.Protocol.ToString()}",
+                        ct).ConfigureAwait(false);
+                }
+
+                session.Coordinator.InitializeSegments(existingChunks);
+                item.Status = DownloadStatus.Downloading;
+                item.ErrorMessage = null;
                 item.UpdatedAt = DateTimeOffset.UtcNow;
                 await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
 
-                var probeRequest = BuildProbeRequest(item, session);
-                var probe = await handler.ProbeAsync(probeRequest, ct).ConfigureAwait(false);
-
-                item.Url = probe.FinalUrl;
-                item.TotalBytes = probe.TotalBytes;
-                item.SupportsRanges = probe.SupportsRanges;
-                item.ETag = probe.ETag;
-                item.LastModified = probe.LastModified;
-                item.MimeType = probe.MimeType;
-
-                if (!string.IsNullOrWhiteSpace(probe.SuggestedFilename) &&
-                    string.Equals(item.Filename, Path.GetFileName(item.FinalPath), StringComparison.Ordinal))
+                try
                 {
-                    var safeSuggested = SanitizeLeafFilename(probe.SuggestedFilename);
-                    var resolved = EnsurePathInsideDirectory(
-                        item.SaveDirectory,
-                        GetUniqueFinalPath(Path.Combine(item.SaveDirectory, safeSuggested)));
-                    item.Filename = Path.GetFileName(resolved);
-                    item.FinalPath = resolved;
-                    item.TempPath = resolved + ".jdi.part";
+                    await using var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes);
+                    var context = new DownloadTaskContext(
+                        item: item,
+                        coordinator: session.Coordinator,
+                        fileWriter: writer,
+                        bandwidthLimiter: _bandwidthLimiter,
+                        effectiveMaxConnections: effectiveMaxConnections,
+                        bufferFlushSizeBytes: bufferFlushBytes,
+                        maxRetries: _settings.MaxRetries,
+                        baseRetryDelayMs: _settings.BaseRetryDelayMs,
+                        urlProvider: session.GetUrl,
+                        headersProvider: session.GetHeaders,
+                        cookiesProvider: session.GetCookies,
+                        authProvider: () => DeserializeAuth(item.AuthPayload),
+                        proxyProvider: () => DeserializeProxy(item.ProxyJson),
+                        liveBytesCallback: session.AddSpeedSampleBytes,
+                        logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None),
+                        readTimeoutSeconds: _settings.ReadTimeoutSeconds,
+                        autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
+                        lowImpactMode: _settings.LowImpactPerformanceMode);
+
+                    await handler.DownloadAsync(context, ct).ConfigureAwait(false);
+                    break;
                 }
+                catch (RemoteResourceChangedException ex) when (remoteChangeAttempt == 0 && !ct.IsCancellationRequested)
+                {
+                    await _repository.AppendLogAsync(
+                        item.Id,
+                        "Warning",
+                        $"Remote file changed ({ex.Message}); discarding partial file and restarting from byte 0.",
+                        CancellationToken.None).ConfigureAwait(false);
 
-                existingChunks = SegmentCoordinator.CreateInitialChunks(
-                    item.Id,
-                    item.TotalBytes,
-                    effectiveMaxConnections,
-                    item.SupportsRanges);
-
-                await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
-                await _repository.AppendLogAsync(
-                    item.Id,
-                    "Info",
-                    $"Probe complete: {item.TotalBytes} bytes, Ranges={item.SupportsRanges}, Chunks={existingChunks.Count}, Proto={probe.NegotiatedHttpVersion ?? item.Protocol.ToString()}",
-                    ct).ConfigureAwait(false);
-            }
-
-            session.Coordinator.InitializeSegments(existingChunks);
-            item.Status = DownloadStatus.Downloading;
-            item.ErrorMessage = null;
-            item.UpdatedAt = DateTimeOffset.UtcNow;
-            await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
-
-            await using (var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes))
-            {
-            var context = new DownloadTaskContext(
-                item: item,
-                coordinator: session.Coordinator,
-                fileWriter: writer,
-                bandwidthLimiter: _bandwidthLimiter,
-                effectiveMaxConnections: effectiveMaxConnections,
-                bufferFlushSizeBytes: bufferFlushBytes,
-                maxRetries: _settings.MaxRetries,
-                baseRetryDelayMs: _settings.BaseRetryDelayMs,
-                urlProvider: session.GetUrl,
-                headersProvider: session.GetHeaders,
-                cookiesProvider: session.GetCookies,
-                authProvider: () => DeserializeAuth(item.AuthPayload),
-                proxyProvider: () => DeserializeProxy(item.ProxyJson),
-                liveBytesCallback: session.AddSpeedSampleBytes,
-                logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None),
-                readTimeoutSeconds: _settings.ReadTimeoutSeconds,
-                autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
-                lowImpactMode: _settings.LowImpactPerformanceMode);
-
-                await handler.DownloadAsync(context, ct).ConfigureAwait(false);
+                    TryDeleteFile(item.TempPath);
+                    item.DownloadedBytes = 0;
+                    item.TotalBytes = -1;
+                    item.SupportsRanges = false;
+                    item.ETag = null;
+                    item.LastModified = null;
+                    existingChunks = [];
+                    await _repository.SaveChunksAsync(item.Id, existingChunks, CancellationToken.None).ConfigureAwait(false);
+                    isFreshProbe = true;
+                }
             }
 
             // Persist completed chunk state before atomic rename.

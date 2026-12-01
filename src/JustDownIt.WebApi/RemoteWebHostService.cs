@@ -108,6 +108,11 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
                     return Results.BadRequest(new { error = "Valid absolute URL required." });
                 }
 
+                if (!IsAllowedRemoteScheme(uri.Scheme))
+                {
+                    return Results.BadRequest(new { error = "Only http, https, ftp, ftps, and sftp URLs are allowed." });
+                }
+
                 var filename = !string.IsNullOrWhiteSpace(body.Filename)
                     ? body.Filename.Trim()
                     : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
@@ -119,10 +124,24 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
                 var cat = await _categorizer.ResolveAsync(filename, uri, _settings.DefaultDownloadDirectory, reqCt)
                     .ConfigureAwait(false);
 
+                var targetSaveDirectory = cat.TargetDirectory;
+                if (!string.IsNullOrWhiteSpace(body.SaveDirectory))
+                {
+                    if (!TryResolveAllowedSaveDirectory(_settings.DefaultDownloadDirectory, body.SaveDirectory, out var safeDir))
+                    {
+                        return Results.BadRequest(new
+                        {
+                            error = "SaveDirectory must stay within the configured DefaultDownloadDirectory."
+                        });
+                    }
+
+                    targetSaveDirectory = safeDir;
+                }
+
                 var created = await _engine.EnqueueAsync(new DownloadRequest
                 {
                     Url = uri.AbsoluteUri,
-                    SaveDirectory = string.IsNullOrWhiteSpace(body.SaveDirectory) ? cat.TargetDirectory : body.SaveDirectory,
+                    SaveDirectory = targetSaveDirectory,
                     Filename = filename,
                     Category = cat.CategoryName,
                     MaxConnections = body.MaxConnections > 0 ? body.MaxConnections : _settings.DefaultMaxConnections,
@@ -226,6 +245,66 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
 
         await StopAsync().ConfigureAwait(false);
         _lifecycleLock.Dispose();
+    }
+
+    private static bool IsAllowedRemoteScheme(string scheme) =>
+        string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(scheme, Uri.UriSchemeFtp, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(scheme, "ftps", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(scheme, "sftp", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool TryResolveAllowedSaveDirectory(
+        string allowedRoot,
+        string? requestedDirectory,
+        out string resolvedDirectory)
+    {
+        var fullRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(allowedRoot) ? AppContext.BaseDirectory : allowedRoot);
+        var trimmedRoot = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(trimmedRoot))
+        {
+            trimmedRoot = fullRoot;
+        }
+
+        if (string.IsNullOrWhiteSpace(requestedDirectory))
+        {
+            resolvedDirectory = fullRoot;
+            return true;
+        }
+
+        var trimmedRequest = requestedDirectory.Trim();
+        string fullCandidate;
+        try
+        {
+            fullCandidate = Path.IsPathRooted(trimmedRequest)
+                ? Path.GetFullPath(trimmedRequest)
+                : Path.GetFullPath(Path.Combine(fullRoot, trimmedRequest));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            resolvedDirectory = string.Empty;
+            return false;
+        }
+
+        var trimmedCandidate = fullCandidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(trimmedCandidate, trimmedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            resolvedDirectory = fullCandidate;
+            return true;
+        }
+
+        var rootPrefix = trimmedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? trimmedRoot
+            : trimmedRoot + Path.DirectorySeparatorChar;
+
+        if (fullCandidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            resolvedDirectory = fullCandidate;
+            return true;
+        }
+
+        resolvedDirectory = string.Empty;
+        return false;
     }
 
     private sealed record AddDownloadRemoteDto(

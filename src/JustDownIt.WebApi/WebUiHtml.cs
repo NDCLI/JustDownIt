@@ -52,10 +52,11 @@ internal static class WebUiHtml
 
   <script>
     const keyInput = document.getElementById("apiKey");
-    keyInput.value = localStorage.getItem("jdi_api_key") || "";
+    try { localStorage.removeItem("jdi_api_key"); } catch {}
+    keyInput.value = sessionStorage.getItem("jdi_api_key") || "";
 
     function saveKey() {
-      localStorage.setItem("jdi_api_key", keyInput.value.trim());
+      sessionStorage.setItem("jdi_api_key", keyInput.value.trim());
       refresh();
     }
 

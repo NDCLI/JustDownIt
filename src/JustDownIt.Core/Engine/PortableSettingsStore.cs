@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Security;
 
 namespace JustDownIt.Core.Engine;
 
@@ -42,7 +44,13 @@ public sealed class PortableSettingsStore
 
         var loaded = await JsonSerializer.DeserializeAsync<PortableSettings>(stream, SerializerOptions, ct)
             .ConfigureAwait(false);
-        return loaded ?? new PortableSettings();
+        if (loaded is null)
+        {
+            return new PortableSettings();
+        }
+
+        loaded.RemoteWebApiKey = SecretProtector.Unprotect(loaded.RemoteWebApiKey) ?? string.Empty;
+        return loaded;
     }
 
     public async Task SaveAsync(PortableSettings settings, CancellationToken ct = default)
@@ -55,6 +63,13 @@ public sealed class PortableSettingsStore
             Directory.CreateDirectory(directory);
         }
 
+        var jsonNode = JsonSerializer.SerializeToNode(settings, SerializerOptions) as JsonObject
+            ?? new JsonObject();
+        if (!string.IsNullOrEmpty(settings.RemoteWebApiKey))
+        {
+            jsonNode["remoteWebApiKey"] = SecretProtector.Protect(settings.RemoteWebApiKey);
+        }
+
         var tempPath = _configPath + ".tmp";
         await using (var stream = new FileStream(
             tempPath,
@@ -64,7 +79,7 @@ public sealed class PortableSettingsStore
             4096,
             FileOptions.Asynchronous))
         {
-            await JsonSerializer.SerializeAsync(stream, settings, SerializerOptions, ct).ConfigureAwait(false);
+            await JsonSerializer.SerializeAsync(stream, jsonNode, SerializerOptions, ct).ConfigureAwait(false);
             await stream.FlushAsync(ct).ConfigureAwait(false);
         }
 

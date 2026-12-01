@@ -18,12 +18,23 @@ namespace JustDownIt.Desktop;
 
 public partial class App : Application, IDisposable
 {
+    private SingleInstanceGuard? _singleInstanceGuard;
     private ServiceProvider? _serviceProvider;
     private ITrayIconService? _trayIconService;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        _singleInstanceGuard = new SingleInstanceGuard();
+        if (!_singleInstanceGuard.IsPrimaryInstance)
+        {
+            _singleInstanceGuard.SignalExistingInstance();
+            _singleInstanceGuard.Dispose();
+            _singleInstanceGuard = null;
+            Shutdown(0);
+            return;
+        }
 
         var baseDir = AppPaths.GetBaseDirectory();
         var logsDir = AppPaths.GetLogsDirectory(baseDir);
@@ -119,6 +130,13 @@ public partial class App : Application, IDisposable
         {
             Dispatcher.InvokeAsync(() => navigator.ShowBrowserDownloadPopup(args));
         };
+        if (_singleInstanceGuard is not null)
+        {
+            _singleInstanceGuard.ActivationRequested += (_, _) =>
+            {
+                Dispatcher.InvokeAsync(() => navigator.ShowMainWindow());
+            };
+        }
         scheduler.Start();
         ipcServer.Start();
 
@@ -181,6 +199,8 @@ public partial class App : Application, IDisposable
 
     public void Dispose()
     {
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
         _trayIconService?.Dispose();
         _trayIconService = null;
         _serviceProvider?.Dispose();
@@ -205,6 +225,8 @@ public partial class App : Application, IDisposable
 
     protected override async void OnExit(ExitEventArgs e)
     {
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
         _trayIconService?.Dispose();
         _trayIconService = null;
 

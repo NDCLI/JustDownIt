@@ -33,6 +33,13 @@ public sealed class WindowNavigator : IWindowNavigator
         }
 
         main.Activate();
+        if (!main.IsActive)
+        {
+            var wasTopmost = main.Topmost;
+            main.Topmost = true;
+            main.Topmost = wasTopmost;
+            main.Activate();
+        }
     }
 
     public void ShowAddDownloadDialog(string? prefilledUrl = null)
