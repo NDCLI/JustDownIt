@@ -613,6 +613,101 @@ public sealed class FeatureUpgradesTests : IDisposable
         vm.Dispose();
     }
 
+    [Fact]
+    public async Task HttpProtocolHandler_ResolvesRealFilenameFromContentDispositionAndMimeType_OnGenericDownloadUrl()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var mode = 0; // 0 = HEAD omits Content-Disposition, GET Range provides filename*; 1 = GET provides only Content-Type
+
+        var serverTask = Task.Run(async () =>
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    await using (var stream = client.GetStream())
+                    {
+                        var buf = new byte[2048];
+                        var read = await stream.ReadAsync(buf).ConfigureAwait(false);
+                        if (read <= 0)
+                        {
+                            return;
+                        }
+
+                        var req = Encoding.ASCII.GetString(buf, 0, read);
+                        var isHead = req.StartsWith("HEAD ", StringComparison.OrdinalIgnoreCase);
+
+                        string resp;
+                        if (isHead)
+                        {
+                            resp =
+                                "HTTP/1.1 200 OK\r\n" +
+                                "Content-Length: 97630528\r\n" +
+                                "Content-Type: video/mp4\r\n" +
+                                "Accept-Ranges: bytes\r\n" +
+                                "Connection: close\r\n\r\n";
+                        }
+                        else if (Volatile.Read(ref mode) == 0)
+                        {
+                            resp =
+                                "HTTP/1.1 206 Partial Content\r\n" +
+                                "Content-Disposition: attachment; filename*=UTF-8''Demo%20Video.mp4\r\n" +
+                                "Content-Type: video/mp4\r\n" +
+                                "Content-Range: bytes 0-0/97630528\r\n" +
+                                "Content-Length: 1\r\n" +
+                                "Connection: close\r\n\r\na";
+                        }
+                        else
+                        {
+                            resp =
+                                "HTTP/1.1 206 Partial Content\r\n" +
+                                "Content-Type: video/mp4\r\n" +
+                                "Content-Range: bytes 0-0/97630528\r\n" +
+                                "Content-Length: 1\r\n" +
+                                "Connection: close\r\n\r\na";
+                        }
+
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes(resp)).ConfigureAwait(false);
+                        await stream.FlushAsync().ConfigureAwait(false);
+                    }
+                });
+            }
+        });
+
+        using var handler = new HttpProtocolHandler(NullLogger<HttpProtocolHandler>.Instance);
+        var url = $"http://127.0.0.1:{port}/download?id=12345&export=download";
+
+        // Case 1: explicitFilename = "download" (generic without extension) still resolves "Demo Video.mp4" from GET Range
+        var probeWithCd = await handler.ProbeAsync(
+            new DownloadRequest { Url = url, SaveDirectory = _tempDir, Filename = "download" },
+            CancellationToken.None);
+        Assert.Equal("Demo Video.mp4", probeWithCd.SuggestedFilename);
+        Assert.Equal(97_630_528, probeWithCd.TotalBytes);
+
+        // Case 2: server omits Content-Disposition completely -> MIME type appends .mp4 so file is playable
+        Interlocked.Exchange(ref mode, 1);
+        var probeMimeFallback = await handler.ProbeAsync(
+            new DownloadRequest { Url = url, SaveDirectory = _tempDir, Filename = "download" },
+            CancellationToken.None);
+        Assert.Equal("download.mp4", probeMimeFallback.SuggestedFilename);
+
+        listener.Stop();
+        await Task.WhenAny(serverTask, Task.Delay(500));
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

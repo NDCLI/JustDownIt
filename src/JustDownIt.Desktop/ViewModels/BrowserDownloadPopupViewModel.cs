@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Protocols;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
 
@@ -99,7 +100,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
         _userEditedFilename = false;
         _userEditedSaveDir = false;
 
-        Filename = args.Filename;
+        Filename = HttpProtocolHandler.EnsureExtensionFromMimeType(args.Filename, args.MimeType);
         Category = string.IsNullOrWhiteSpace(args.Category) ? "General" : args.Category;
         SaveDirectory = string.IsNullOrWhiteSpace(args.SaveDirectory)
             ? _settings.DefaultDownloadDirectory
@@ -133,7 +134,9 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
                 {
                     Url = args.Url,
                     SaveDirectory = SaveDirectory,
-                    Filename = args.Filename,
+                    Filename = HttpProtocolHandler.IsGenericOrExtensionlessName(args.Filename)
+                        ? null
+                        : args.Filename,
                     Headers = _headers,
                     Cookies = _cookies
                 },
@@ -141,7 +144,9 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
 
             if (!_userEditedFilename && !string.IsNullOrWhiteSpace(probe.SuggestedFilename))
             {
-                Filename = probe.SuggestedFilename;
+                Filename = HttpProtocolHandler.EnsureExtensionFromMimeType(
+                    probe.SuggestedFilename,
+                    probe.MimeType ?? args.MimeType);
                 _userEditedFilename = false;
 
                 var resolvedCat = await _categorizer

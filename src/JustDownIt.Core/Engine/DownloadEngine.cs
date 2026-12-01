@@ -722,7 +722,9 @@ public sealed class DownloadEngine : IDownloadEngine
         {
             Url = session.GetUrl(),
             SaveDirectory = item.SaveDirectory,
-            Filename = item.Filename,
+            Filename = Protocols.HttpProtocolHandler.IsGenericOrExtensionlessName(item.Filename)
+                ? null
+                : item.Filename,
             QueueId = item.QueueId,
             Category = item.Category,
             MaxConnections = item.MaxConnections,

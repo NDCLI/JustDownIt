@@ -59,18 +59,79 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 var acceptsRanges = headResponse.Headers.AcceptRanges.Any(
                     static r => string.Equals(r, "bytes", StringComparison.OrdinalIgnoreCase));
 
-                var suggestedName = ResolveFilename(headResponse, uri, request.Filename);
-                var finalUrl = headResponse.RequestMessage?.RequestUri?.AbsoluteUri ?? request.Url;
+                var headFinalUri = headResponse.RequestMessage?.RequestUri ?? uri;
+                var headMime = headResponse.Content.Headers.ContentType?.MediaType;
+                var cdFromHead = ExtractContentDispositionFilename(headResponse);
+                var headPathSegment = Path.GetFileName(Uri.UnescapeDataString(headFinalUri.AbsolutePath));
+
+                var suggestedName = ResolveFilename(headResponse, headFinalUri, request.Filename);
+                var finalUrl = headFinalUri.AbsoluteUri;
+                var eTag = headResponse.Headers.ETag?.Tag;
+                var lastMod = headResponse.Content.Headers.LastModified?.ToString("R", CultureInfo.InvariantCulture);
+                var mimeType = headMime;
+                var httpVer = headResponse.Version.ToString();
+
+                // Many CDNs (including Google Drive) omit Content-Disposition on HEAD and only emit it on GET.
+                if (cdFromHead is null &&
+                    IsGenericOrExtensionlessName(request.Filename) &&
+                    IsGenericOrExtensionlessName(headPathSegment))
+                {
+                    try
+                    {
+                        using var rangeHintResp = await SendWithHttp3FallbackAsync(
+                            client,
+                            () =>
+                            {
+                                var req = CreateRequest(HttpMethod.Get, headFinalUri, request.Headers, request.Cookies, request.Auth);
+                                req.Headers.Range = new RangeHeaderValue(0, 0);
+                                return req;
+                            },
+                            HttpCompletionOption.ResponseHeadersRead,
+                            ct).ConfigureAwait(false);
+
+                        if (rangeHintResp.IsSuccessStatusCode)
+                        {
+                            var rangeFinalUri = rangeHintResp.RequestMessage?.RequestUri ?? headFinalUri;
+                            var rangeMime = rangeHintResp.Content.Headers.ContentType?.MediaType;
+                            var resolvedFromRange = ResolveFilename(rangeHintResp, rangeFinalUri, request.Filename);
+                            if (!IsGenericOrExtensionlessName(resolvedFromRange) ||
+                                ExtractContentDispositionFilename(rangeHintResp) is not null)
+                            {
+                                suggestedName = resolvedFromRange;
+                            }
+                            else if (!string.IsNullOrWhiteSpace(rangeMime))
+                            {
+                                suggestedName = EnsureExtensionFromMimeType(suggestedName, rangeMime);
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(rangeMime))
+                            {
+                                mimeType = rangeMime;
+                            }
+
+                            if (rangeHintResp.StatusCode == HttpStatusCode.PartialContent)
+                            {
+                                acceptsRanges = true;
+                            }
+
+                            finalUrl = rangeFinalUri.AbsoluteUri;
+                        }
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // Keep HEAD metadata cleanly if server rejects follow-up GET Range probe.
+                    }
+                }
 
                 return new ProbeResult(
                     TotalBytes: headLength,
                     SupportsRanges: acceptsRanges && headLength > 0,
                     SuggestedFilename: suggestedName,
-                    ETag: headResponse.Headers.ETag?.Tag,
-                    LastModified: headResponse.Content.Headers.LastModified?.ToString("R", CultureInfo.InvariantCulture),
-                    MimeType: headResponse.Content.Headers.ContentType?.MediaType,
+                    ETag: eTag,
+                    LastModified: lastMod,
+                    MimeType: mimeType,
                     FinalUrl: finalUrl,
-                    NegotiatedHttpVersion: headResponse.Version.ToString());
+                    NegotiatedHttpVersion: httpVer);
             }
 
             // Fallback probe using GET Range: bytes=0-0 (handles servers rejecting HEAD or omitting Content-Length).
@@ -102,8 +163,9 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     static r => string.Equals(r, "bytes", StringComparison.OrdinalIgnoreCase)) && fullLen > 0;
             }
 
-            var name = ResolveFilename(rangeResponse, uri, request.Filename);
-            var effectiveUrl = rangeResponse.RequestMessage?.RequestUri?.AbsoluteUri ?? request.Url;
+            var effectiveUri = rangeResponse.RequestMessage?.RequestUri ?? uri;
+            var name = ResolveFilename(rangeResponse, effectiveUri, request.Filename);
+            var effectiveUrl = effectiveUri.AbsoluteUri;
 
             return new ProbeResult(
                 TotalBytes: totalBytes,
@@ -602,30 +664,195 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         return request;
     }
 
-    private static string ResolveFilename(HttpResponseMessage response, Uri uri, string? explicitFilename)
+    public static bool IsGenericOrExtensionlessName(string? name)
     {
-        if (!string.IsNullOrWhiteSpace(explicitFilename))
+        if (string.IsNullOrWhiteSpace(name))
         {
-            return SanitizeFilename(explicitFilename);
+            return true;
         }
 
-        var cd = response.Content.Headers.ContentDisposition;
-        var candidate = cd?.FileNameStar ?? cd?.FileName;
-        if (!string.IsNullOrWhiteSpace(candidate))
+        var trimmed = Path.GetFileName(name.Trim());
+        if (string.IsNullOrWhiteSpace(trimmed))
         {
-            return SanitizeFilename(candidate.Trim('"'));
+            return true;
+        }
+
+        return string.IsNullOrEmpty(Path.GetExtension(trimmed)) ||
+               string.Equals(trimmed, "download.bin", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmed, "download", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string? GetExtensionForMimeType(string? mimeType)
+    {
+        if (string.IsNullOrWhiteSpace(mimeType))
+        {
+            return null;
+        }
+
+        var normalized = mimeType.Split(';', 2)[0].Trim().ToUpperInvariant();
+        return normalized switch
+        {
+            "VIDEO/MP4" => ".mp4",
+            "VIDEO/X-MATROSKA" => ".mkv",
+            "VIDEO/WEBM" => ".webm",
+            "VIDEO/QUICKTIME" => ".mov",
+            "VIDEO/X-MSVIDEO" => ".avi",
+            "VIDEO/X-FLV" => ".flv",
+            "VIDEO/MPEG" => ".mpeg",
+            "AUDIO/MPEG" => ".mp3",
+            "AUDIO/MP4" or "AUDIO/X-M4A" => ".m4a",
+            "AUDIO/FLAC" => ".flac",
+            "AUDIO/WAV" or "AUDIO/X-WAV" => ".wav",
+            "AUDIO/OGG" => ".ogg",
+            "AUDIO/WEBM" => ".weba",
+            "APPLICATION/PDF" => ".pdf",
+            "APPLICATION/ZIP" or "APPLICATION/X-ZIP-COMPRESSED" => ".zip",
+            "APPLICATION/X-7Z-COMPRESSED" => ".7z",
+            "APPLICATION/VND.RAR" or "APPLICATION/X-RAR-COMPRESSED" => ".rar",
+            "APPLICATION/GZIP" or "APPLICATION/X-GZIP" => ".gz",
+            "APPLICATION/X-TAR" => ".tar",
+            "APPLICATION/X-ISO9660-IMAGE" => ".iso",
+            "APPLICATION/X-MSDOWNLOAD" or "APPLICATION/VND.MICROSOFT.PORTABLE-EXECUTABLE" => ".exe",
+            "APPLICATION/X-MSI" => ".msi",
+            "APPLICATION/VND.ANDROID.PACKAGE-ARCHIVE" => ".apk",
+            "APPLICATION/X-BITTORRENT" => ".torrent",
+            "APPLICATION/JSON" => ".json",
+            "TEXT/PLAIN" => ".txt",
+            "TEXT/CSV" => ".csv",
+            "IMAGE/PNG" => ".png",
+            "IMAGE/JPEG" => ".jpg",
+            "IMAGE/WEBP" => ".webp",
+            "IMAGE/GIF" => ".gif",
+            _ => null
+        };
+    }
+
+    public static string EnsureExtensionFromMimeType(string filename, string? mimeType)
+    {
+        var sanitized = SanitizeFilename(filename);
+        var mappedExt = GetExtensionForMimeType(mimeType);
+        if (string.IsNullOrEmpty(mappedExt))
+        {
+            return sanitized;
+        }
+
+        var currentExt = Path.GetExtension(sanitized);
+        if (string.IsNullOrEmpty(currentExt))
+        {
+            return sanitized + mappedExt;
+        }
+
+        if (string.Equals(sanitized, "download.bin", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(mappedExt, ".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            return "download" + mappedExt;
+        }
+
+        return sanitized;
+    }
+
+    internal static string? ExtractContentDispositionFilename(HttpResponseMessage response)
+    {
+        var cd = response.Content.Headers.ContentDisposition;
+        var parsedCandidate = cd?.FileNameStar ?? cd?.FileName;
+        if (!string.IsNullOrWhiteSpace(parsedCandidate))
+        {
+            var leaf = Path.GetFileName(parsedCandidate.Trim().Trim('"', '\''));
+            if (!string.IsNullOrWhiteSpace(leaf))
+            {
+                return SanitizeFilename(leaf);
+            }
+        }
+
+        if (response.Content.Headers.TryGetValues("Content-Disposition", out var rawValues))
+        {
+            foreach (var raw in rawValues)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                string? fallbackBasic = null;
+                foreach (var part in raw.Split(';'))
+                {
+                    var trimmed = part.Trim();
+                    if (trimmed.StartsWith("filename*=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = trimmed["filename*=".Length..].Trim().Trim('"', '\'');
+                        var firstQuote = val.IndexOf('\'', StringComparison.Ordinal);
+                        var secondQuote = firstQuote >= 0 ? val.IndexOf('\'', firstQuote + 1) : -1;
+                        if (secondQuote >= 0)
+                        {
+                            val = val[(secondQuote + 1)..];
+                        }
+
+                        try
+                        {
+                            val = Uri.UnescapeDataString(val);
+                        }
+                        catch (UriFormatException)
+                        {
+                            // Keep unescaped raw segment if malformed.
+                        }
+
+                        var leaf = Path.GetFileName(val.Trim());
+                        if (!string.IsNullOrWhiteSpace(leaf))
+                        {
+                            return SanitizeFilename(leaf);
+                        }
+                    }
+                    else if (fallbackBasic is null && trimmed.StartsWith("filename=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = trimmed["filename=".Length..].Trim().Trim('"', '\'');
+                        var leaf = Path.GetFileName(val);
+                        if (!string.IsNullOrWhiteSpace(leaf))
+                        {
+                            fallbackBasic = SanitizeFilename(leaf);
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(fallbackBasic))
+                {
+                    return fallbackBasic;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string ResolveFilename(HttpResponseMessage response, Uri uri, string? explicitFilename)
+    {
+        var mimeType = response.Content.Headers.ContentType?.MediaType;
+
+        if (!string.IsNullOrWhiteSpace(explicitFilename) && !IsGenericOrExtensionlessName(explicitFilename))
+        {
+            return SanitizeFilename(Path.GetFileName(explicitFilename.Trim()));
+        }
+
+        var cdName = ExtractContentDispositionFilename(response);
+        if (!string.IsNullOrWhiteSpace(cdName))
+        {
+            return EnsureExtensionFromMimeType(cdName, mimeType);
         }
 
         var pathSegment = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
-        return string.IsNullOrWhiteSpace(pathSegment)
-            ? "download.bin"
-            : SanitizeFilename(pathSegment);
+        var fallback = !string.IsNullOrWhiteSpace(explicitFilename)
+            ? SanitizeFilename(Path.GetFileName(explicitFilename.Trim()))
+            : !string.IsNullOrWhiteSpace(pathSegment)
+                ? SanitizeFilename(pathSegment)
+                : "download.bin";
+
+        return EnsureExtensionFromMimeType(fallback, mimeType);
     }
 
     private static string SanitizeFilename(string name)
     {
+        var leaf = Path.GetFileName(name);
         var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Where(c => !invalid.Contains(c)).ToArray()).Trim();
+        var cleaned = new string(leaf.Where(c => !invalid.Contains(c)).ToArray()).Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? "download.bin" : cleaned;
     }
 

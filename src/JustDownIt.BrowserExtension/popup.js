@@ -62,7 +62,11 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.addEventListener("click", () => {
         btn.disabled = true;
         btn.textContent = "Sent";
-        chrome.runtime.sendMessage({ action: "DOWNLOAD_STREAM", url: s.url });
+        chrome.runtime.sendMessage({
+          action: "DOWNLOAD_STREAM",
+          url: s.url,
+          mimeType: s.mime || ""
+        });
       });
 
       li.appendChild(label);

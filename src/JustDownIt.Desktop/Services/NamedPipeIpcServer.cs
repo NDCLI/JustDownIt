@@ -586,13 +586,13 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                     headers["Referer"] = envelope.Referer;
                 }
 
-                var fileName = !string.IsNullOrWhiteSpace(envelope.Filename)
-                    ? envelope.Filename
+                var rawName = !string.IsNullOrWhiteSpace(envelope.Filename)
+                    ? Path.GetFileName(envelope.Filename.Trim())
                     : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
-                if (string.IsNullOrWhiteSpace(fileName))
-                {
-                    fileName = "download.bin";
-                }
+                var fileName = string.IsNullOrWhiteSpace(rawName)
+                    ? "download.bin"
+                    : rawName;
+                fileName = JustDownIt.Core.Protocols.HttpProtocolHandler.EnsureExtensionFromMimeType(fileName, envelope.MimeType);
 
                 var cat = await _categorizer.ResolveAsync(fileName, uri, _settings.DefaultDownloadDirectory, ct)
                     .ConfigureAwait(false);

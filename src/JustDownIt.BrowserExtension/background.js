@@ -329,7 +329,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         url: msg.url,
         cookies,
         userAgent: navigator.userAgent,
-        referer: msg.referer || ""
+        referer: msg.referer || "",
+        mimeType: msg.mimeType || ""
       });
       sendResponse(ack);
     })();
