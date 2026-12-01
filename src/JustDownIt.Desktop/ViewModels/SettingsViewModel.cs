@@ -16,6 +16,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IStartupRegistryService _startupRegistry;
     private readonly IClipboardMonitorService _clipboardMonitor;
     private readonly INativeMessagingInstaller? _nativeMessagingInstaller;
+    private readonly IRemoteWebHostService? _remoteWebHost;
 
     [ObservableProperty]
     private string _defaultDownloadDirectory = string.Empty;
@@ -56,6 +57,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string? _browserIntegrationStatus;
 
+    [ObservableProperty]
+    private bool _remoteWebApiEnabled;
+
+    [ObservableProperty]
+    private int _remoteWebApiPort = 17890;
+
+    [ObservableProperty]
+    private string _remoteWebApiKey = string.Empty;
+
+    [ObservableProperty]
+    private string? _remoteWebApiStatus;
+
     public SettingsViewModel(
         PortableSettings settings,
         PortableSettingsStore settingsStore,
@@ -63,7 +76,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         ThemeManagerService themeManager,
         IStartupRegistryService startupRegistry,
         IClipboardMonitorService clipboardMonitor,
-        INativeMessagingInstaller? nativeMessagingInstaller = null)
+        INativeMessagingInstaller? nativeMessagingInstaller = null,
+        IRemoteWebHostService? remoteWebHost = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -72,6 +86,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _startupRegistry = startupRegistry ?? throw new ArgumentNullException(nameof(startupRegistry));
         _clipboardMonitor = clipboardMonitor ?? throw new ArgumentNullException(nameof(clipboardMonitor));
         _nativeMessagingInstaller = nativeMessagingInstaller;
+        _remoteWebHost = remoteWebHost;
 
         LoadFromSettings();
     }
@@ -93,6 +108,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         EnableToastNotifications = _settings.EnableToastNotifications;
         MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
         StartWithWindows = _settings.StartWithWindows;
+        RemoteWebApiEnabled = _settings.RemoteWebApiEnabled;
+        RemoteWebApiPort = _settings.RemoteWebApiPort;
+        RemoteWebApiKey = string.IsNullOrWhiteSpace(_settings.RemoteWebApiKey)
+            ? (_remoteWebHost?.GenerateApiKey() ?? string.Empty)
+            : _settings.RemoteWebApiKey;
+        RemoteWebApiStatus = _remoteWebHost?.IsRunning == true
+            ? $"Running on {_remoteWebHost.ListeningUrl}"
+            : "Stopped (Disabled by default)";
     }
 
     [RelayCommand]
@@ -113,6 +136,28 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.EnableToastNotifications = EnableToastNotifications;
         _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _settings.StartWithWindows = StartWithWindows;
+        _settings.RemoteWebApiEnabled = RemoteWebApiEnabled;
+        _settings.RemoteWebApiPort = Math.Clamp(RemoteWebApiPort, 1024, 65535);
+        _settings.RemoteWebApiKey = string.IsNullOrWhiteSpace(RemoteWebApiKey)
+            ? (_remoteWebHost?.GenerateApiKey() ?? string.Empty)
+            : RemoteWebApiKey.Trim();
+
+        if (_remoteWebHost is not null)
+        {
+            if (_settings.RemoteWebApiEnabled)
+            {
+                await _remoteWebHost.StartAsync(
+                    _settings.RemoteWebApiBindAddress,
+                    _settings.RemoteWebApiPort,
+                    _settings.RemoteWebApiKey).ConfigureAwait(false);
+                RemoteWebApiStatus = $"Running on {_remoteWebHost.ListeningUrl}";
+            }
+            else if (_remoteWebHost.IsRunning)
+            {
+                await _remoteWebHost.StopAsync().ConfigureAwait(false);
+                RemoteWebApiStatus = "Stopped";
+            }
+        }
 
         _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
         _themeManager.ApplyTheme(_settings.Theme, _settings.AccentColorHex);
@@ -162,6 +207,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _nativeMessagingInstaller?.UninstallAll();
         BrowserIntegrationStatus = "Removed browser Native Messaging host entries.";
+    }
+
+    [RelayCommand]
+    private void GenerateApiKey()
+    {
+        RemoteWebApiKey = _remoteWebHost?.GenerateApiKey() ?? Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
     }
 
     [RelayCommand]

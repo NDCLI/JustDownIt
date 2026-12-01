@@ -1,0 +1,87 @@
+<ui:FluentWindow x:Class="JustDownIt.Desktop.Views.TorrentSelectionDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Add BitTorrent / Magnet"
+                 Width="640"
+                 Height="540"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="BitTorrent &amp; Magnet" Grid.Row="0" ShowMaximize="False" />
+
+        <StackPanel Grid.Row="1" Margin="0,8,0,10">
+            <TextBlock Text=".torrent File Path or Magnet URI" FontWeight="SemiBold" Margin="0,0,0,4" />
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="6" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ui:TextBox Grid.Column="0" Text="{Binding SourceInput, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="magnet:?xt=urn:btih:... or C:\file.torrent" />
+                <ui:Button Grid.Column="2" Content="Browse" Click="OnBrowseClicked" />
+                <ui:Button Grid.Column="4" Content="Inspect" Appearance="Primary" Command="{Binding InspectCommand}" />
+            </Grid>
+
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Save Directory" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <ui:TextBox Text="{Binding SaveDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Upload Cap (KB/s)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <ui:NumberBox Value="{Binding UploadLimitKbps}" Minimum="0" />
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="Stop Ratio" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <ui:NumberBox Value="{Binding ShareRatioLimit}" Minimum="0" Maximum="100" SmallChange="0.1" />
+                </StackPanel>
+            </Grid>
+
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <ui:Button Content="Select All" Command="{Binding SelectAllCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Select None" Command="{Binding SelectNoneCommand}" />
+                </StackPanel>
+                <TextBlock Text="{Binding TorrentName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </DockPanel>
+        </StackPanel>
+
+        <DataGrid Grid.Row="2"
+                  ItemsSource="{Binding Files}"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False"
+                  HeadersVisibility="Column"
+                  Margin="0,0,0,10">
+            <DataGrid.Columns>
+                <DataGridCheckBoxColumn Header="Get" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="55" />
+                <DataGridTextColumn Header="File" Binding="{Binding RelativePath}" IsReadOnly="True" Width="*" />
+                <DataGridTextColumn Header="Size" Binding="{Binding SizeDisplay}" IsReadOnly="True" Width="110" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="3">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <ui:Button Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="Start Torrent" Appearance="Primary" Command="{Binding StartCommand}" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Opacity="0.8" />
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

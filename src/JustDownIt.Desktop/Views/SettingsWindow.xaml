@@ -79,6 +79,25 @@
                         <TextBlock Text="{Binding BrowserIntegrationStatus}" FontSize="11" Foreground="#60A5FA" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
+
+                <Border BorderBrush="#262C36" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,10,0,0">
+                    <StackPanel>
+                        <CheckBox Content="Enable LAN Remote Web UI &amp; REST API (Disabled by default)" IsChecked="{Binding RemoteWebApiEnabled}" Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,6" IsEnabled="{Binding RemoteWebApiEnabled}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="95" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:NumberBox Grid.Column="0" Value="{Binding RemoteWebApiPort}" Minimum="1024" Maximum="65535" />
+                            <ui:TextBox Grid.Column="2" Text="{Binding RemoteWebApiKey, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="API Key" />
+                            <ui:Button Grid.Column="4" Content="New Key" Command="{Binding GenerateApiKeyCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding RemoteWebApiStatus}" FontSize="11" Foreground="#9CA3AF" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
 

@@ -520,6 +520,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void OpenTorrentDialog()
+    {
+        _navigator.ShowTorrentSelectionDialog();
+        _ = LoadAsync();
+    }
+
+    [RelayCommand]
     private void OpenBatchDownload()
     {
         _navigator.ShowBatchDownloadDialog();

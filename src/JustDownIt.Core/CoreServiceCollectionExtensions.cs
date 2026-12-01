@@ -5,6 +5,7 @@ using JustDownIt.Core.Engine;
 using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
 using JustDownIt.Core.Protocols;
+using JustDownIt.Core.Torrent;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace JustDownIt.Core;
@@ -35,6 +36,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<IQueueManager, QueueManager>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
         services.AddSingleton<IMediaEngine, YtDlpMediaEngine>();
+        services.AddSingleton<ITorrentEngine, MonoTorrentEngine>();
 
         return services;
     }

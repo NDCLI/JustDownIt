@@ -117,6 +117,7 @@ public sealed class DesktopViewModelTests : IDisposable
         public void ShowMainWindow() => MainShown = true;
         public void ShowAddDownloadDialog(string? prefilledUrl = null) { }
         public void ShowMediaDownloadDialog(string? prefilledUrl = null) { }
+        public void ShowTorrentSelectionDialog(string? prefilledSource = null) { }
         public void ShowBatchDownloadDialog() { }
         public void ShowQueueManagerWindow() { }
         public void ShowPowerCountdownDialog(PostCompletionAction action) { }

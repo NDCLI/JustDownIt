@@ -9,6 +9,7 @@ using JustDownIt.Data;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using JustDownIt.Desktop.Views;
+using JustDownIt.WebApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
@@ -51,6 +52,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton(settingsStore);
         services.AddJustDownItCore(settings);
         services.AddJustDownItData(AppPaths.GetDatabaseFilePath(baseDir));
+        services.AddJustDownItWebApi();
 
         // Desktop services
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
@@ -66,6 +68,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton<MainViewModel>();
         services.AddTransient<AddDownloadViewModel>();
         services.AddTransient<MediaDownloadViewModel>();
+        services.AddTransient<TorrentSelectionViewModel>();
         services.AddTransient<BatchDownloadViewModel>();
         services.AddTransient<QueueManagerViewModel>();
         services.AddTransient<PowerCountdownViewModel>();
@@ -106,6 +109,12 @@ public partial class App : Application, IDisposable
         };
         scheduler.Start();
         ipcServer.Start();
+
+        if (settings.RemoteWebApiEnabled && !string.IsNullOrWhiteSpace(settings.RemoteWebApiKey))
+        {
+            var webHost = _serviceProvider.GetRequiredService<IRemoteWebHostService>();
+            await webHost.StartAsync(settings.RemoteWebApiBindAddress, settings.RemoteWebApiPort, settings.RemoteWebApiKey);
+        }
 
         if (settings.EnableClipboardMonitor)
         {
@@ -210,6 +219,16 @@ public partial class App : Application, IDisposable
 
         if (_serviceProvider is not null)
         {
+            if (_serviceProvider.GetService<IRemoteWebHostService>() is { } webHost)
+            {
+                await webHost.DisposeAsync();
+            }
+
+            if (_serviceProvider.GetService<ITorrentEngine>() is { } torrentEngine)
+            {
+                await torrentEngine.DisposeAsync();
+            }
+
             if (_serviceProvider.GetService<INamedPipeIpcServer>() is { } ipc)
             {
                 await ipc.DisposeAsync();

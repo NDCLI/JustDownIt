@@ -65,6 +65,21 @@ public sealed class WindowNavigator : IWindowNavigator
         dialog.ShowDialog();
     }
 
+    public void ShowTorrentSelectionDialog(string? prefilledSource = null)
+    {
+        var vm = _services.GetRequiredService<TorrentSelectionViewModel>();
+        if (!string.IsNullOrWhiteSpace(prefilledSource))
+        {
+            vm.SourceInput = prefilledSource;
+        }
+
+        var dialog = new TorrentSelectionDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        dialog.ShowDialog();
+    }
+
     public void ShowBatchDownloadDialog()
     {
         var vm = _services.GetRequiredService<BatchDownloadViewModel>();

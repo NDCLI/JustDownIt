@@ -95,4 +95,10 @@ public sealed class PortableSettings
     public bool AutoExtractArchives { get; set; }
     public bool ScanWithWindowsDefender { get; set; }
     public string? AutoMoveCompletedDirectory { get; set; }
+
+    // Optional LAN Remote Web UI (disabled by default)
+    public bool RemoteWebApiEnabled { get; set; }
+    public string RemoteWebApiBindAddress { get; set; } = "0.0.0.0";
+    public int RemoteWebApiPort { get; set; } = 17890;
+    public string RemoteWebApiKey { get; set; } = string.Empty;
 }
