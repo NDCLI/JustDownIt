@@ -1,11 +1,10 @@
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.Views;
 
-public partial class TaskDetailsWindow : FluentWindow
+public partial class TaskDetailsWindow : AppFluentWindow
 {
     private readonly TaskDetailsViewModel _viewModel;
     private readonly string _downloadId;
@@ -22,7 +21,7 @@ public partial class TaskDetailsWindow : FluentWindow
         _themeManager = themeManager;
         DataContext = _viewModel;
 
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme);
+        SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
         Loaded += async (_, _) => await _viewModel.LoadAsync(_downloadId);
     }
 }

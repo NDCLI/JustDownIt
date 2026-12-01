@@ -37,6 +37,23 @@ public sealed class MonoTorrentEngine : ITorrentEngine
 
     public bool IsEngineRunning => _clientEngine is not null && !_clientEngine.Disposed;
 
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        var items = await _downloadRepository.GetAllAsync(ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (item.Protocol == DownloadProtocol.Torrent &&
+                item.Status is DownloadStatus.Downloading or DownloadStatus.Seeding or DownloadStatus.Probing or DownloadStatus.Verifying or DownloadStatus.PostProcessing)
+            {
+                item.Status = DownloadStatus.Paused;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _downloadRepository.UpsertAsync(item, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
     public static double ComputeShareRatio(long downloadedBytes, long uploadedBytes)
     {
         if (downloadedBytes <= 0)
@@ -182,28 +199,55 @@ public sealed class MonoTorrentEngine : ITorrentEngine
 
     public async Task PauseTorrentAsync(string downloadId, CancellationToken ct = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
         if (_sessions.TryGetValue(downloadId, out var session))
         {
             await session.Manager.PauseAsync().ConfigureAwait(false);
             session.Item.Status = DownloadStatus.Paused;
             session.Item.UpdatedAt = DateTimeOffset.UtcNow;
             await _downloadRepository.UpsertAsync(session.Item, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var persisted = await _downloadRepository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        if (persisted is not null &&
+            persisted.Protocol == DownloadProtocol.Torrent &&
+            persisted.Status is DownloadStatus.Downloading or DownloadStatus.Seeding or DownloadStatus.Queued)
+        {
+            persisted.Status = DownloadStatus.Paused;
+            persisted.UpdatedAt = DateTimeOffset.UtcNow;
+            await _downloadRepository.UpsertAsync(persisted, ct).ConfigureAwait(false);
         }
     }
 
     public async Task ResumeTorrentAsync(string downloadId, CancellationToken ct = default)
     {
-        if (_sessions.TryGetValue(downloadId, out var session))
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        if (!_sessions.TryGetValue(downloadId, out var session))
         {
-            await session.Manager.StartAsync().ConfigureAwait(false);
-            session.Item.Status = DownloadStatus.Downloading;
-            session.Item.UpdatedAt = DateTimeOffset.UtcNow;
-            await _downloadRepository.UpsertAsync(session.Item, ct).ConfigureAwait(false);
+            session = await RehydrateSessionFromRepositoryAsync(downloadId, ct).ConfigureAwait(false);
+            if (session is null)
+            {
+                return;
+            }
         }
+
+        await session.Manager.StartAsync().ConfigureAwait(false);
+        EnsureMonitorRunning();
+
+        session.Item.Status = DownloadStatus.Downloading;
+        session.Item.ErrorMessage = null;
+        session.Item.UpdatedAt = DateTimeOffset.UtcNow;
+        await _downloadRepository.UpsertAsync(session.Item, ct).ConfigureAwait(false);
     }
 
     public async Task StopAndRemoveTorrentAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
         if (_sessions.TryRemove(downloadId, out var session))
         {
             await session.Manager.StopAsync().ConfigureAwait(false);
@@ -217,8 +261,144 @@ public sealed class MonoTorrentEngine : ITorrentEngine
             session.Item.UpdatedAt = DateTimeOffset.UtcNow;
             await _downloadRepository.UpsertAsync(session.Item, ct).ConfigureAwait(false);
         }
+        else
+        {
+            var persisted = await _downloadRepository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+            if (persisted is not null && persisted.Protocol == DownloadProtocol.Torrent)
+            {
+                persisted.Status = DownloadStatus.Canceled;
+                persisted.UpdatedAt = DateTimeOffset.UtcNow;
+                await _downloadRepository.UpsertAsync(persisted, ct).ConfigureAwait(false);
+
+                if (deleteFiles && !string.IsNullOrWhiteSpace(persisted.FinalPath))
+                {
+                    TryDeleteTorrentPathSafely(persisted.SaveDirectory, persisted.FinalPath);
+                }
+            }
+        }
 
         await StopMonitorIfIdleAsync().ConfigureAwait(false);
+    }
+
+    private async Task<ManagedTorrentSession?> RehydrateSessionFromRepositoryAsync(string downloadId, CancellationToken ct)
+    {
+        var item = await _downloadRepository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        if (item is null ||
+            item.Protocol != DownloadProtocol.Torrent ||
+            item.Status is DownloadStatus.Completed or DownloadStatus.Canceled)
+        {
+            return null;
+        }
+
+        var saveDir = Path.GetFullPath(string.IsNullOrWhiteSpace(item.SaveDirectory)
+            ? AppPaths.GetBaseDirectory()
+            : item.SaveDirectory);
+        Directory.CreateDirectory(saveDir);
+
+        var engine = await EnsureEngineAsync(ct).ConfigureAwait(false);
+        var torrentSettings = new TorrentSettingsBuilder
+        {
+            MaximumUploadRate = (int)Math.Clamp(item.UploadLimitBps, 0, int.MaxValue),
+            AllowDht = true,
+            AllowPeerExchange = true
+        }.ToSettings();
+
+        TorrentManager? manager = null;
+        if (!string.IsNullOrWhiteSpace(item.TorrentInfoHash))
+        {
+            manager = engine.Torrents.FirstOrDefault(t =>
+                string.Equals(t.InfoHashes.V1OrV2.ToHex(), item.TorrentInfoHash, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (manager is null)
+        {
+            var source = item.Url?.Trim() ?? string.Empty;
+            if (source.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase) &&
+                MagnetLink.TryParse(source, out var magnet) &&
+                magnet is not null)
+            {
+                manager = await engine.AddAsync(magnet, saveDir, torrentSettings).ConfigureAwait(false);
+            }
+            else if (!string.IsNullOrWhiteSpace(source) && File.Exists(source))
+            {
+                var torrent = await MonoTorrent.Torrent.LoadAsync(source).ConfigureAwait(false);
+                manager = await engine.AddAsync(torrent, saveDir, torrentSettings).ConfigureAwait(false);
+            }
+            else if (!string.IsNullOrWhiteSpace(item.TorrentInfoHash))
+            {
+                var fallbackMagnetUri = $"magnet:?xt=urn:btih:{item.TorrentInfoHash}&dn={Uri.EscapeDataString(item.Filename)}";
+                if (MagnetLink.TryParse(fallbackMagnetUri, out var fallbackMagnet) && fallbackMagnet is not null)
+                {
+                    manager = await engine.AddAsync(fallbackMagnet, saveDir, torrentSettings).ConfigureAwait(false);
+                }
+            }
+        }
+
+        if (manager is null)
+        {
+            _logger.LogWarning("Unable to rehydrate torrent {DownloadId}: source '{Source}' is unavailable.", downloadId, item.Url);
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.TorrentSelectedFilesJson) && manager.Files.Count > 0)
+        {
+            try
+            {
+                var selectedIndices = JsonSerializer.Deserialize<int[]>(item.TorrentSelectedFilesJson);
+                if (selectedIndices is not null)
+                {
+                    var selectedSet = selectedIndices.ToHashSet();
+                    for (var i = 0; i < manager.Files.Count; i++)
+                    {
+                        var priority = selectedSet.Contains(i) ? Priority.Normal : Priority.DoNotDownload;
+                        await manager.SetFilePriorityAsync(manager.Files[i], priority).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Ignoring malformed TorrentSelectedFilesJson for {DownloadId}.", downloadId);
+            }
+        }
+
+        var session = new ManagedTorrentSession(item, manager, item.ShareRatioLimit);
+        return _sessions.GetOrAdd(item.Id, session);
+    }
+
+    private static void TryDeleteTorrentPathSafely(string saveDirectory, string targetPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(saveDirectory) || string.IsNullOrWhiteSpace(targetPath))
+            {
+                return;
+            }
+
+            var fullRoot = Path.GetFullPath(saveDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullTarget = Path.GetFullPath(targetPath);
+            var rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+            if (!fullTarget.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (File.Exists(fullTarget))
+            {
+                File.Delete(fullTarget);
+            }
+            else if (Directory.Exists(fullTarget))
+            {
+                Directory.Delete(fullTarget, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
+        }
     }
 
     public IReadOnlyList<TorrentProgressSnapshot> GetActiveTorrents() =>

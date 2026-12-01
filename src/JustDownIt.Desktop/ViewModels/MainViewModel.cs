@@ -50,6 +50,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isCategoriesExpanded = true;
 
+    private bool _userOverrodeCategoriesExpanded;
+    private bool _isAdaptingSidebarHeight;
+
+    partial void OnIsCategoriesExpandedChanged(bool value)
+    {
+        if (!_isAdaptingSidebarHeight)
+        {
+            _userOverrodeCategoriesExpanded = true;
+        }
+    }
+
+    public void AdaptSidebarToViewportHeight(double viewportHeight)
+    {
+        if (_userOverrodeCategoriesExpanded || viewportHeight <= 0 || double.IsNaN(viewportHeight))
+        {
+            return;
+        }
+
+        var shouldExpand = viewportHeight >= 860;
+        var shouldCollapse = viewportHeight < 820;
+        if (!shouldExpand && !shouldCollapse)
+        {
+            return;
+        }
+
+        _isAdaptingSidebarHeight = true;
+        try
+        {
+            IsCategoriesExpanded = shouldExpand;
+        }
+        finally
+        {
+            _isAdaptingSidebarHeight = false;
+        }
+    }
+
     [ObservableProperty]
     private SidebarFilterOption? _selectedStatusOption;
 

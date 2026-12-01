@@ -26,7 +26,18 @@ public partial class MainWindow : AppFluentWindow
         DataContext = _viewModel;
 
         SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
-        Loaded += async (_, _) => await _viewModel.LoadAsync();
+        Loaded += async (_, _) =>
+        {
+            _viewModel.AdaptSidebarToViewportHeight(ActualHeight);
+            await _viewModel.LoadAsync();
+        };
+        SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged)
+            {
+                _viewModel.AdaptSidebarToViewportHeight(e.NewSize.Height);
+            }
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)

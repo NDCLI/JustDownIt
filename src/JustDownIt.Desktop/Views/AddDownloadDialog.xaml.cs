@@ -1,12 +1,10 @@
-using System.Windows;
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.Views;
 
-public partial class AddDownloadDialog : FluentWindow
+public partial class AddDownloadDialog : AppFluentWindow
 {
     private readonly AddDownloadViewModel _viewModel;
     private readonly ThemeManagerService _themeManager;
@@ -19,7 +17,7 @@ public partial class AddDownloadDialog : FluentWindow
         DataContext = _viewModel;
 
         _viewModel.CloseRequested += OnCloseRequested;
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme);
+        SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
         Closed += (_, _) => _viewModel.CloseRequested -= OnCloseRequested;
     }
 

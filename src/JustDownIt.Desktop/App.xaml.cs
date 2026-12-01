@@ -103,6 +103,9 @@ public partial class App : Application, IDisposable
         var engine = _serviceProvider.GetRequiredService<IDownloadEngine>();
         await engine.InitializeAsync();
 
+        var torrentEngine = _serviceProvider.GetRequiredService<ITorrentEngine>();
+        await torrentEngine.InitializeAsync();
+
         var localization = _serviceProvider.GetRequiredService<ILocalizationService>();
         localization.SetLanguage(settings.Language);
 

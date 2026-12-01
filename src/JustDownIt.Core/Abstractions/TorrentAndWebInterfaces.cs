@@ -6,6 +6,7 @@ public interface ITorrentEngine : IAsyncDisposable
 {
     event EventHandler<TorrentProgressSnapshot>? TorrentProgressUpdated;
     bool IsEngineRunning { get; }
+    Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
     Task<TorrentMetadata> InspectAsync(string sourcePathOrMagnet, CancellationToken ct = default);
     Task<DownloadItem> StartTorrentAsync(TorrentStartRequest request, CancellationToken ct = default);
     Task PauseTorrentAsync(string downloadId, CancellationToken ct = default);

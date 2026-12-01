@@ -1,13 +1,12 @@
 using System.Windows;
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using Microsoft.Win32;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.Views;
 
-public partial class TorrentSelectionDialog : FluentWindow
+public partial class TorrentSelectionDialog : AppFluentWindow
 {
     private readonly TorrentSelectionViewModel _viewModel;
 
@@ -18,7 +17,7 @@ public partial class TorrentSelectionDialog : FluentWindow
         DataContext = _viewModel;
 
         _viewModel.CloseRequested += OnCloseRequested;
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, themeManager.IsDarkTheme);
+        SourceInitialized += (_, _) => themeManager.ApplyToWindow(this);
         Closed += (_, _) => _viewModel.CloseRequested -= OnCloseRequested;
     }
 

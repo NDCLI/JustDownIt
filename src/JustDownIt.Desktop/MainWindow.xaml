@@ -117,7 +117,7 @@
 
             <!-- Left Navigation & Filters Sidebar -->
             <Border Grid.Column="0"
-                    Padding="12"
+                    Padding="10,8"
                     Background="{DynamicResource App.SidebarBg}"
                     BorderBrush="{DynamicResource App.DividerBrush}"
                     BorderThickness="0,0,1,0">
@@ -127,11 +127,11 @@
                                    FontSize="{DynamicResource App.FontSize.Xs}"
                                    FontWeight="Bold"
                                    Foreground="{DynamicResource App.TextMuted}"
-                                   Margin="6,2,0,6" />
+                                   Margin="6,2,0,4" />
                         <ListBox ItemsSource="{Binding StatusFilterOptions}"
                                  SelectedItem="{Binding SelectedStatusOption}"
                                  Style="{StaticResource SidebarListBoxStyle}"
-                                 Margin="0,0,0,14">
+                                 Margin="0,0,0,10">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel LastChildFill="True">
@@ -163,7 +163,7 @@
                                   Background="Transparent"
                                   BorderThickness="0"
                                   Padding="0"
-                                  Margin="0,0,0,12">
+                                  Margin="0,0,0,10">
                             <Expander.Header>
                                 <TextBlock Text="{loc:Loc Sidebar_Categories}"
                                            FontSize="{DynamicResource App.FontSize.Xs}"
@@ -221,7 +221,7 @@
                         <ListBox ItemsSource="{Binding MediaFilterOptions}"
                                  SelectedItem="{Binding SelectedMediaOption}"
                                  Style="{StaticResource SidebarListBoxStyle}"
-                                 Margin="0,0,0,12">
+                                 Margin="0,0,0,10">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel LastChildFill="True">
@@ -267,7 +267,7 @@
                         <ListBox ItemsSource="{Binding TorrentFilterOptions}"
                                  SelectedItem="{Binding SelectedTorrentOption}"
                                  Style="{StaticResource SidebarListBoxStyle}"
-                                 Margin="0,0,0,12">
+                                 Margin="0,0,0,10">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel LastChildFill="True">

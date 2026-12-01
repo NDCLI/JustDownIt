@@ -1,14 +1,16 @@
-<ui:FluentWindow x:Class="JustDownIt.Desktop.Views.BatchDownloadDialog"
-                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
-                 Title="{loc:Loc Batch_Title}"
-                 Width="740"
-                 Height="580"
-                 WindowStartupLocation="CenterOwner"
-                 ExtendsContentIntoTitleBar="True"
-                 Background="{DynamicResource App.WindowBg}">
+<controls:AppFluentWindow x:Class="JustDownIt.Desktop.Views.BatchDownloadDialog"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                          xmlns:controls="clr-namespace:JustDownIt.Desktop.Controls"
+                          xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                          Title="{loc:Loc Batch_Title}"
+                          Icon="pack://application:,,,/Resources/AppIcon.ico"
+                          Width="740"
+                          Height="580"
+                          WindowStartupLocation="CenterOwner"
+                          ExtendsContentIntoTitleBar="True"
+                          Background="{DynamicResource App.WindowBg}">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -68,4 +70,4 @@
             <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" />
         </DockPanel>
     </Grid>
-</ui:FluentWindow>
+</controls:AppFluentWindow>

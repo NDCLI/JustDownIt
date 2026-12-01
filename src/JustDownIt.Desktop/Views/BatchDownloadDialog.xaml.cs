@@ -1,13 +1,12 @@
 using System.Windows;
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using Microsoft.Win32;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.Views;
 
-public partial class BatchDownloadDialog : FluentWindow
+public partial class BatchDownloadDialog : AppFluentWindow
 {
     private readonly BatchDownloadViewModel _viewModel;
     private readonly ThemeManagerService _themeManager;
@@ -20,7 +19,7 @@ public partial class BatchDownloadDialog : FluentWindow
         DataContext = _viewModel;
 
         _viewModel.CloseRequested += OnCloseRequested;
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme);
+        SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
         Closed += (_, _) => _viewModel.CloseRequested -= OnCloseRequested;
     }
 
