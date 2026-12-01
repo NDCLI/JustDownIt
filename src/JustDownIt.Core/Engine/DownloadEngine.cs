@@ -405,6 +405,7 @@ public sealed class DownloadEngine : IDownloadEngine
 
                 try
                 {
+                    var effectiveMode = _ecoPowerService?.ResolveEffectiveMode(item.TotalBytes) ?? _settings.PerformanceMode;
                     await using var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes);
                     var context = new DownloadTaskContext(
                         item: item,
@@ -413,7 +414,7 @@ public sealed class DownloadEngine : IDownloadEngine
                         bandwidthLimiter: _bandwidthLimiter,
                         effectiveMaxConnections: effectiveMaxConnections,
                         bufferFlushSizeBytes: bufferFlushBytes,
-                        maxRetries: _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                        maxRetries: effectiveMode == DownloadPerformanceMode.Heavy24x7
                             ? Math.Max(_settings.MaxRetries, 8)
                             : _settings.MaxRetries,
                         baseRetryDelayMs: _settings.BaseRetryDelayMs,
@@ -426,10 +427,10 @@ public sealed class DownloadEngine : IDownloadEngine
                         logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None),
                         readTimeoutSeconds: _settings.ReadTimeoutSeconds,
                         autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
-                        lowImpactMode: _settings.LowImpactPerformanceMode,
-                        enableTurboAutoScaling: _settings.EnableTurboAutoScaling,
+                        lowImpactMode: _settings.LowImpactPerformanceMode || effectiveMode == DownloadPerformanceMode.Eco,
+                        enableTurboAutoScaling: _settings.EnableTurboAutoScaling && effectiveMode == DownloadPerformanceMode.Turbo,
                         isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower,
-                        performanceMode: _settings.PerformanceMode,
+                        performanceMode: effectiveMode,
                         activeDownloadCount: Math.Max(1, _activeSessions.Count));
 
                     await handler.DownloadAsync(context, ct).ConfigureAwait(false);
@@ -579,7 +580,8 @@ public sealed class DownloadEngine : IDownloadEngine
             if (_settings.AutoReconnectOnNetworkDrop && IsTransientNetworkException(ex))
             {
                 _networkInterruptedDownloadIds.TryAdd(item.Id, 0);
-                if (_settings.PerformanceMode == DownloadPerformanceMode.Marathon)
+                var effectiveMode = _ecoPowerService?.ResolveEffectiveMode(item.TotalBytes) ?? _settings.PerformanceMode;
+                if (effectiveMode == DownloadPerformanceMode.Heavy24x7)
                 {
                     ScheduleDeferredMarathonRetry(item.Id);
                 }
@@ -813,10 +815,11 @@ public sealed class DownloadEngine : IDownloadEngine
 
                 EmitSnapshot();
 
-                var checkpointIntervalMs = _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                var resolvedMode = _ecoPowerService?.ResolveEffectiveMode() ?? _settings.PerformanceMode;
+                var checkpointIntervalMs = resolvedMode == DownloadPerformanceMode.Heavy24x7
                     ? Math.Max(_settings.ChunkCheckpointIntervalMs, 5000)
-                    : _settings.LowImpactPerformanceMode
-                        ? Math.Max(_settings.ChunkCheckpointIntervalMs, 2500)
+                    : resolvedMode == DownloadPerformanceMode.Eco || _settings.LowImpactPerformanceMode
+                        ? Math.Max(_settings.ChunkCheckpointIntervalMs, 3000)
                         : _settings.ChunkCheckpointIntervalMs;
                 if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= checkpointIntervalMs)
                 {

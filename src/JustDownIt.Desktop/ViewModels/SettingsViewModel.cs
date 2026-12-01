@@ -55,11 +55,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _enableTurboAutoScaling = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEcoMode))]
+    [NotifyPropertyChangedFor(nameof(IsBalanceMode))]
     [NotifyPropertyChangedFor(nameof(IsTurboMode))]
-    [NotifyPropertyChangedFor(nameof(IsBalancedMode))]
-    [NotifyPropertyChangedFor(nameof(IsMarathonMode))]
+    [NotifyPropertyChangedFor(nameof(IsHeavy24x7Mode))]
+    [NotifyPropertyChangedFor(nameof(IsAutoMode))]
     [NotifyPropertyChangedFor(nameof(PerformanceModeDescription))]
-    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Turbo;
+    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Auto;
 
     [ObservableProperty]
     private bool _preventSleepWhileDownloading = true;
@@ -67,15 +69,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private long _minimumFreeDiskSpaceMb = 512;
 
+    public bool IsEcoMode => SelectedPerformanceMode == DownloadPerformanceMode.Eco;
+    public bool IsBalanceMode => SelectedPerformanceMode == DownloadPerformanceMode.Balance;
     public bool IsTurboMode => SelectedPerformanceMode == DownloadPerformanceMode.Turbo;
-    public bool IsBalancedMode => SelectedPerformanceMode == DownloadPerformanceMode.Balanced;
-    public bool IsMarathonMode => SelectedPerformanceMode == DownloadPerformanceMode.Marathon;
+    public bool IsHeavy24x7Mode => SelectedPerformanceMode == DownloadPerformanceMode.Heavy24x7;
+    public bool IsAutoMode => SelectedPerformanceMode == DownloadPerformanceMode.Auto;
 
     public string PerformanceModeDescription => SelectedPerformanceMode switch
     {
-        DownloadPerformanceMode.Marathon => _localization.Get("Mode_Marathon_Desc"),
-        DownloadPerformanceMode.Balanced => _localization.Get("Mode_Balanced_Desc"),
-        _ => _localization.Get("Mode_Turbo_Desc")
+        DownloadPerformanceMode.Eco => _localization.Get("Mode_Eco_Desc"),
+        DownloadPerformanceMode.Balance => _localization.Get("Mode_Balance_Desc"),
+        DownloadPerformanceMode.Turbo => _localization.Get("Mode_Turbo_Desc"),
+        DownloadPerformanceMode.Heavy24x7 => _localization.Get("Mode_Heavy24x7_Desc"),
+        DownloadPerformanceMode.Auto => _localization.Get("Mode_Auto_Desc"),
+        _ => _localization.Get("Mode_Balance_Desc")
     };
 
     [RelayCommand]
@@ -90,21 +97,32 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SelectedPerformanceMode = mode;
         switch (mode)
         {
+            case DownloadPerformanceMode.Eco:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = true;
+                break;
+
+            case DownloadPerformanceMode.Balance:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = false;
+                break;
+
             case DownloadPerformanceMode.Turbo:
                 EnableTurboAutoScaling = true;
                 LowImpactPerformanceMode = false;
                 break;
 
-            case DownloadPerformanceMode.Balanced:
-                EnableTurboAutoScaling = false;
-                LowImpactPerformanceMode = false;
-                break;
-
-            case DownloadPerformanceMode.Marathon:
+            case DownloadPerformanceMode.Heavy24x7:
                 EnableTurboAutoScaling = false;
                 LowImpactPerformanceMode = true;
                 AutoReconnectOnNetworkDrop = true;
                 PreventSleepWhileDownloading = true;
+                break;
+
+            case DownloadPerformanceMode.Auto:
+                EnableTurboAutoScaling = true;
+                LowImpactPerformanceMode = false;
+                AutoReconnectOnNetworkDrop = true;
                 break;
         }
     }

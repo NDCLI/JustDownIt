@@ -47,7 +47,7 @@ public sealed class MarathonAndThreeModeTests : IDisposable
     }
 
     [Fact]
-    public void SystemAwakeAndEcoPower_KeepSystemAwakeWhileActive_AndEnforceMarathonPolicy()
+    public void SystemAwakeAndEcoPower_KeepSystemAwakeWhileActive_AndEnforceHeavy24x7AndEcoPolicies()
     {
         var transitions = new List<bool>();
         using var awake = new Win32SystemAwakeService(state => transitions.Add(state));
@@ -56,7 +56,7 @@ public sealed class MarathonAndThreeModeTests : IDisposable
             DefaultMaxConnections = 32,
             PreventSleepWhileDownloading = true
         };
-        settings.ApplyPerformanceMode(DownloadPerformanceMode.Marathon);
+        settings.ApplyPerformanceMode(DownloadPerformanceMode.Heavy24x7);
 
         using var eco = new EcoPowerService(
             new AcPowerProvider(),
@@ -76,28 +76,89 @@ public sealed class MarathonAndThreeModeTests : IDisposable
         eco.SetActiveDownloadCount(0);
         Assert.False(awake.IsKeepingSystemAwake);
         Assert.Equal([true, false], transitions);
+
+        // Eco mode enforces minimal connections (<= 6), 4 MB disk batching, 1000 ms UI throttle, and EcoQoS.
+        settings.ApplyPerformanceMode(DownloadPerformanceMode.Eco);
+        eco.RefreshPowerStatus();
+        Assert.Equal(6, eco.CurrentPolicy.MaxConnectionsPerFile);
+        Assert.Equal(4_194_304, eco.CurrentPolicy.FlushBufferSizeBytes);
+        Assert.Equal(1000, eco.CurrentPolicy.UiRefreshIntervalMs);
+        Assert.True(eco.CurrentPolicy.PreferEcoQoS);
     }
 
     [Fact]
-    public void HttpProtocolHandler_RespectsThreePerformanceModesAndSharedSocketBudget()
+    public void AutoModeWorkloadDetector_AdaptsToBackgroundGamesHeavyLoadAndBrowsing()
     {
+        var idleWorkload = new SystemWorkloadSnapshot(false, 12.0, false);
+        var gameWorkload = new SystemWorkloadSnapshot(true, 35.0, false);
+        var heavyAppWorkload = new SystemWorkloadSnapshot(false, 40.0, true);
+        var highCpuWorkload = new SystemWorkloadSnapshot(false, 78.0, false);
+
+        // Minimized / hidden to tray -> Eco
+        Assert.Equal(DownloadPerformanceMode.Eco, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: true, PowerProfile.AcPower, idleWorkload, 500L * 1024 * 1024, 1));
+
+        // Fullscreen game -> Eco
+        Assert.Equal(DownloadPerformanceMode.Eco, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, gameWorkload, 500L * 1024 * 1024, 1));
+
+        // Heavy foreground app (video editor / compiler / game) -> Eco
+        Assert.Equal(DownloadPerformanceMode.Eco, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, heavyAppWorkload, 500L * 1024 * 1024, 1));
+
+        // High system CPU (>= 60%) -> Eco
+        Assert.Equal(DownloadPerformanceMode.Eco, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, highCpuWorkload, 500L * 1024 * 1024, 1));
+
+        // On battery -> Eco
+        Assert.Equal(DownloadPerformanceMode.Eco, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.Battery, idleWorkload, 500L * 1024 * 1024, 1));
+
+        // Browsing / small file (10 MB) while idle -> Balance
+        Assert.Equal(DownloadPerformanceMode.Balance, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, idleWorkload, 10L * 1024 * 1024, 1));
+
+        // Foreground large file (>= 64 MB) on AC with low CPU -> Turbo
+        Assert.Equal(DownloadPerformanceMode.Turbo, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, idleWorkload, 200L * 1024 * 1024, 1));
+
+        // Large batch queue (>= 10 queued files) -> Heavy24x7
+        Assert.Equal(DownloadPerformanceMode.Heavy24x7, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Auto, isBackgroundMode: false, PowerProfile.AcPower, idleWorkload, 10L * 1024 * 1024, 15));
+
+        // Explicit non-Auto modes always pass through unchanged.
+        Assert.Equal(DownloadPerformanceMode.Turbo, Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            DownloadPerformanceMode.Turbo, isBackgroundMode: true, PowerProfile.Battery, gameWorkload, 1024, 1));
+    }
+
+    [Fact]
+    public void HttpProtocolHandler_RespectsFivePerformanceModesAndSharedSocketBudget()
+    {
+        // Eco: low impact <= 6 sockets/file (shared 8-socket budget: 1->6, 2->4, 3->2).
+        Assert.Equal(6, HttpProtocolHandler.ComputeEffectiveWorkerCount(
+            32, 200L * 1024 * 1024, true, true, false, true, DownloadPerformanceMode.Eco, activeDownloadCount: 1));
+        Assert.Equal(4, HttpProtocolHandler.ComputeEffectiveWorkerCount(
+            32, 200L * 1024 * 1024, true, true, false, true, DownloadPerformanceMode.Eco, activeDownloadCount: 2));
+        Assert.Equal(2, HttpProtocolHandler.ComputeEffectiveWorkerCount(
+            32, 200L * 1024 * 1024, true, true, false, true, DownloadPerformanceMode.Eco, activeDownloadCount: 3));
+
         // Turbo: 48 sockets on single 200 MB file, shared 64-socket budget across 3 concurrent files (~21 each).
         Assert.Equal(48, HttpProtocolHandler.ComputeEffectiveWorkerCount(
             16, 200L * 1024 * 1024, true, true, false, true, DownloadPerformanceMode.Turbo, activeDownloadCount: 1));
         Assert.Equal(21, HttpProtocolHandler.ComputeEffectiveWorkerCount(
             16, 200L * 1024 * 1024, true, true, false, true, DownloadPerformanceMode.Turbo, activeDownloadCount: 3));
 
-        // Balanced: up to 24 sockets/file on single file, shared 48-socket budget across 3 files (16 each).
+        // Balance: up to 24 sockets/file on single file, shared 48-socket budget across 3 files (16 each).
         Assert.Equal(24, HttpProtocolHandler.ComputeEffectiveWorkerCount(
-            32, 200L * 1024 * 1024, true, false, false, true, DownloadPerformanceMode.Balanced, activeDownloadCount: 1));
+            32, 200L * 1024 * 1024, true, false, false, true, DownloadPerformanceMode.Balance, activeDownloadCount: 1));
         Assert.Equal(16, HttpProtocolHandler.ComputeEffectiveWorkerCount(
-            32, 200L * 1024 * 1024, true, false, false, true, DownloadPerformanceMode.Balanced, activeDownloadCount: 3));
+            32, 200L * 1024 * 1024, true, false, false, true, DownloadPerformanceMode.Balance, activeDownloadCount: 3));
 
-        // Marathon: steady <= 16 sockets/file (total <= 32 across 2 concurrent files).
+        // Heavy24x7: steady <= 16 sockets/file (total <= 32 across 2 concurrent files).
         Assert.Equal(16, HttpProtocolHandler.ComputeEffectiveWorkerCount(
-            48, 200L * 1024 * 1024, true, true, true, true, DownloadPerformanceMode.Marathon, activeDownloadCount: 1));
+            48, 200L * 1024 * 1024, true, true, true, true, DownloadPerformanceMode.Heavy24x7, activeDownloadCount: 1));
         Assert.Equal(16, HttpProtocolHandler.ComputeEffectiveWorkerCount(
-            48, 200L * 1024 * 1024, true, true, true, true, DownloadPerformanceMode.Marathon, activeDownloadCount: 2));
+            48, 200L * 1024 * 1024, true, true, true, true, DownloadPerformanceMode.Heavy24x7, activeDownloadCount: 2));
     }
 
     [Fact]
@@ -141,9 +202,9 @@ public sealed class MarathonAndThreeModeTests : IDisposable
         var keptLogs = await downloadRepo.GetLogsAsync("dl-m-0", limit: 200);
         Assert.Equal(50, keptLogs.Count);
 
-        // Marathon mode strictly caps active concurrent tasks to 2 even when queue.MaxConcurrent is 5.
+        // Heavy24x7 mode strictly caps active concurrent tasks to 2 even when queue.MaxConcurrent is 5.
         var settings = new PortableSettings();
-        settings.ApplyPerformanceMode(DownloadPerformanceMode.Marathon);
+        settings.ApplyPerformanceMode(DownloadPerformanceMode.Heavy24x7);
         var fakeEngine = new TrackingEngine(downloadRepo);
         using var queueManager = new QueueManager(queueRepo, downloadRepo, fakeEngine, settings);
 
@@ -175,7 +236,7 @@ public sealed class MarathonAndThreeModeTests : IDisposable
     }
 
     [Fact]
-    public async Task ThreePositionModeSwitch_PersistsLiveSelectionInMainAndSettingsViewModels()
+    public async Task FivePositionModeSwitch_PersistsLiveSelectionInMainAndSettingsViewModels()
     {
         var configPath = Path.Combine(_tempDir, "mode_config.json");
         var store = new PortableSettingsStore(configPath);
@@ -198,22 +259,37 @@ public sealed class MarathonAndThreeModeTests : IDisposable
             localizationService: new StubLocalization(),
             settingsStore: store);
 
-        Assert.True(mainVm.IsTurboMode);
+        Assert.True(mainVm.IsAutoMode);
 
-        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Marathon");
-        Assert.True(mainVm.IsMarathonMode);
-        Assert.False(mainVm.IsTurboMode);
-        Assert.Equal(DownloadPerformanceMode.Marathon, settings.PerformanceMode);
+        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Eco");
+        Assert.True(mainVm.IsEcoMode);
+        Assert.Equal(DownloadPerformanceMode.Eco, settings.PerformanceMode);
+        Assert.True(settings.LowImpactPerformanceMode);
+        Assert.False(settings.EnableTurboAutoScaling);
+
+        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Heavy24x7");
+        Assert.True(mainVm.IsHeavy24x7Mode);
+        Assert.False(mainVm.IsEcoMode);
+        Assert.Equal(DownloadPerformanceMode.Heavy24x7, settings.PerformanceMode);
         Assert.True(settings.LowImpactPerformanceMode);
         Assert.False(settings.EnableTurboAutoScaling);
 
         var reloaded = await store.LoadAsync();
-        Assert.Equal(DownloadPerformanceMode.Marathon, reloaded.PerformanceMode);
+        Assert.Equal(DownloadPerformanceMode.Heavy24x7, reloaded.PerformanceMode);
 
-        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Balanced");
-        Assert.True(mainVm.IsBalancedMode);
+        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Balance");
+        Assert.True(mainVm.IsBalanceMode);
         Assert.False(settings.LowImpactPerformanceMode);
         Assert.False(settings.EnableTurboAutoScaling);
+
+        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Turbo");
+        Assert.True(mainVm.IsTurboMode);
+        Assert.False(settings.LowImpactPerformanceMode);
+        Assert.True(settings.EnableTurboAutoScaling);
+
+        await mainVm.SetPerformanceModeCommand.ExecuteAsync("Auto");
+        Assert.True(mainVm.IsAutoMode);
+        Assert.Equal(DownloadPerformanceMode.Auto, settings.PerformanceMode);
 
         mainVm.Dispose();
     }

@@ -38,9 +38,20 @@ public partial class MainWindow : AppFluentWindow
                 _viewModel.AdaptSidebarToViewportHeight(e.NewSize.Height);
             }
         };
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+            {
+                _viewModel.HandleWindowHiddenToTray();
+            }
+            else if (IsVisible)
+            {
+                _viewModel.HandleWindowRestored();
+            }
+        };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible)
+            if (IsVisible && WindowState != WindowState.Minimized)
             {
                 _viewModel.HandleWindowRestored();
             }

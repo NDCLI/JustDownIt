@@ -206,14 +206,25 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         var concurrentFiles = Math.Max(1, activeDownloadCount);
         var baseCount = Math.Clamp(requestedConnections, 1, 48);
+        var resolvedMode = performanceMode == DownloadPerformanceMode.Auto
+            ? (lowImpactMode || !isAcPower
+                ? DownloadPerformanceMode.Eco
+                : (totalBytes >= 64L * 1024 * 1024 ? DownloadPerformanceMode.Turbo : DownloadPerformanceMode.Balance))
+            : performanceMode;
 
-        if (performanceMode == DownloadPerformanceMode.Marathon)
+        if (resolvedMode == DownloadPerformanceMode.Eco)
+        {
+            // Minimal footprint so games, heavy apps, and background browsing stay silky smooth.
+            var ecoCap = Math.Max(2, 8 / concurrentFiles);
+            baseCount = Math.Min(baseCount, Math.Min(6, ecoCap));
+        }
+        else if (resolvedMode == DownloadPerformanceMode.Heavy24x7)
         {
             // Steady, server-friendly concurrency for 100+ files across days without port/IP exhaustion.
-            var marathonCap = Math.Max(4, 32 / concurrentFiles);
-            baseCount = Math.Min(baseCount, Math.Min(16, marathonCap));
+            var heavyCap = Math.Max(4, 32 / concurrentFiles);
+            baseCount = Math.Min(baseCount, Math.Min(16, heavyCap));
         }
-        else if (performanceMode == DownloadPerformanceMode.Balanced)
+        else if (resolvedMode == DownloadPerformanceMode.Balance)
         {
             var balancedCap = Math.Max(4, 48 / concurrentFiles);
             baseCount = Math.Min(baseCount, Math.Min(24, balancedCap));
@@ -444,7 +455,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         try
         {
             using var maxWaitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var waitMinutes = context.PerformanceMode == DownloadPerformanceMode.Marathon ? 60 : 5;
+            var waitMinutes = context.PerformanceMode == DownloadPerformanceMode.Heavy24x7 ? 60 : 5;
             maxWaitCts.CancelAfter(TimeSpan.FromMinutes(waitMinutes));
 
             while (!context.IsNetworkAvailable() && !maxWaitCts.IsCancellationRequested)

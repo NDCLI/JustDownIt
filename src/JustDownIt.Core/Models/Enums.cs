@@ -71,7 +71,9 @@ public enum CategoryRuleType
 
 public enum DownloadPerformanceMode
 {
-    Turbo = 0,
-    Balanced = 1,
-    Marathon = 2
+    Eco = 0,
+    Balance = 1,
+    Turbo = 2,
+    Heavy24x7 = 3,
+    Auto = 4
 }

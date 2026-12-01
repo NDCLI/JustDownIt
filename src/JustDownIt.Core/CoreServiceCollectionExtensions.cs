@@ -22,6 +22,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ISystemPowerStatusProvider, Win32PowerStatusProvider>();
         services.AddSingleton<IEcoQoSController, Win32EcoQoSController>();
         services.AddSingleton<ISystemAwakeService, Win32SystemAwakeService>();
+        services.AddSingleton<ISystemWorkloadDetector, Win32SystemWorkloadDetector>();
         services.AddSingleton<IEcoPowerService, EcoPowerService>();
         services.AddSingleton<IBandwidthLimiter, TokenBucketBandwidthLimiter>();
         services.AddSingleton<IHashVerifier, HashVerifier>();

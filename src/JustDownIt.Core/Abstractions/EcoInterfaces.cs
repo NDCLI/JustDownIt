@@ -26,6 +26,7 @@ public interface IEcoPowerService : IDisposable
     void SetActiveDownloadCount(int activeCount);
     void SetBackgroundMode(bool isBackground);
     void RefreshPowerStatus();
+    DownloadPerformanceMode ResolveEffectiveMode(long fileTotalBytes = -1, int queuedCount = 0) => DownloadPerformanceMode.Balance;
 }
 
 public interface IClipboardMonitorService : IDisposable

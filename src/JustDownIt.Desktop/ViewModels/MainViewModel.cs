@@ -34,6 +34,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
     private readonly List<double> _rawSpeedSamples = [];
     private HashSet<string> _lastActiveDownloadIds = new(StringComparer.Ordinal);
+    private long _lastAutoWorkloadRefreshTick;
     private bool _syncingFilters;
     private int _disposed;
 
@@ -125,21 +126,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _powerProfileBadge = "AC Power";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEcoMode))]
+    [NotifyPropertyChangedFor(nameof(IsBalanceMode))]
     [NotifyPropertyChangedFor(nameof(IsTurboMode))]
-    [NotifyPropertyChangedFor(nameof(IsBalancedMode))]
-    [NotifyPropertyChangedFor(nameof(IsMarathonMode))]
+    [NotifyPropertyChangedFor(nameof(IsHeavy24x7Mode))]
+    [NotifyPropertyChangedFor(nameof(IsAutoMode))]
     [NotifyPropertyChangedFor(nameof(PerformanceModeTooltip))]
-    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Turbo;
+    private DownloadPerformanceMode _selectedPerformanceMode = DownloadPerformanceMode.Auto;
 
+    public bool IsEcoMode => SelectedPerformanceMode == DownloadPerformanceMode.Eco;
+    public bool IsBalanceMode => SelectedPerformanceMode == DownloadPerformanceMode.Balance;
     public bool IsTurboMode => SelectedPerformanceMode == DownloadPerformanceMode.Turbo;
-    public bool IsBalancedMode => SelectedPerformanceMode == DownloadPerformanceMode.Balanced;
-    public bool IsMarathonMode => SelectedPerformanceMode == DownloadPerformanceMode.Marathon;
+    public bool IsHeavy24x7Mode => SelectedPerformanceMode == DownloadPerformanceMode.Heavy24x7;
+    public bool IsAutoMode => SelectedPerformanceMode == DownloadPerformanceMode.Auto;
 
     public string PerformanceModeTooltip => SelectedPerformanceMode switch
     {
-        DownloadPerformanceMode.Marathon => _localization.Get("Mode_Marathon_Desc"),
-        DownloadPerformanceMode.Balanced => _localization.Get("Mode_Balanced_Desc"),
-        _ => _localization.Get("Mode_Turbo_Desc")
+        DownloadPerformanceMode.Eco => _localization.Get("Mode_Eco_Desc"),
+        DownloadPerformanceMode.Balance => _localization.Get("Mode_Balance_Desc"),
+        DownloadPerformanceMode.Turbo => _localization.Get("Mode_Turbo_Desc"),
+        DownloadPerformanceMode.Heavy24x7 => _localization.Get("Mode_Heavy24x7_Desc"),
+        DownloadPerformanceMode.Auto => _localization.Format(
+            "Mode_Auto_ActiveTooltip",
+            GetLocalizedModeName(_ecoPowerService.ResolveEffectiveMode())),
+        _ => _localization.Get("Mode_Balance_Desc")
+    };
+
+    private string GetLocalizedModeName(DownloadPerformanceMode mode) => mode switch
+    {
+        DownloadPerformanceMode.Eco => _localization.Get("Mode_Eco"),
+        DownloadPerformanceMode.Balance => _localization.Get("Mode_Balance"),
+        DownloadPerformanceMode.Turbo => _localization.Get("Mode_Turbo"),
+        DownloadPerformanceMode.Heavy24x7 => _localization.Get("Mode_Heavy24x7"),
+        _ => _localization.Get("Mode_Auto")
     };
 
     [ObservableProperty]
@@ -619,6 +638,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             UpdateFilterCounts();
         }
 
+        if (SelectedPerformanceMode == DownloadPerformanceMode.Auto)
+        {
+            var nowTicks = Environment.TickCount64;
+            if (nowTicks - _lastAutoWorkloadRefreshTick >= 5000)
+            {
+                _lastAutoWorkloadRefreshTick = nowTicks;
+                _ecoPowerService.RefreshPowerStatus();
+                OnPropertyChanged(nameof(PerformanceModeTooltip));
+            }
+        }
+
         if (!_ecoPowerService.IsBackgroundMode && IsInspectorExpanded)
         {
             UpdateSpeedGraph(snapshot.AggregateSpeedBytesPerSecond);
@@ -917,6 +947,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             PowerProfile.Battery => _localization.Get("Power_Battery"),
             _ => _localization.Get("Power_Ac")
         };
+        OnPropertyChanged(nameof(PerformanceModeTooltip));
     }
 
     [RelayCommand]

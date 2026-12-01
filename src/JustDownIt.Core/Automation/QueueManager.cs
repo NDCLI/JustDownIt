@@ -104,7 +104,9 @@ public sealed class QueueManager : IQueueManager, IDisposable
                     _queuesWithActiveCycle.Add(queue.Id);
                 }
 
-                var effectiveLimit = _settings.PerformanceMode == DownloadPerformanceMode.Marathon
+                var isHeavyOrEco = _settings.PerformanceMode is DownloadPerformanceMode.Heavy24x7 or DownloadPerformanceMode.Eco ||
+                                   (_settings.PerformanceMode == DownloadPerformanceMode.Auto && queued.Count >= 10);
+                var effectiveLimit = isHeavyOrEco
                     ? Math.Clamp(Math.Min(queue.MaxConcurrent, 2), 1, 2)
                     : Math.Clamp(queue.MaxConcurrent, 1, 16);
                 var slotsAvailable = Math.Max(0, effectiveLimit - active.Count);

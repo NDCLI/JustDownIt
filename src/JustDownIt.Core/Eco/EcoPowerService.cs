@@ -17,6 +17,7 @@ public sealed class EcoPowerService : IEcoPowerService
     private readonly ISystemPowerStatusProvider _powerStatusProvider;
     private readonly IEcoQoSController _ecoQoSController;
     private readonly ISystemAwakeService? _systemAwakeService;
+    private readonly ISystemWorkloadDetector? _workloadDetector;
     private readonly PortableSettings _settings;
     private readonly object _sync = new();
 
@@ -30,12 +31,14 @@ public sealed class EcoPowerService : IEcoPowerService
         ISystemPowerStatusProvider powerStatusProvider,
         IEcoQoSController ecoQoSController,
         PortableSettings? settings = null,
-        ISystemAwakeService? systemAwakeService = null)
+        ISystemAwakeService? systemAwakeService = null,
+        ISystemWorkloadDetector? workloadDetector = null)
     {
         _powerStatusProvider = powerStatusProvider ?? throw new ArgumentNullException(nameof(powerStatusProvider));
         _ecoQoSController = ecoQoSController ?? throw new ArgumentNullException(nameof(ecoQoSController));
         _settings = settings ?? new PortableSettings();
         _systemAwakeService = systemAwakeService;
+        _workloadDetector = workloadDetector;
 
         _powerStatusProvider.PowerModeChanged += OnPowerModeChanged;
 
@@ -161,13 +164,37 @@ public sealed class EcoPowerService : IEcoPowerService
         }
     }
 
+    public DownloadPerformanceMode ResolveEffectiveMode(long fileTotalBytes = -1, int queuedCount = 0)
+    {
+        lock (_sync)
+        {
+            return ResolveEffectiveMode_NoLock(fileTotalBytes, queuedCount);
+        }
+    }
+
+    private DownloadPerformanceMode ResolveEffectiveMode_NoLock(long fileTotalBytes = -1, int queuedCount = 0)
+    {
+        var workload = _settings.PerformanceMode == DownloadPerformanceMode.Auto && _workloadDetector is not null
+            ? _workloadDetector.GetCurrentWorkload()
+            : new SystemWorkloadSnapshot(false, 0.0, false);
+
+        return Win32SystemWorkloadDetector.ResolveEffectiveMode(
+            _settings.PerformanceMode,
+            _isBackgroundMode,
+            _currentProfile,
+            workload,
+            fileTotalBytes,
+            queuedCount);
+    }
+
     private EcoPolicy? RecalculateState_NoLock()
     {
-        var preferEco = ShouldEnableEcoQoS_NoLock();
+        var effectiveMode = ResolveEffectiveMode_NoLock();
+        var preferEco = ShouldEnableEcoQoS_NoLock(effectiveMode);
         _ecoQoSController.SetEcoMode(preferEco);
         _systemAwakeService?.SetKeepingAwake(
             _activeDownloadCount > 0 &&
-            (_settings.PreventSleepWhileDownloading || _settings.PerformanceMode == DownloadPerformanceMode.Marathon));
+            (_settings.PreventSleepWhileDownloading || effectiveMode == DownloadPerformanceMode.Heavy24x7));
 
         var nextPolicy = BuildPolicy(_currentProfile, Math.Clamp(_settings.DefaultMaxConnections, 1, 48), preferEco);
         if (nextPolicy == _currentPolicy)
@@ -179,15 +206,20 @@ public sealed class EcoPowerService : IEcoPowerService
         return nextPolicy;
     }
 
-    private bool ShouldEnableEcoQoS_NoLock() =>
-        _settings.PerformanceMode == DownloadPerformanceMode.Marathon ||
-        _settings.LowImpactPerformanceMode ||
-        _activeDownloadCount == 0 ||
-        _isBackgroundMode ||
-        _currentProfile != PowerProfile.AcPower;
+    private bool ShouldEnableEcoQoS_NoLock(DownloadPerformanceMode? effectiveModeOverride = null)
+    {
+        var mode = effectiveModeOverride ?? ResolveEffectiveMode_NoLock();
+        return mode is DownloadPerformanceMode.Eco or DownloadPerformanceMode.Heavy24x7 ||
+               _settings.LowImpactPerformanceMode ||
+               _activeDownloadCount == 0 ||
+               _isBackgroundMode ||
+               _currentProfile != PowerProfile.AcPower;
+    }
 
     private EcoPolicy BuildPolicy(PowerProfile profile, int requestedConnections, bool preferEcoQoS)
     {
+        var effectiveMode = ResolveEffectiveMode_NoLock();
+
         return profile switch
         {
             PowerProfile.BatterySaver => new EcoPolicy(
@@ -206,7 +238,15 @@ public sealed class EcoPowerService : IEcoPowerService
                 AnimationsEnabled: false,
                 PreferEcoQoS: preferEcoQoS),
 
-            _ when _settings.PerformanceMode == DownloadPerformanceMode.Marathon => new EcoPolicy(
+            _ when effectiveMode == DownloadPerformanceMode.Eco => new EcoPolicy(
+                Profile: PowerProfile.AcPower,
+                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 6),
+                FlushBufferSizeBytes: 4_194_304,
+                UiRefreshIntervalMs: 1000,
+                AnimationsEnabled: true,
+                PreferEcoQoS: true),
+
+            _ when effectiveMode == DownloadPerformanceMode.Heavy24x7 => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
                 MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 16),
                 FlushBufferSizeBytes: 4_194_304,
@@ -222,7 +262,7 @@ public sealed class EcoPowerService : IEcoPowerService
                 AnimationsEnabled: true,
                 PreferEcoQoS: true),
 
-            _ when _settings.PerformanceMode == DownloadPerformanceMode.Balanced => new EcoPolicy(
+            _ when effectiveMode == DownloadPerformanceMode.Balance => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
                 MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 24),
                 FlushBufferSizeBytes: Math.Clamp(_settings.BufferFlushSizeAcBytes, 65_536, 4_194_304),

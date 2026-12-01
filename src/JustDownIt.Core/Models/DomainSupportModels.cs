@@ -84,7 +84,7 @@ public sealed class PortableSettings
     public bool AutoReconnectOnNetworkDrop { get; set; } = true;
     public bool LowImpactPerformanceMode { get; set; }
     public bool EnableTurboAutoScaling { get; set; } = true;
-    public DownloadPerformanceMode PerformanceMode { get; set; } = DownloadPerformanceMode.Turbo;
+    public DownloadPerformanceMode PerformanceMode { get; set; } = DownloadPerformanceMode.Auto;
     public int MaxConcurrentDownloads { get; set; } = 3;
     public bool PreventSleepWhileDownloading { get; set; } = true;
     public long MinimumFreeDiskSpaceMb { get; set; } = 512;
@@ -94,21 +94,32 @@ public sealed class PortableSettings
         PerformanceMode = mode;
         switch (mode)
         {
+            case DownloadPerformanceMode.Eco:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = true;
+                break;
+
+            case DownloadPerformanceMode.Balance:
+                EnableTurboAutoScaling = false;
+                LowImpactPerformanceMode = false;
+                break;
+
             case DownloadPerformanceMode.Turbo:
                 EnableTurboAutoScaling = true;
                 LowImpactPerformanceMode = false;
                 break;
 
-            case DownloadPerformanceMode.Balanced:
-                EnableTurboAutoScaling = false;
-                LowImpactPerformanceMode = false;
-                break;
-
-            case DownloadPerformanceMode.Marathon:
+            case DownloadPerformanceMode.Heavy24x7:
                 EnableTurboAutoScaling = false;
                 LowImpactPerformanceMode = true;
                 AutoReconnectOnNetworkDrop = true;
                 PreventSleepWhileDownloading = true;
+                break;
+
+            case DownloadPerformanceMode.Auto:
+                EnableTurboAutoScaling = true;
+                LowImpactPerformanceMode = false;
+                AutoReconnectOnNetworkDrop = true;
                 break;
         }
     }

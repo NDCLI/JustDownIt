@@ -172,12 +172,12 @@
         </Setter>
     </Style>
 
-    <!-- 3-Position Segmented Mode Switch (Turbo / Balanced / Marathon 24/7) -->
-    <Style x:Key="ThreeStateModeRadioStyle" TargetType="RadioButton">
+    <!-- 5-Position Glowing Mode Switch (Eco / Balance / Turbo / Heavy 24/7 / Auto) -->
+    <Style x:Key="FiveStateModeRadioStyle" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="12.2" />
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Padding" Value="12,5.5" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -185,18 +185,47 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Pill"
-                            Background="Transparent"
-                            CornerRadius="10"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Pill"
+                                Background="Transparent"
+                                CornerRadius="11"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <Border x:Name="GlowOverlay"
+                                Background="#FFFFFFFF"
+                                CornerRadius="11"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                        <Border x:Name="GlowRing"
+                                BorderBrush="#CCFFFFFF"
+                                BorderThickness="1.2"
+                                CornerRadius="11"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Pill" Property="Background" Value="{DynamicResource App.CardBgHover}" />
                             <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Tag" Value="Eco" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Pill" Property="Background" Value="#FF0D9488" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Tag" Value="Balance" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Pill" Property="Background" Value="#FF16A34A" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                        </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsChecked" Value="True" />
@@ -208,19 +237,48 @@
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsChecked" Value="True" />
-                                <Condition Property="Tag" Value="Balanced" />
+                                <Condition Property="Tag" Value="Heavy24x7" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Pill" Property="Background" Value="#FF16A34A" />
+                            <Setter TargetName="Pill" Property="Background" Value="#FFD97706" />
                             <Setter Property="Foreground" Value="#FFFFFFFF" />
                         </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsChecked" Value="True" />
-                                <Condition Property="Tag" Value="Marathon" />
+                                <Condition Property="Tag" Value="Auto" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Pill" Property="Background" Value="#FFD97706" />
+                            <Setter TargetName="Pill" Property="Background" Value="#FF7C3AED" />
                             <Setter Property="Foreground" Value="#FFFFFFFF" />
                         </MultiTrigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard x:Name="ActiveModePulseStoryboard">
+                                    <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                        <DoubleAnimation Storyboard.TargetName="GlowOverlay"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         From="0.03"
+                                                         To="0.24"
+                                                         Duration="0:0:1.35">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="GlowRing"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         From="0.20"
+                                                         To="0.82"
+                                                         Duration="0:0:1.35">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <RemoveStoryboard BeginStoryboardName="ActiveModePulseStoryboard" />
+                            </Trigger.ExitActions>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
