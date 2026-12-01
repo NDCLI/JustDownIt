@@ -112,7 +112,82 @@ public sealed record BrowserConfigSyncPayload(
     [property: JsonPropertyName("requestId")] string? RequestId,
     [property: JsonPropertyName("interceptEnabled")] bool InterceptEnabled,
     [property: JsonPropertyName("minFileSizeBytes")] long MinFileSizeBytes,
-    [property: JsonPropertyName("monitoredExtensions")] IReadOnlyList<string> MonitoredExtensions);
+    [property: JsonPropertyName("monitoredExtensions")] IReadOnlyList<string> MonitoredExtensions,
+    [property: JsonPropertyName("ignoredDomains")] IReadOnlyList<string>? IgnoredDomains = null);
+
+public static class ExtensionFilterRules
+{
+    private static readonly char[] Separators = [',', ';', '\r', '\n', '\t', ' '];
+
+    public static IReadOnlyList<string> ParseDomains(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var token in raw.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var normalized = token.Trim();
+            if (normalized.Contains("://", StringComparison.Ordinal) &&
+                Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
+            {
+                normalized = uri.Host;
+            }
+            else
+            {
+                var slashIndex = normalized.IndexOf('/', StringComparison.Ordinal);
+                if (slashIndex > 0)
+                {
+                    normalized = normalized[..slashIndex];
+                }
+            }
+
+            normalized = normalized.TrimStart('*', '.').TrimEnd('.');
+            if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))
+            {
+                result.Add(normalized);
+            }
+        }
+
+        return result;
+    }
+
+    public static IReadOnlyList<string> ParseExtensions(string? raw, IReadOnlyList<string> fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return fallback;
+        }
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var token in raw.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var cleaned = token.Trim().TrimStart('*');
+            if (string.IsNullOrWhiteSpace(cleaned))
+            {
+                continue;
+            }
+
+            if (!cleaned.StartsWith('.'))
+            {
+                cleaned = "." + cleaned;
+            }
+
+            if (cleaned.Length > 1 && seen.Add(cleaned))
+            {
+                result.Add(cleaned);
+            }
+        }
+
+        return result.Count > 0 ? result : fallback;
+    }
+}
 
 public sealed record IpcAckPayload(
     [property: JsonPropertyName("type")] string Type,

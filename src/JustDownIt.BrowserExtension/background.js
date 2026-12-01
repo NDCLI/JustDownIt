@@ -6,13 +6,17 @@ const DEFAULT_EXTENSIONS = [
   ".mp4", ".mkv", ".webm", ".mp3", ".flac", ".m4a", ".pdf"
 ];
 
+const DEFAULT_IGNORED_DOMAINS = ["localhost", "127.0.0.1"];
+
 let config = {
   interceptEnabled: true,
   minFileSizeBytes: DEFAULT_MIN_SIZE_BYTES,
-  monitoredExtensions: DEFAULT_EXTENSIONS
+  monitoredExtensions: DEFAULT_EXTENSIONS,
+  ignoredDomains: DEFAULT_IGNORED_DOMAINS
 };
 
 let configLoaded = false;
+let lastConfigSyncMs = 0;
 let bypassUntilMs = 0;
 let desktopConnected = false;
 let lastTransport = "offline";
@@ -108,6 +112,9 @@ async function ensureConfigLoaded() {
       if (Array.isArray(stored.jdiConfig.monitoredExtensions)) {
         config.monitoredExtensions = stored.jdiConfig.monitoredExtensions;
       }
+      if (Array.isArray(stored.jdiConfig.ignoredDomains)) {
+        config.ignoredDomains = stored.jdiConfig.ignoredDomains;
+      }
     }
   } catch {
     // Ignore storage read errors.
@@ -180,12 +187,40 @@ async function syncConfigWithDesktop() {
   await ensureConfigLoaded();
   const res = await sendToDesktop({ type: "get_config", requestId: crypto.randomUUID() });
   if (res && res.type === "config_sync") {
-    config.minFileSizeBytes = res.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
+    config.minFileSizeBytes = typeof res.minFileSizeBytes === "number" && res.minFileSizeBytes >= 0
+      ? res.minFileSizeBytes
+      : DEFAULT_MIN_SIZE_BYTES;
     config.monitoredExtensions = Array.isArray(res.monitoredExtensions)
       ? res.monitoredExtensions
       : DEFAULT_EXTENSIONS;
+    config.ignoredDomains = Array.isArray(res.ignoredDomains)
+      ? res.ignoredDomains
+      : DEFAULT_IGNORED_DOMAINS;
+    lastConfigSyncMs = Date.now();
     await chrome.storage.local.set({ jdiConfig: config });
   }
+}
+
+function isDomainIgnored(urlString) {
+  if (!urlString || !Array.isArray(config.ignoredDomains) || config.ignoredDomains.length === 0) {
+    return false;
+  }
+
+  let host = "";
+  try {
+    host = new URL(urlString).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  if (!host) {
+    return false;
+  }
+
+  return config.ignoredDomains.some((rawDomain) => {
+    const domain = String(rawDomain || "").trim().toLowerCase().replace(/^\*\.|^\.+|\.+$/g, "");
+    return domain.length > 0 && (host === domain || host.endsWith("." + domain));
+  });
 }
 
 async function getCookieHeaderForUrl(url) {
@@ -212,6 +247,10 @@ function shouldInterceptDownload(downloadItem) {
 
   const url = downloadItem.finalUrl || downloadItem.url || "";
   if (!/^https?:\/\//i.test(url)) {
+    return false;
+  }
+
+  if (isDomainIgnored(url) || isDomainIgnored(downloadItem.referrer || "")) {
     return false;
   }
 
@@ -424,6 +463,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       await ensureConfigLoaded();
       const ping = await sendToDesktop({ type: "ping", requestId: crypto.randomUUID() });
+      if (ping?.type === "pong" && Date.now() - lastConfigSyncMs > 15_000) {
+        await syncConfigWithDesktop();
+      }
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const streams = activeTab && tabStreams.has(activeTab.id)
         ? Array.from(tabStreams.get(activeTab.id).values())

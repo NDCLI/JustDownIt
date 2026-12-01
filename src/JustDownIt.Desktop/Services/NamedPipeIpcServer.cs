@@ -557,12 +557,19 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                 });
 
             case "get_config":
+                var minSizeBytes = Math.Clamp(_settings.ExtensionInterceptMinSizeMb, 0, 1024) * 1_048_576L;
+                var monitoredExtensions = ExtensionFilterRules.ParseExtensions(
+                    _settings.ExtensionMonitoredExtensions,
+                    DefaultMonitoredExtensions);
+                var ignoredDomains = ExtensionFilterRules.ParseDomains(_settings.ExtensionIgnoredDomains);
+
                 return JsonSerializer.Serialize(new BrowserConfigSyncPayload(
                     Type: "config_sync",
                     RequestId: envelope.RequestId,
                     InterceptEnabled: true,
-                    MinFileSizeBytes: 5_242_880,
-                    MonitoredExtensions: DefaultMonitoredExtensions));
+                    MinFileSizeBytes: minSizeBytes,
+                    MonitoredExtensions: monitoredExtensions,
+                    IgnoredDomains: ignoredDomains));
 
             case "add_download":
                 if (string.IsNullOrWhiteSpace(envelope.Url) || !Uri.TryCreate(envelope.Url, UriKind.Absolute, out var uri))

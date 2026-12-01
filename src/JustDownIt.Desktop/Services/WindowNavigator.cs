@@ -152,6 +152,17 @@ public sealed class WindowNavigator : IWindowNavigator
         window.Show();
     }
 
+    public bool ShowRefreshAddressDialog(string downloadId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        var vm = _services.GetRequiredService<RefreshAddressViewModel>();
+        var dialog = new RefreshAddressDialog(vm, downloadId, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        return dialog.ShowDialog() == true;
+    }
+
     public void ShowBrowserDownloadPopup(BrowserDownloadInterceptedEventArgs args)
     {
         ArgumentNullException.ThrowIfNull(args);

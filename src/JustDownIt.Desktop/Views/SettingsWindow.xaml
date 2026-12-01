@@ -496,6 +496,56 @@
                                     </Grid>
                                 </StackPanel>
                             </Border>
+
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Settings_MediaToolsTitle}"
+                                               FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,10" />
+
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="yt-dlp:" FontWeight="SemiBold" Foreground="{DynamicResource App.TextSecondary}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding YtDlpStatusText}" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="FFmpeg:" FontWeight="SemiBold" Foreground="{DynamicResource App.TextSecondary}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding FfmpegStatusText}" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <ui:Button Content="{loc:Loc Settings_MediaToolsCheck}"
+                                                   Command="{Binding CheckMediaToolsCommand}"
+                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                   Margin="0,0,8,6" />
+                                        <ui:Button Content="{loc:Loc Settings_MediaToolsUpdateYtDlp}"
+                                                   Appearance="Primary"
+                                                   Command="{Binding UpdateYtDlpCommand}"
+                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                   Margin="0,0,8,6" />
+                                        <ui:Button Content="{loc:Loc Settings_MediaToolsUpdateFfmpeg}"
+                                                   Command="{Binding UpdateFfmpegCommand}"
+                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                   Margin="0,0,0,6" />
+                                    </WrapPanel>
+
+                                    <TextBlock Text="{Binding MediaToolsFeedback}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="#60A5FA"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding MediaToolsFeedback, Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
@@ -550,6 +600,40 @@
                                                    Command="{Binding UninstallBrowserIntegrationCommand}" />
                                     </Grid>
                                     <TextBlock Text="{Binding BrowserIntegrationStatus}" FontSize="11" Foreground="#60A5FA" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Settings_ExtRulesTitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,10" />
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="150" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{loc:Loc Settings_ExtMinSizeMb}"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="Wrap" />
+                                        <ui:NumberBox Grid.Column="2"
+                                                      Value="{Binding ExtensionInterceptMinSizeMb}"
+                                                      Minimum="0"
+                                                      Maximum="1024" />
+                                    </Grid>
+
+                                    <TextBlock Text="{loc:Loc Settings_ExtMonitoredExts}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <ui:TextBox Text="{Binding ExtensionMonitoredExtensions, UpdateSourceTrigger=PropertyChanged}"
+                                                Margin="0,0,0,10" />
+
+                                    <TextBlock Text="{loc:Loc Settings_ExtIgnoredDomains}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <ui:TextBox Text="{Binding ExtensionIgnoredDomains, UpdateSourceTrigger=PropertyChanged}"
+                                                PlaceholderText="{loc:Loc Settings_ExtIgnoredDomainsPlaceholder}" />
                                 </StackPanel>
                             </Border>
 

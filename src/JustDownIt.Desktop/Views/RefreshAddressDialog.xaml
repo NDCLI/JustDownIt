@@ -1,0 +1,72 @@
+<controls:AppFluentWindow x:Class="JustDownIt.Desktop.Views.RefreshAddressDialog"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                          xmlns:controls="clr-namespace:JustDownIt.Desktop.Controls"
+                          xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                          Title="{loc:Loc Refresh_Title}"
+                          Icon="pack://application:,,,/Resources/AppIcon.ico"
+                          Width="580"
+                          Height="340"
+                          ResizeMode="NoResize"
+                          WindowStartupLocation="CenterOwner"
+                          ExtendsContentIntoTitleBar="True"
+                          Background="{DynamicResource App.WindowBg}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="{loc:Loc Refresh_Title}" Grid.Row="0" ShowMaximize="False" ShowMinimize="False" />
+
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,12">
+            <StackPanel>
+                <TextBlock Text="{Binding Filename}"
+                           FontSize="{DynamicResource App.FontSize.Subtitle}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.TextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding ProgressSummary}"
+                           FontSize="{DynamicResource App.FontSize.Xs}"
+                           Foreground="{DynamicResource App.TextSecondary}"
+                           Margin="0,2,0,12" />
+
+                <TextBlock Text="{loc:Loc Refresh_NewUrlLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox Grid.Column="0"
+                                Text="{Binding NewUrl, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="https://..." />
+                    <ui:Button Grid.Column="2"
+                               Content="{loc:Loc Batch_PasteClipboard}"
+                               Command="{Binding PasteFromClipboardCommand}" />
+                </Grid>
+
+                <TextBlock Text="{loc:Loc Refresh_CookiesLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:TextBox Text="{Binding Cookies, UpdateSourceTrigger=PropertyChanged}"
+                            PlaceholderText="{loc:Loc Refresh_CookiesPlaceholder}" />
+
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="#EF4444"
+                           FontSize="{DynamicResource App.FontSize.Xs}"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0"
+                           Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+            <ui:Button Content="{loc:Loc Refresh_ApplyAndResume}"
+                       Appearance="Primary"
+                       IsEnabled="{Binding IsSubmitting, Converter={StaticResource InverseBoolConverter}}"
+                       Command="{Binding ConfirmCommand}" />
+        </StackPanel>
+    </Grid>
+</controls:AppFluentWindow>

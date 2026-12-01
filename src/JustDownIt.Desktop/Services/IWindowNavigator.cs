@@ -14,6 +14,7 @@ public interface IWindowNavigator
     void ShowPowerCountdownDialog(PostCompletionAction action);
     void ShowSettingsWindow();
     void ShowTaskDetailsWindow(string downloadId);
+    bool ShowRefreshAddressDialog(string downloadId) => false;
     void ShowBrowserDownloadPopup(BrowserDownloadInterceptedEventArgs args);
     void SetMiniWidgetVisible(bool visible);
     void SetDropZoneVisible(bool visible);

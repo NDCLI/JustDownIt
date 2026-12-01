@@ -990,6 +990,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task RefreshSelectedAddressAsync()
+    {
+        if (SelectedDownload is null || SelectedDownload.Protocol == DownloadProtocol.Torrent)
+        {
+            return;
+        }
+
+        if (_navigator.ShowRefreshAddressDialog(SelectedDownload.Id))
+        {
+            await LoadAsync().ConfigureAwait(false);
+        }
+    }
+
+    [RelayCommand]
     private async Task RemoveSelectedAsync()
     {
         if (SelectedDownload is null)

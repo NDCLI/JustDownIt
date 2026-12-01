@@ -19,6 +19,7 @@ public partial class SettingsWindow : AppFluentWindow
 
         _viewModel.CloseRequested += OnCloseRequested;
         SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
+        Loaded += (_, _) => _ = _viewModel.CheckMediaToolsCommand.ExecuteAsync(null);
         Closed += (_, _) =>
         {
             _viewModel.CloseRequested -= OnCloseRequested;

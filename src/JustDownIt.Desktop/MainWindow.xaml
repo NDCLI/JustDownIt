@@ -328,6 +328,7 @@
                             <ContextMenu>
                                 <MenuItem Header="{loc:Loc Ctx_StartResume}" Command="{Binding PlacementTarget.DataContext.StartSelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                 <MenuItem Header="{loc:Loc Ctx_Pause}" Command="{Binding PlacementTarget.DataContext.PauseSelectedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                <MenuItem Header="{loc:Loc Ctx_RefreshAddress}" Command="{Binding PlacementTarget.DataContext.RefreshSelectedAddressCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                 <Separator />
                                 <MenuItem Header="{loc:Loc Ctx_OpenFile}" Command="{Binding PlacementTarget.DataContext.OpenSelectedFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                 <MenuItem Header="{loc:Loc Ctx_OpenFolder}" Command="{Binding PlacementTarget.DataContext.OpenSelectedFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />

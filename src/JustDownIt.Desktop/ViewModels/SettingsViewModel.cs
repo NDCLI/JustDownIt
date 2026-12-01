@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
+using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
 using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.Localization;
@@ -24,6 +25,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly ILocalizationService _localization;
     private readonly IWindowNavigator? _windowNavigator;
     private readonly IEcoPowerService? _ecoPowerService;
+    private readonly IMediaToolUpdater? _mediaToolUpdater;
     private bool _isLoading;
     private bool _syncingPercent;
     private int _disposed;
@@ -153,6 +155,28 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string? _browserIntegrationStatus;
 
     [ObservableProperty]
+    private int _extensionInterceptMinSizeMb = 5;
+
+    [ObservableProperty]
+    private string _extensionIgnoredDomains = "localhost, 127.0.0.1";
+
+    [ObservableProperty]
+    private string _extensionMonitoredExtensions =
+        ".zip, .rar, .7z, .tar, .gz, .iso, .exe, .msi, .mp4, .mkv, .webm, .mp3, .flac, .m4a, .pdf";
+
+    [ObservableProperty]
+    private string _ytDlpStatusText = "-";
+
+    [ObservableProperty]
+    private string _ffmpegStatusText = "-";
+
+    [ObservableProperty]
+    private string? _mediaToolsFeedback;
+
+    [ObservableProperty]
+    private bool _isUpdatingMediaTools;
+
+    [ObservableProperty]
     private bool _remoteWebApiEnabled;
 
     [ObservableProperty]
@@ -175,7 +199,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IRemoteWebHostService? remoteWebHost = null,
         ILocalizationService? localizationService = null,
         IWindowNavigator? windowNavigator = null,
-        IEcoPowerService? ecoPowerService = null)
+        IEcoPowerService? ecoPowerService = null,
+        IMediaToolUpdater? mediaToolUpdater = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -188,6 +213,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _localization = localizationService ?? LocalizationManager.Instance;
         _windowNavigator = windowNavigator;
         _ecoPowerService = ecoPowerService;
+        _mediaToolUpdater = mediaToolUpdater;
 
         LanguageOptions =
         [
@@ -284,6 +310,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             EnableDropZone = _settings.EnableDropZone;
             EnableClipboardMonitor = _settings.EnableClipboardMonitor;
             PromptOnBrowserDownload = _settings.PromptOnBrowserDownload;
+            ExtensionInterceptMinSizeMb = Math.Clamp(_settings.ExtensionInterceptMinSizeMb, 0, 1024);
+            ExtensionIgnoredDomains = _settings.ExtensionIgnoredDomains ?? string.Empty;
+            ExtensionMonitoredExtensions = _settings.ExtensionMonitoredExtensions ?? string.Empty;
             EnableToastNotifications = _settings.EnableToastNotifications;
             MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
             StartWithWindows = _settings.StartWithWindows;
@@ -613,6 +642,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.EnableDropZone = EnableDropZone;
         _settings.EnableClipboardMonitor = EnableClipboardMonitor;
         _settings.PromptOnBrowserDownload = PromptOnBrowserDownload;
+        _settings.ExtensionInterceptMinSizeMb = Math.Clamp(ExtensionInterceptMinSizeMb, 0, 1024);
+        _settings.ExtensionIgnoredDomains = ExtensionIgnoredDomains?.Trim() ?? string.Empty;
+        _settings.ExtensionMonitoredExtensions = ExtensionMonitoredExtensions?.Trim() ?? string.Empty;
         _settings.EnableToastNotifications = EnableToastNotifications;
         _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _settings.StartWithWindows = StartWithWindows;
@@ -726,6 +758,88 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void GenerateApiKey()
     {
         RemoteWebApiKey = _remoteWebHost?.GenerateApiKey() ?? Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+    }
+
+    [RelayCommand]
+    private async Task CheckMediaToolsAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        IsUpdatingMediaTools = true;
+        MediaToolsFeedback = _localization.Get("Settings_MediaToolChecking");
+        try
+        {
+            var ytStatus = await _mediaToolUpdater.GetYtDlpStatusAsync();
+            var ffStatus = await _mediaToolUpdater.GetFfmpegStatusAsync();
+
+            YtDlpStatusText = FormatToolStatus(ytStatus);
+            FfmpegStatusText = FormatToolStatus(ffStatus);
+            MediaToolsFeedback = string.Empty;
+        }
+        finally
+        {
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateYtDlpAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        IsUpdatingMediaTools = true;
+        MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "yt-dlp");
+        try
+        {
+            var result = await _mediaToolUpdater.UpdateYtDlpAsync();
+            MediaToolsFeedback = result.Message;
+            var status = await _mediaToolUpdater.GetYtDlpStatusAsync();
+            YtDlpStatusText = FormatToolStatus(status);
+        }
+        finally
+        {
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateFfmpegAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        IsUpdatingMediaTools = true;
+        MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "FFmpeg");
+        try
+        {
+            var result = await _mediaToolUpdater.UpdateFfmpegAsync();
+            MediaToolsFeedback = result.Message;
+            var status = await _mediaToolUpdater.GetFfmpegStatusAsync();
+            FfmpegStatusText = FormatToolStatus(status);
+        }
+        finally
+        {
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    private string FormatToolStatus(MediaToolStatus status)
+    {
+        if (!status.IsInstalled)
+        {
+            return _localization.Get("Settings_MediaToolNotInstalled");
+        }
+
+        var ver = string.IsNullOrWhiteSpace(status.InstalledVersion) ? "OK" : status.InstalledVersion;
+        return _localization.Format("Settings_MediaToolInstalled", ver);
     }
 
     [RelayCommand]

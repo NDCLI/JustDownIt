@@ -107,6 +107,10 @@ public sealed class PortableSettings
     public bool EnableDropZone { get; set; }
     public bool EnableClipboardMonitor { get; set; } = true;
     public bool PromptOnBrowserDownload { get; set; } = true;
+    public int ExtensionInterceptMinSizeMb { get; set; } = 5;
+    public string ExtensionIgnoredDomains { get; set; } = "localhost, 127.0.0.1";
+    public string ExtensionMonitoredExtensions { get; set; } =
+        ".zip, .rar, .7z, .tar, .gz, .iso, .exe, .msi, .mp4, .mkv, .webm, .mp3, .flac, .m4a, .pdf";
     public bool EnableToastNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartWithWindows { get; set; }

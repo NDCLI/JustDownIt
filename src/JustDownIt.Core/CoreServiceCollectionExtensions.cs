@@ -36,6 +36,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<IQueueManager, QueueManager>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
         services.AddSingleton<IMediaEngine, YtDlpMediaEngine>();
+        services.AddSingleton<IMediaToolUpdater, MediaToolUpdaterService>();
         services.AddSingleton<ITorrentEngine, MonoTorrentEngine>();
 
         return services;

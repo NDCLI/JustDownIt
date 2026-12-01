@@ -87,6 +87,7 @@ public partial class App : Application, IDisposable
         services.AddTransient<PowerCountdownViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
+        services.AddTransient<RefreshAddressViewModel>();
         services.AddTransient<DropZoneViewModel>();
         services.AddTransient<BrowserDownloadPopupViewModel>();
 
