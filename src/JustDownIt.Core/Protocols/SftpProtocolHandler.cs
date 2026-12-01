@@ -89,10 +89,15 @@ public sealed class SftpProtocolHandler : IDownloadProtocolHandler
         using var client = CreateSftpClient(uri, context.GetAuth(), context.GetProxy());
         await client.ConnectAsync(ct).ConfigureAwait(false);
 
-        await using var stream = client.OpenRead(remotePath);
-        if (lease.CurrentOffset > 0 && stream.CanSeek)
+        if (!context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var startFrom, out _))
         {
-            stream.Seek(lease.CurrentOffset, SeekOrigin.Begin);
+            return;
+        }
+
+        await using var stream = client.OpenRead(remotePath);
+        if (startFrom > 0 && stream.CanSeek)
+        {
+            stream.Seek(startFrom, SeekOrigin.Begin);
         }
 
         await using var bufferedWriter = context.FileWriter.CreateBufferedWriter(

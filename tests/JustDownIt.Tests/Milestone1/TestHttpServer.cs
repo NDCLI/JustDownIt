@@ -18,6 +18,7 @@ internal sealed class TestHttpServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private int _remainingDisconnects;
+    private int _remainingPrematureEofs;
 
     private TestHttpServer(WebApplication app, byte[] payload, string baseUrl)
     {
@@ -35,6 +36,7 @@ internal sealed class TestHttpServer : IAsyncDisposable
     public int SlowSliceDelayMs { get; set; }
     public int GlobalSliceDelayMs { get; set; }
     public int DisconnectAfterBytes { get; set; }
+    public int PrematureEofAfterBytes { get; set; }
     public bool ReturnForbiddenOnExpiredPath { get; set; }
     public ConcurrentBag<Dictionary<string, string>> CapturedHeaders { get; } = [];
     public ConcurrentBag<string> CapturedRanges { get; } = [];
@@ -43,6 +45,12 @@ internal sealed class TestHttpServer : IAsyncDisposable
     {
         get => Volatile.Read(ref _remainingDisconnects);
         set => Volatile.Write(ref _remainingDisconnects, value);
+    }
+
+    public int RemainingPrematureEofs
+    {
+        get => Volatile.Read(ref _remainingPrematureEofs);
+        set => Volatile.Write(ref _remainingPrematureEofs, value);
     }
 
     public static async Task<TestHttpServer> StartAsync(int payloadSizeBytes)
@@ -135,7 +143,13 @@ internal sealed class TestHttpServer : IAsyncDisposable
 
         var contentLength = end - start + 1;
         context.Response.ContentType = "application/octet-stream";
-        context.Response.ContentLength = contentLength;
+        var simulateCleanEof = HttpMethods.IsGet(context.Request.Method) &&
+                               PrematureEofAfterBytes > 0 &&
+                               Volatile.Read(ref _remainingPrematureEofs) > 0;
+        if (!simulateCleanEof)
+        {
+            context.Response.ContentLength = contentLength;
+        }
 
         if (HttpMethods.IsHead(context.Request.Method))
         {
@@ -165,6 +179,13 @@ internal sealed class TestHttpServer : IAsyncDisposable
                 return;
             }
 
+            if (simulateCleanEof &&
+                sentForThisRequest >= PrematureEofAfterBytes &&
+                TryConsumePrematureEof())
+            {
+                return;
+            }
+
             if (isSlowRange && SlowSliceDelayMs > 0)
             {
                 await Task.Delay(SlowSliceDelayMs, context.RequestAborted).ConfigureAwait(false);
@@ -189,6 +210,23 @@ internal sealed class TestHttpServer : IAsyncDisposable
             }
 
             if (Interlocked.CompareExchange(ref _remainingDisconnects, current - 1, current) == current)
+            {
+                return true;
+            }
+        }
+    }
+
+    private bool TryConsumePrematureEof()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _remainingPrematureEofs);
+            if (current <= 0)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _remainingPrematureEofs, current - 1, current) == current)
             {
                 return true;
             }

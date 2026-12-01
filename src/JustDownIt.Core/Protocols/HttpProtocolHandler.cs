@@ -235,8 +235,12 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         DownloadTaskContext context,
         CancellationToken ct)
     {
-        var startFrom = lease.CurrentOffset;
-        if (lease.EndOffset >= 0 && startFrom > lease.EndOffset)
+        if (!context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var startFrom, out var rangeEnd))
+        {
+            return;
+        }
+
+        if (rangeEnd >= 0 && startFrom > rangeEnd)
         {
             context.Coordinator.MarkCompleted(lease.ChunkIndex);
             return;
@@ -255,9 +259,9 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     context.GetCookies(),
                     context.GetAuth());
 
-                if (context.Item.SupportsRanges && lease.EndOffset >= 0)
+                if (context.Item.SupportsRanges && rangeEnd >= 0)
                 {
-                    req.Headers.Range = new RangeHeaderValue(startFrom, lease.EndOffset);
+                    req.Headers.Range = new RangeHeaderValue(startFrom, rangeEnd);
                 }
 
                 return req;
@@ -322,6 +326,14 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
 
             await bufferedWriter.FlushAsync(ct).ConfigureAwait(false);
+
+            if (context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var committed, out var expectedEnd) &&
+                expectedEnd >= 0 &&
+                committed <= expectedEnd)
+            {
+                throw new IOException($"Premature EOF on chunk {lease.ChunkIndex}: committed {committed}, expected > {expectedEnd}.");
+            }
+
             context.Coordinator.MarkCompleted(lease.ChunkIndex);
         }
         catch (OperationCanceledException)

@@ -207,6 +207,24 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
         }
     }
 
+    public bool TryGetCurrentRange(int chunkIndex, out long currentOffset, out long endOffset)
+    {
+        lock (_sync)
+        {
+            var segment = FindSegment(chunkIndex);
+            if (segment is null)
+            {
+                currentOffset = 0;
+                endOffset = -1;
+                return false;
+            }
+
+            currentOffset = segment.CurrentOffset;
+            endOffset = segment.EndOffset;
+            return true;
+        }
+    }
+
     public bool TryClaimBytes(
         int chunkIndex,
         int bytesRead,

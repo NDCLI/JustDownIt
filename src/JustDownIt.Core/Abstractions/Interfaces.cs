@@ -44,6 +44,7 @@ public interface ISegmentCoordinator
     void InitializeSegments(IReadOnlyList<DownloadChunk> initialChunks);
     bool TryAcquireNextSegment(out SegmentLease? lease);
     bool TryStealWork(out SegmentLease? stolenLease);
+    bool TryGetCurrentRange(int chunkIndex, out long currentOffset, out long endOffset);
     bool TryClaimBytes(int chunkIndex, int bytesRead, out int acceptedBytes, out long writeOffset, out bool reachedChunkEnd);
     void MarkFlushed(int chunkIndex, long newCommittedOffset);
     void ResetUnflushed(int chunkIndex);

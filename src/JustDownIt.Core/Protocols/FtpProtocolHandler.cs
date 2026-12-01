@@ -91,7 +91,12 @@ public sealed class FtpProtocolHandler : IDownloadProtocolHandler
         await using var client = CreateFtpClient(uri, context.GetAuth());
         await client.Connect(ct).ConfigureAwait(false);
 
-        await using var stream = await client.OpenRead(remotePath, FtpDataType.Binary, lease.CurrentOffset, 0, ct)
+        if (!context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var startFrom, out _))
+        {
+            return;
+        }
+
+        await using var stream = await client.OpenRead(remotePath, FtpDataType.Binary, startFrom, 0, ct)
             .ConfigureAwait(false);
 
         await using var bufferedWriter = context.FileWriter.CreateBufferedWriter(

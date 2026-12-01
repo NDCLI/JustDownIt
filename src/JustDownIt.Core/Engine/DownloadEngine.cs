@@ -322,7 +322,11 @@ public sealed class DownloadEngine : IDownloadEngine
             _bandwidthLimiter.SetDownloadLimit(item.Id, item.SpeedLimitBps);
 
             var existingChunks = await _repository.GetChunksAsync(item.Id, ct).ConfigureAwait(false);
-            var isFreshProbe = existingChunks.Count == 0 || item.TotalBytes < 0;
+            var isFreshProbe = existingChunks.Count == 0 || item.TotalBytes < 0 || !File.Exists(item.TempPath);
+            if (isFreshProbe)
+            {
+                item.DownloadedBytes = 0;
+            }
             var effectivePolicy = _ecoPowerService?.GetEffectivePolicy(item.MaxConnections);
             var effectiveMaxConnections = effectivePolicy?.MaxConnectionsPerFile ?? item.MaxConnections;
             var bufferFlushBytes = effectivePolicy?.FlushBufferSizeBytes ?? _settings.BufferFlushSizeAcBytes;
@@ -396,6 +400,11 @@ public sealed class DownloadEngine : IDownloadEngine
             }
 
             // Persist completed chunk state before atomic rename.
+            if (item.SupportsRanges && item.TotalBytes > 0 && !session.Coordinator.AreAllCompleted())
+            {
+                throw new InvalidOperationException("Download finished with incomplete segments.");
+            }
+
             item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
             await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
 
@@ -785,7 +794,24 @@ public sealed class DownloadEngine : IDownloadEngine
             }
         }
 
-        public Task CancelAsync() => _cts.CancelAsync();
+        private int _disposed;
+
+        public Task CancelAsync()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            try
+            {
+                return _cts.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return Task.CompletedTask;
+            }
+        }
 
         public DownloadProgressSnapshot BuildSnapshot()
         {
@@ -824,6 +850,12 @@ public sealed class DownloadEngine : IDownloadEngine
                 Item.ErrorMessage);
         }
 
-        public void Dispose() => _cts.Dispose();
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                _cts.Dispose();
+            }
+        }
     }
 }
