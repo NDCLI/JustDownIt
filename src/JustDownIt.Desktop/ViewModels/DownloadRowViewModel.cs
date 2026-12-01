@@ -82,6 +82,82 @@ public sealed partial class DownloadRowViewModel : ObservableObject
 
     public string StatusDisplay => Status.ToString();
 
+    public string ProgressDisplay => $"{ProgressPercent.ToString("0.0", CultureInfo.InvariantCulture)}%";
+
+    public string SourceDisplay
+    {
+        get
+        {
+            if (Uri.TryCreate(Url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return $"{uri.Host} · {Protocol} · {Category}";
+            }
+
+            return $"{Protocol} · {Category}";
+        }
+    }
+
+    public string SaveDirectory
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(FinalPath))
+            {
+                return "—";
+            }
+
+            var dir = System.IO.Path.GetDirectoryName(FinalPath);
+            return string.IsNullOrWhiteSpace(dir) ? FinalPath : dir;
+        }
+    }
+
+    public bool HasChunks => Chunks.Count > 0;
+
+    public string ChunksSummary
+    {
+        get
+        {
+            if (Chunks.Count == 0)
+            {
+                return "0";
+            }
+
+            var completed = Chunks.Count(static c => c.State == ChunkState.Completed || c.ProgressRatio >= 0.999);
+            return $"{completed} / {Chunks.Count}";
+        }
+    }
+
+    public void ApplyPersistedChunks(IReadOnlyList<DownloadChunk> persistedChunks)
+    {
+        ArgumentNullException.ThrowIfNull(persistedChunks);
+        Chunks.Clear();
+        if (persistedChunks.Count > 0)
+        {
+            foreach (var chunk in persistedChunks.OrderBy(static c => c.ChunkIndex))
+            {
+                var bar = new ChunkBarViewModel();
+                bar.UpdateFrom(chunk);
+                Chunks.Add(bar);
+            }
+        }
+        else if (Status == DownloadStatus.Completed && TotalBytes > 0)
+        {
+            var bar = new ChunkBarViewModel();
+            bar.UpdateFrom(new DownloadChunk
+            {
+                ChunkIndex = 0,
+                StartOffset = 0,
+                EndOffset = Math.Max(0, TotalBytes - 1),
+                CurrentOffset = TotalBytes,
+                State = ChunkState.Completed
+            });
+            Chunks.Add(bar);
+        }
+
+        OnPropertyChanged(nameof(HasChunks));
+        OnPropertyChanged(nameof(ChunksSummary));
+    }
+
     public void ApplyItem(DownloadItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -159,10 +235,15 @@ public sealed partial class DownloadRowViewModel : ObservableObject
     private void NotifyComputedProperties()
     {
         OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(ProgressDisplay));
         OnPropertyChanged(nameof(SizeDisplay));
         OnPropertyChanged(nameof(SpeedDisplay));
         OnPropertyChanged(nameof(EtaDisplay));
         OnPropertyChanged(nameof(StatusDisplay));
+        OnPropertyChanged(nameof(SourceDisplay));
+        OnPropertyChanged(nameof(SaveDirectory));
+        OnPropertyChanged(nameof(HasChunks));
+        OnPropertyChanged(nameof(ChunksSummary));
     }
 
     public static string FormatBytes(long bytes)

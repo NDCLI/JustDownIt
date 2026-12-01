@@ -4,6 +4,7 @@ using JustDownIt.Core;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Updates;
 using JustDownIt.Data;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
@@ -175,6 +176,33 @@ public partial class App : Application, IDisposable
         else
         {
             mainWindow.Show();
+        }
+
+        if (settings.AutoCheckForUpdates)
+        {
+            var updater = _serviceProvider.GetService<IAppUpdater>();
+            var notifications = _serviceProvider.GetService<INotificationService>();
+            if (updater is not null && notifications is not null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                        var info = await updater.CheckForUpdateAsync().ConfigureAwait(false);
+                        if (info.IsUpdateAvailable)
+                        {
+                            notifications.ShowDownloadCompleted(
+                                $"JustDownIt v{info.LatestVersion}",
+                                info.ReleasePageUrl);
+                        }
+                    }
+                    catch
+                    {
+                        // Silent background update check.
+                    }
+                });
+            }
         }
     }
 

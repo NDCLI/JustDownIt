@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,6 +7,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Updates;
 using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
@@ -26,6 +28,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IWindowNavigator? _windowNavigator;
     private readonly IEcoPowerService? _ecoPowerService;
     private readonly IMediaToolUpdater? _mediaToolUpdater;
+    private readonly IAppUpdater? _appUpdater;
+    private AppUpdateInfo? _pendingUpdateInfo;
     private bool _isLoading;
     private bool _syncingPercent;
     private int _disposed;
@@ -264,6 +268,33 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _remoteWebApiStatus;
 
+    [ObservableProperty]
+    private bool _autoCheckForUpdates = true;
+
+    [ObservableProperty]
+    private string _currentAppVersion = "0.1.0";
+
+    [ObservableProperty]
+    private string _latestAppVersion = "—";
+
+    [ObservableProperty]
+    private string _updateRepositoryUrl = GitHubAppUpdater.DefaultRepositoryUrl;
+
+    [ObservableProperty]
+    private string _updateStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _updateReleaseNotes = string.Empty;
+
+    [ObservableProperty]
+    private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    private bool _isCheckingOrUpdatingApp;
+
+    [ObservableProperty]
+    private double _updateDownloadProgressPercent;
+
     public SettingsViewModel(
         PortableSettings settings,
         PortableSettingsStore settingsStore,
@@ -276,7 +307,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ILocalizationService? localizationService = null,
         IWindowNavigator? windowNavigator = null,
         IEcoPowerService? ecoPowerService = null,
-        IMediaToolUpdater? mediaToolUpdater = null)
+        IMediaToolUpdater? mediaToolUpdater = null,
+        IAppUpdater? appUpdater = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -290,6 +322,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _windowNavigator = windowNavigator;
         _ecoPowerService = ecoPowerService;
         _mediaToolUpdater = mediaToolUpdater;
+        _appUpdater = appUpdater;
+        _currentAppVersion = _appUpdater?.CurrentVersion ?? "0.1.0";
+        _updateRepositoryUrl = _appUpdater?.RepositoryUrl ?? GitHubAppUpdater.DefaultRepositoryUrl;
+        _updateStatusMessage = _localization.Get("Settings_UpdateReadyHint");
 
         LanguageOptions =
         [
@@ -396,6 +432,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             EnableToastNotifications = _settings.EnableToastNotifications;
             MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
             StartWithWindows = _settings.StartWithWindows;
+            AutoCheckForUpdates = _settings.AutoCheckForUpdates;
             AutoExtractArchives = _settings.AutoExtractArchives;
             ScanWithWindowsDefender = _settings.ScanWithWindowsDefender;
             AutoMoveCompletedDirectory = _settings.AutoMoveCompletedDirectory ?? string.Empty;
@@ -732,6 +769,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.EnableToastNotifications = EnableToastNotifications;
         _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _settings.StartWithWindows = StartWithWindows;
+        _settings.AutoCheckForUpdates = AutoCheckForUpdates;
         _settings.AutoExtractArchives = AutoExtractArchives;
         _settings.ScanWithWindowsDefender = ScanWithWindowsDefender;
         _settings.AutoMoveCompletedDirectory = string.IsNullOrWhiteSpace(AutoMoveCompletedDirectory)
@@ -924,6 +962,133 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         var ver = string.IsNullOrWhiteSpace(status.InstalledVersion) ? "OK" : status.InstalledVersion;
         return _localization.Format("Settings_MediaToolInstalled", ver);
+    }
+
+    [RelayCommand]
+    private async Task CheckForAppUpdatesAsync()
+    {
+        if (_appUpdater is null || IsCheckingOrUpdatingApp)
+        {
+            return;
+        }
+
+        IsCheckingOrUpdatingApp = true;
+        UpdateDownloadProgressPercent = 0;
+        UpdateStatusMessage = _localization.Get("Settings_UpdateChecking");
+        try
+        {
+            var info = await _appUpdater.CheckForUpdateAsync();
+            _pendingUpdateInfo = info;
+            CurrentAppVersion = info.CurrentVersion;
+            LatestAppVersion = info.LatestVersion;
+            IsUpdateAvailable = info.IsUpdateAvailable && !string.IsNullOrWhiteSpace(info.DownloadUrl);
+            UpdateReleaseNotes = string.IsNullOrWhiteSpace(info.ReleaseNotes)
+                ? string.Empty
+                : info.ReleaseNotes.Trim();
+
+            if (info.IsUpdateAvailable)
+            {
+                UpdateStatusMessage = string.IsNullOrWhiteSpace(info.DownloadUrl)
+                    ? _localization.Format("Settings_UpdateNoAsset", info.LatestVersion)
+                    : _localization.Format("Settings_UpdateAvailable", info.LatestVersion, info.AssetName ?? "release");
+            }
+            else if (info.StatusMessage.Contains("No GitHub releases", StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateStatusMessage = _localization.Get("Settings_UpdateNoReleasesYet");
+            }
+            else
+            {
+                UpdateStatusMessage = _localization.Format("Settings_UpdateUpToDate", info.CurrentVersion);
+            }
+        }
+        catch (Exception ex)
+        {
+            IsUpdateAvailable = false;
+            UpdateStatusMessage = _localization.Format("Settings_UpdateError", ex.Message);
+        }
+        finally
+        {
+            IsCheckingOrUpdatingApp = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DownloadAndInstallUpdateAsync()
+    {
+        if (_appUpdater is null || IsCheckingOrUpdatingApp)
+        {
+            return;
+        }
+
+        if (_pendingUpdateInfo is null || !_pendingUpdateInfo.IsUpdateAvailable)
+        {
+            await CheckForAppUpdatesAsync();
+            if (_pendingUpdateInfo is null || !_pendingUpdateInfo.IsUpdateAvailable)
+            {
+                return;
+            }
+        }
+
+        IsCheckingOrUpdatingApp = true;
+        UpdateDownloadProgressPercent = 0;
+        UpdateStatusMessage = _localization.Format("Settings_UpdateDownloading", _pendingUpdateInfo.LatestVersion);
+        try
+        {
+            var progress = new Progress<AppUpdateDownloadProgress>(p =>
+            {
+                UpdateDownloadProgressPercent = p.ProgressPercent;
+                UpdateStatusMessage = p.TotalBytes > 0
+                    ? $"{_localization.Format("Settings_UpdateDownloading", _pendingUpdateInfo.LatestVersion)} ({p.ProgressPercent:0.0}%)"
+                    : p.StatusMessage;
+            });
+
+            var result = await _appUpdater.DownloadAndInstallAsync(
+                _pendingUpdateInfo,
+                progress,
+                requestAppShutdown: () =>
+                {
+                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                    if (dispatcher is not null && !dispatcher.CheckAccess())
+                    {
+                        _ = dispatcher.InvokeAsync(() => _windowNavigator?.RequestExitApplication());
+                    }
+                    else
+                    {
+                        _windowNavigator?.RequestExitApplication();
+                    }
+                });
+
+            UpdateStatusMessage = result.Succeeded
+                ? _localization.Format("Settings_UpdateRestarting", _pendingUpdateInfo.LatestVersion)
+                : _localization.Format("Settings_UpdateError", result.Message);
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusMessage = _localization.Format("Settings_UpdateError", ex.Message);
+        }
+        finally
+        {
+            IsCheckingOrUpdatingApp = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenReleasesPage()
+    {
+        try
+        {
+            var url = _pendingUpdateInfo?.ReleasePageUrl;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                url = $"{UpdateRepositoryUrl}/releases";
+            }
+
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore browser launch failures.
+        }
     }
 
     [RelayCommand]

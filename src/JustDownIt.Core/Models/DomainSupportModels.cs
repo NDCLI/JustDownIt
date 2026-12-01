@@ -154,6 +154,8 @@ public sealed class PortableSettings
     public bool EnableToastNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartWithWindows { get; set; }
+    public bool AutoCheckForUpdates { get; set; } = true;
+    public bool CompactSegmentView { get; set; }
 
     // Post-processing preferences
     public bool AutoExtractArchives { get; set; }

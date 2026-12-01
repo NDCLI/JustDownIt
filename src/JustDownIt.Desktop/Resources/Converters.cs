@@ -37,12 +37,13 @@ public sealed class NullToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is string text)
-        {
-            return string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
-        }
+        var isNullOrEmpty = value is string text
+            ? string.IsNullOrWhiteSpace(text)
+            : value is null;
 
-        return value is null ? Visibility.Collapsed : Visibility.Visible;
+        var invert = parameter is string p && string.Equals(p, "Invert", StringComparison.OrdinalIgnoreCase);
+        var visible = invert ? isNullOrEmpty : !isNullOrEmpty;
+        return visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

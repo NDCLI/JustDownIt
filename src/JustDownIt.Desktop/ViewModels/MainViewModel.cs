@@ -114,6 +114,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _showSpeedGraph = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SegmentViewToggleLabel))]
+    private bool _isCompactSegmentView;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopyUrlButtonLabel))]
+    private bool _urlJustCopied;
+
+    public string SegmentViewToggleLabel => IsCompactSegmentView
+        ? _localization.Get("Inspector_SegmentView_Compact")
+        : _localization.Get("Inspector_SegmentView_Cards");
+
+    public string CopyUrlButtonLabel => UrlJustCopied
+        ? _localization.Get("Inspector_UrlCopied")
+        : _localization.Get("Inspector_CopyUrl");
+
+    [ObservableProperty]
     private TaskbarItemProgressState _taskbarProgressState = TaskbarItemProgressState.None;
 
     [ObservableProperty]
@@ -216,6 +232,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _isMiniWidgetVisible = _settings.EnableMiniWidget;
         _isDropZoneVisible = _settings.EnableDropZone;
         _showSpeedGraph = _settings.ShowSpeedGraphInInspector;
+        _isCompactSegmentView = _settings.CompactSegmentView;
 
         StatusFilterOptions =
         [
@@ -513,6 +530,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedDownloadChanged(DownloadRowViewModel? value)
     {
+        UrlJustCopied = false;
         if (value is null)
         {
             SelectedItemLogs.Clear();
@@ -520,6 +538,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _ = RefreshSelectedLogsAsync(value.Id);
+        if (value.Chunks.Count == 0)
+        {
+            _ = RefreshSelectedChunksAsync(value);
+        }
+    }
+
+    private async Task RefreshSelectedChunksAsync(DownloadRowViewModel row)
+    {
+        try
+        {
+            var persisted = await _downloadRepository.GetChunksAsync(row.Id).ConfigureAwait(false);
+            _uiDispatcher(() =>
+            {
+                if (row.Chunks.Count == 0)
+                {
+                    row.ApplyPersistedChunks(persisted);
+                }
+            });
+        }
+        catch
+        {
+            // Ignore transient repository reads.
+        }
     }
 
     public void ApplyFilters()
@@ -747,7 +788,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var maxSpeed = Math.Max(1024.0, _rawSpeedSamples.Max());
         const double width = 320.0;
-        const double height = 72.0;
+        const double height = 84.0;
 
         var points = new PointCollection(_rawSpeedSamples.Count);
         var areaPoints = new PointCollection(_rawSpeedSamples.Count + 2)
@@ -936,6 +977,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             UpdatePowerBadge(_ecoPowerService.CurrentPolicy);
+            OnPropertyChanged(nameof(SegmentViewToggleLabel));
+            OnPropertyChanged(nameof(CopyUrlButtonLabel));
         });
     }
 
@@ -1191,6 +1234,46 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void ToggleInspector()
     {
         IsInspectorExpanded = !IsInspectorExpanded;
+    }
+
+    [RelayCommand]
+    private async Task ToggleSegmentViewAsync()
+    {
+        IsCompactSegmentView = !IsCompactSegmentView;
+        _settings.CompactSegmentView = IsCompactSegmentView;
+        if (_settingsStore is not null)
+        {
+            try
+            {
+                await _settingsStore.SaveAsync(_settings).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // Keep UI toggle responsive even if config file is momentarily busy.
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopySelectedUrlAsync()
+    {
+        var url = SelectedDownload?.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(url);
+            UrlJustCopied = true;
+            await Task.Delay(1800).ConfigureAwait(false);
+            _uiDispatcher(() => UrlJustCopied = false);
+        }
+        catch
+        {
+            // Ignore clipboard contention.
+        }
     }
 
     private static void DefaultWpfDispatch(Action action)

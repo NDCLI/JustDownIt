@@ -35,6 +35,10 @@ public sealed partial class ChunkBarViewModel : ObservableObject
         }
     }
 
+    public string ChunkLabel => $"#{ChunkIndex + 1}";
+
+    public string PercentDisplay => $"{ProgressRatio * 100.0:0}%";
+
     public void UpdateFrom(ChunkSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -44,5 +48,20 @@ public sealed partial class ChunkBarViewModel : ObservableObject
         CurrentOffset = snapshot.CurrentOffset;
         State = snapshot.State;
         OnPropertyChanged(nameof(ProgressRatio));
+        OnPropertyChanged(nameof(ChunkLabel));
+        OnPropertyChanged(nameof(PercentDisplay));
+    }
+
+    public void UpdateFrom(DownloadChunk chunk)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        ChunkIndex = chunk.ChunkIndex;
+        StartOffset = chunk.StartOffset;
+        EndOffset = chunk.EndOffset;
+        CurrentOffset = chunk.CurrentOffset;
+        State = chunk.State;
+        OnPropertyChanged(nameof(ProgressRatio));
+        OnPropertyChanged(nameof(ChunkLabel));
+        OnPropertyChanged(nameof(PercentDisplay));
     }
 }
