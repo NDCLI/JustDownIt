@@ -416,7 +416,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return "0.1.0";
+            return "0.0.1";
         }
 
         var trimmed = raw.Trim();
@@ -554,7 +554,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
         }
 
         var ver = assembly.GetName().Version;
-        return ver is null ? "0.1.0" : $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
+        return ver is null ? "0.0.1" : $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
     }
 
     private static async Task<string> ComputeSha256HexAsync(string filePath, CancellationToken ct)

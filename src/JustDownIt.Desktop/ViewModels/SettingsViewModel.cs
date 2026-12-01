@@ -272,7 +272,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _autoCheckForUpdates = true;
 
     [ObservableProperty]
-    private string _currentAppVersion = "0.1.0";
+    private string _currentAppVersion = "0.0.1";
 
     [ObservableProperty]
     private string _latestAppVersion = "—";
@@ -323,7 +323,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _ecoPowerService = ecoPowerService;
         _mediaToolUpdater = mediaToolUpdater;
         _appUpdater = appUpdater;
-        _currentAppVersion = _appUpdater?.CurrentVersion ?? "0.1.0";
+        _currentAppVersion = _appUpdater?.CurrentVersion ?? "0.0.1";
         _updateRepositoryUrl = _appUpdater?.RepositoryUrl ?? GitHubAppUpdater.DefaultRepositoryUrl;
         _updateStatusMessage = _localization.Get("Settings_UpdateReadyHint");
 
