@@ -6,7 +6,8 @@
     <SolidColorBrush x:Key="App.WindowBg" Color="#FF0F131A" />
     <SolidColorBrush x:Key="App.SidebarBg" Color="#FF131822" />
     <SolidColorBrush x:Key="App.ToolbarBg" Color="#FF161C27" />
-    <SolidColorBrush x:Key="App.CardBg" Color="#FF181F2B" />
+    <SolidColorBrush x:Key="App.CardBg" Color="#FF2A2D35" />
+    <SolidColorBrush x:Key="App.CardInnerBg" Color="#FF33373F" />
     <SolidColorBrush x:Key="App.CardBgHover" Color="#FF1F2837" />
     <SolidColorBrush x:Key="App.CardBorder" Color="#FF2A3342" />
     <SolidColorBrush x:Key="App.DividerBrush" Color="#FF262E3D" />
@@ -26,18 +27,21 @@
 
     <sys:Double x:Key="App.FontSize.Xs">11</sys:Double>
     <sys:Double x:Key="App.FontSize.Sm">12</sys:Double>
-    <sys:Double x:Key="App.FontSize.Body">13</sys:Double>
-    <sys:Double x:Key="App.FontSize.Subtitle">15</sys:Double>
-    <sys:Double x:Key="App.FontSize.Title">18</sys:Double>
+    <sys:Double x:Key="App.FontSize.Body">13.5</sys:Double>
+    <sys:Double x:Key="App.FontSize.Subtitle">15.5</sys:Double>
+    <sys:Double x:Key="App.FontSize.Title">18.5</sys:Double>
+    <sys:Double x:Key="App.CardMaxWidth">980</sys:Double>
+    <CornerRadius x:Key="App.CardCornerRadius">10</CornerRadius>
+    <GridLength x:Key="App.SidebarWidth">236</GridLength>
     <sys:Double x:Key="App.RowHeight">44</sys:Double>
-    <Thickness x:Key="App.CardPadding">14,12,14,12</Thickness>
+    <Thickness x:Key="App.CardPadding">14</Thickness>
     <Thickness x:Key="App.SectionGap">0,0,0,12</Thickness>
 
     <Style x:Key="AppCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource App.CardBg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource App.CardBorder}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="{DynamicResource App.CardCornerRadius}" />
         <Setter Property="Padding" Value="{DynamicResource App.CardPadding}" />
         <Setter Property="Margin" Value="{DynamicResource App.SectionGap}" />
     </Style>

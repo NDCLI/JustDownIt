@@ -1,7 +1,10 @@
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Media;
 using JustDownIt.Core.Models;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Views;
 using Microsoft.Win32;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
@@ -11,33 +14,33 @@ namespace JustDownIt.Desktop.Services;
 public sealed record AccentPreset(string Name, string Hex);
 
 /// <summary>
-/// Manages adaptive Light/Dark/System themes, accent palette presets, window backdrop modes,
-/// typography scaling, and UI density tokens with graceful Windows 10 (19041+) fallback.
+/// Orchestrates dynamic Dark/Light/System themes, accent palette presets, window transparency,
+/// backdrop materials, typography sizing, and card/sidebar geometry tokens (modeled after EzCompany)
+/// with seamless Windows 10 (19041+) and Windows 11 support.
 /// </summary>
 public sealed class ThemeManagerService : IDisposable
 {
     public static IReadOnlyList<AccentPreset> AccentPresets { get; } =
     [
         new("Royal Blue", "#2563EB"),
-        new("Violet", "#7C3AED"),
-        new("Indigo", "#4F46E5"),
-        new("Emerald", "#10B981"),
-        new("Teal", "#0D9488"),
-        new("Amber", "#D97706"),
-        new("Rose", "#E11D48"),
-        new("Slate", "#64748B")
+        new("Fluent Blue", "#0078D4"),
+        new("Teal", "#008272"),
+        new("Emerald", "#107C10"),
+        new("Violet", "#744DA9"),
+        new("Amber", "#CA5010"),
+        new("Ruby", "#C50F1F"),
+        new("Slate", "#5D5A58")
     ];
 
-    private string _requestedTheme = "Dark";
-    private string _requestedAccentHex = "#2563EB";
-    private bool _useSystemAccent;
-    private string _requestedBackdrop = "Auto";
-    private string _requestedDensity = "Comfortable";
-    private string _requestedTextSize = "Normal";
+    public static IReadOnlyList<string> AvailableBackdrops { get; } = ["None", "Blur", "Acrylic", "Mica", "Tabbed"];
+
+    private PortableSettings _currentSettings = new();
+    private bool? _lastAppliedDarkMode;
     private bool _systemHooked;
 
     public bool IsDarkTheme { get; private set; } = true;
-    public string CurrentBackdrop { get; private set; } = "Auto";
+    public string CurrentBackdrop { get; private set; } = "None";
+    public string LastEffectiveMaterial { get; private set; } = string.Empty;
 
     public event EventHandler? AppearanceChanged;
 
@@ -131,7 +134,47 @@ public sealed class ThemeManagerService : IDisposable
             return "None";
         }
 
+        if (string.Equals(requestedBackdrop, "Blur", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Blur";
+        }
+
+        if (string.Equals(requestedBackdrop, "Tabbed", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Tabbed";
+        }
+
         return "Mica";
+    }
+
+    public static PortableSettings NormalizeAppearance(PortableSettings source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        return new PortableSettings
+        {
+            Theme = string.Equals(source.Theme, "Light", StringComparison.OrdinalIgnoreCase)
+                ? "Light"
+                : string.Equals(source.Theme, "System", StringComparison.OrdinalIgnoreCase)
+                    ? "System"
+                    : "Dark",
+            AccentColorHex = NormalizeHex(source.AccentColorHex),
+            UseSystemAccent = source.UseSystemAccent,
+            WindowBackdrop = WindowTransparencyHelper.NormalizeBackdropName(source.WindowBackdrop),
+            UiDensity = string.IsNullOrWhiteSpace(source.UiDensity) ? "Comfortable" : source.UiDensity,
+            TextSize = string.IsNullOrWhiteSpace(source.TextSize) ? "Normal" : source.TextSize,
+            BaseFontSize = Math.Round(Math.Clamp(source.BaseFontSize, 11.0, 20.0), 1),
+            CardMaxWidth = Math.Round(Math.Clamp(source.CardMaxWidth, 560.0, 1600.0), 0),
+            CardCornerRadius = Math.Round(Math.Clamp(source.CardCornerRadius, 4.0, 20.0), 0),
+            CardPadding = Math.Round(Math.Clamp(source.CardPadding, 8.0, 28.0), 0),
+            SidebarWidth = Math.Round(Math.Clamp(source.SidebarWidth, 210.0, 340.0), 0),
+            WindowOpacity = Math.Round(Math.Clamp(source.WindowOpacity, 0.30, 1.00), 2),
+            CardOpacity = Math.Round(Math.Clamp(source.CardOpacity, 0.40, 1.00), 2),
+            CardTintStrength = Math.Round(Math.Clamp(source.CardTintStrength, 0.00, 0.40), 2),
+            EnableAnimations = source.EnableAnimations,
+            ShowSpeedGraphInInspector = source.ShowSpeedGraphInInspector,
+            Language = source.Language
+        };
     }
 
     public void ApplyTheme(string? themeName, string? accentHex)
@@ -140,10 +183,18 @@ public sealed class ThemeManagerService : IDisposable
         {
             Theme = string.IsNullOrWhiteSpace(themeName) ? "Dark" : themeName,
             AccentColorHex = string.IsNullOrWhiteSpace(accentHex) ? "#2563EB" : accentHex,
-            UseSystemAccent = _useSystemAccent,
-            WindowBackdrop = _requestedBackdrop,
-            UiDensity = _requestedDensity,
-            TextSize = _requestedTextSize
+            UseSystemAccent = _currentSettings.UseSystemAccent,
+            WindowBackdrop = _currentSettings.WindowBackdrop,
+            UiDensity = _currentSettings.UiDensity,
+            TextSize = _currentSettings.TextSize,
+            BaseFontSize = _currentSettings.BaseFontSize,
+            CardMaxWidth = _currentSettings.CardMaxWidth,
+            CardCornerRadius = _currentSettings.CardCornerRadius,
+            CardPadding = _currentSettings.CardPadding,
+            SidebarWidth = _currentSettings.SidebarWidth,
+            WindowOpacity = _currentSettings.WindowOpacity,
+            CardOpacity = _currentSettings.CardOpacity,
+            CardTintStrength = _currentSettings.CardTintStrength
         });
     }
 
@@ -151,147 +202,194 @@ public sealed class ThemeManagerService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        _requestedTheme = string.IsNullOrWhiteSpace(settings.Theme) ? "Dark" : settings.Theme;
-        _requestedAccentHex = string.IsNullOrWhiteSpace(settings.AccentColorHex) ? "#2563EB" : settings.AccentColorHex;
-        _useSystemAccent = settings.UseSystemAccent;
-        _requestedBackdrop = string.IsNullOrWhiteSpace(settings.WindowBackdrop) ? "Auto" : settings.WindowBackdrop;
-        _requestedDensity = string.IsNullOrWhiteSpace(settings.UiDensity) ? "Comfortable" : settings.UiDensity;
-        _requestedTextSize = string.IsNullOrWhiteSpace(settings.TextSize) ? "Normal" : settings.TextSize;
-
+        _currentSettings = NormalizeAppearance(settings);
         UpdateSystemThemeHook();
         ApplyCore();
     }
 
+    public void ApplyToWindow(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (window is TaskbarMiniWidgetWindow or DropZoneWindow)
+        {
+            return;
+        }
+
+        var isDark = ResolveIsDark(_currentSettings.Theme);
+        TextElement.SetFontSize(window, _currentSettings.BaseFontSize);
+
+        var palette = BuildCurrentPalette(isDark);
+        if (window is AppFluentWindow)
+        {
+            LastEffectiveMaterial = WindowTransparencyHelper.Apply(
+                window,
+                palette,
+                _currentSettings.WindowBackdrop,
+                isDark,
+                forceOpaque: AppearancePaletteBuilder.IsSolid(_currentSettings.WindowOpacity));
+        }
+        else if (window is FluentWindow)
+        {
+            Win32WindowHelper.ApplyAdaptiveChrome(window, isDark, _currentSettings.WindowBackdrop);
+        }
+    }
+
+    private AppearancePalette BuildCurrentPalette(bool isDark) =>
+        AppearancePaletteBuilder.Build(
+            isDark,
+            _currentSettings.AccentColorHex,
+            _currentSettings.WindowOpacity,
+            _currentSettings.WindowBackdrop,
+            _currentSettings.CardOpacity,
+            _currentSettings.CardTintStrength,
+            _currentSettings.UseSystemAccent);
+
     private void ApplyCore()
     {
-        var isDark = ResolveIsDark(_requestedTheme);
+        var isDark = ResolveIsDark(_currentSettings.Theme);
         IsDarkTheme = isDark;
-        CurrentBackdrop = GetEffectiveBackdropMode(_requestedBackdrop, Win32WindowHelper.IsWindows11);
+        CurrentBackdrop = _currentSettings.WindowBackdrop;
 
+        var palette = BuildCurrentPalette(isDark);
         var app = Application.Current;
         if (app is null)
         {
+            LastEffectiveMaterial = _currentSettings.WindowBackdrop;
             AppearanceChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
 
         var appTheme = isDark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-        var backdropType = Win32WindowHelper.ResolveBackdropType(_requestedBackdrop);
-        ApplicationThemeManager.Apply(appTheme, backdropType, updateAccent: false);
+        var themeChanged = _lastAppliedDarkMode != isDark;
+        if (themeChanged)
+        {
+            ApplicationThemeManager.Apply(appTheme, WindowBackdropType.None, updateAccent: false);
+            _lastAppliedDarkMode = isDark;
+        }
 
-        var accentColor = ResolveAccentColor(_useSystemAccent, _requestedAccentHex);
-        if (_useSystemAccent)
+        if (_currentSettings.UseSystemAccent)
         {
             ApplicationAccentColorManager.ApplySystemAccent();
         }
         else
         {
-            ApplicationAccentColorManager.Apply(accentColor, appTheme, false, false);
+            ApplicationAccentColorManager.Apply(palette.Accent, appTheme, false, false);
         }
 
-        ApplyDesignTokens(app.Resources, isDark, accentColor, _requestedDensity, _requestedTextSize, Win32WindowHelper.IsWindows11 && !string.Equals(CurrentBackdrop, "None", StringComparison.OrdinalIgnoreCase));
+        ApplyDesignTokens(app.Resources, isDark, palette, _currentSettings);
 
         foreach (Window win in app.Windows)
         {
-            if (win is FluentWindow)
+            ApplyToWindow(win);
+        }
+
+        if (themeChanged)
+        {
+            app.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
             {
-                Win32WindowHelper.ApplyAdaptiveChrome(win, isDark, _requestedBackdrop);
-            }
+                if (Application.Current is null)
+                {
+                    return;
+                }
+
+                foreach (Window win in Application.Current.Windows)
+                {
+                    ApplyToWindow(win);
+                }
+            });
         }
 
         AppearanceChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private static Color ResolveAccentColor(bool useSystemAccent, string accentHex)
-    {
-        if (useSystemAccent)
-        {
-            return SystemParameters.WindowGlassColor;
-        }
-
-        if (!string.IsNullOrWhiteSpace(accentHex))
-        {
-            try
-            {
-                if (ColorConverter.ConvertFromString(accentHex.Trim()) is Color parsed)
-                {
-                    return parsed;
-                }
-            }
-            catch (FormatException)
-            {
-                // Fallback to Royal Blue.
-            }
-        }
-
-        return Color.FromRgb(0x25, 0x63, 0xEB);
-    }
-
     private static void ApplyDesignTokens(
         ResourceDictionary resources,
         bool isDark,
-        Color accent,
-        string density,
-        string textSize,
-        bool hasMaterialBackdrop)
+        AppearancePalette palette,
+        PortableSettings settings)
     {
+        SetBrush(resources, "App.WindowBg", palette.WindowSurface);
+        SetBrush(resources, "App.SidebarBg", palette.Panel);
+        SetBrush(resources, "App.ToolbarBg", palette.Panel);
+        SetBrush(resources, "App.CardBg", palette.Card);
+        SetBrush(resources, "App.CardInnerBg", palette.CardInner);
+        SetBrush(resources, "App.CardBorder", palette.CardBorder);
+        SetBrush(resources, "App.DividerBrush", palette.CardBorder);
+
         if (isDark)
         {
-            SetBrush(resources, "App.WindowBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xCC : (byte)0xFF, 0x0F, 0x13, 0x1A));
-            SetBrush(resources, "App.SidebarBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xD6 : (byte)0xFF, 0x13, 0x18, 0x22));
-            SetBrush(resources, "App.ToolbarBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xD8 : (byte)0xFF, 0x16, 0x1C, 0x27));
-            SetBrush(resources, "App.CardBg", Color.FromArgb(0xFF, 0x18, 0x1F, 0x2B));
-            SetBrush(resources, "App.CardBgHover", Color.FromArgb(0xFF, 0x1F, 0x28, 0x37));
-            SetBrush(resources, "App.CardBorder", Color.FromArgb(0xFF, 0x2A, 0x33, 0x42));
-            SetBrush(resources, "App.DividerBrush", Color.FromArgb(0xFF, 0x26, 0x2E, 0x3D));
+            SetBrush(resources, "App.CardBgHover", AppearancePaletteBuilder.Mix(palette.Card, Colors.White, 0.06));
             SetBrush(resources, "App.TextPrimary", Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFC));
             SetBrush(resources, "App.TextSecondary", Color.FromArgb(0xFF, 0x9C, 0xA8, 0xBA));
             SetBrush(resources, "App.TextMuted", Color.FromArgb(0xFF, 0x6D, 0x79, 0x8C));
             SetBrush(resources, "App.GraphBg", Color.FromArgb(0xFF, 0x11, 0x16, 0x1F));
             SetBrush(resources, "App.RowAltBg", Color.FromArgb(0x30, 0x1C, 0x24, 0x33));
-            SetBrush(resources, "App.BadgeBg", Color.FromArgb(0xFF, 0x23, 0x2C, 0x3C));
+            SetBrush(resources, "App.BadgeBg", palette.CardInner);
             SetBrush(resources, "App.WidgetBg", Color.FromArgb(0xEC, 0x14, 0x19, 0x23));
-            SetBrush(resources, "App.WidgetBorder", Color.FromArgb(0xFF, 0x33, 0x41, 0x55));
+            SetBrush(resources, "App.WidgetBorder", palette.CardBorder);
         }
         else
         {
-            SetBrush(resources, "App.WindowBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xD4 : (byte)0xFF, 0xF4, 0xF6, 0xFA));
-            SetBrush(resources, "App.SidebarBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xDC : (byte)0xFF, 0xEB, 0xEF, 0xF5));
-            SetBrush(resources, "App.ToolbarBg", Color.FromArgb(hasMaterialBackdrop ? (byte)0xE6 : (byte)0xFF, 0xFF, 0xFF, 0xFF));
-            SetBrush(resources, "App.CardBg", Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
-            SetBrush(resources, "App.CardBgHover", Color.FromArgb(0xFF, 0xF1, 0xF5, 0xF9));
-            SetBrush(resources, "App.CardBorder", Color.FromArgb(0xFF, 0xD9, 0xE0, 0xEA));
-            SetBrush(resources, "App.DividerBrush", Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
+            SetBrush(resources, "App.CardBgHover", AppearancePaletteBuilder.Mix(palette.Card, Colors.Black, 0.04));
             SetBrush(resources, "App.TextPrimary", Color.FromArgb(0xFF, 0x11, 0x18, 0x27));
             SetBrush(resources, "App.TextSecondary", Color.FromArgb(0xFF, 0x4B, 0x55, 0x63));
             SetBrush(resources, "App.TextMuted", Color.FromArgb(0xFF, 0x6B, 0x72, 0x80));
             SetBrush(resources, "App.GraphBg", Color.FromArgb(0xFF, 0xF1, 0xF5, 0xF9));
             SetBrush(resources, "App.RowAltBg", Color.FromArgb(0x55, 0xE2, 0xE8, 0xF0));
-            SetBrush(resources, "App.BadgeBg", Color.FromArgb(0xFF, 0xE5, 0xEA, 0xF2));
+            SetBrush(resources, "App.BadgeBg", palette.CardInner);
             SetBrush(resources, "App.WidgetBg", Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
-            SetBrush(resources, "App.WidgetBorder", Color.FromArgb(0xFF, 0xCB, 0xD5, 0xE1));
+            SetBrush(resources, "App.WidgetBorder", palette.CardBorder);
         }
 
-        SetBrush(resources, "App.AccentBrush", accent);
-        SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, accent.R, accent.G, accent.B));
-        SetBrush(resources, "App.GraphStroke", accent);
-        SetBrush(resources, "App.GraphFill", Color.FromArgb(isDark ? (byte)0x42 : (byte)0x2E, accent.R, accent.G, accent.B));
-        SetBrush(resources, "App.SelectionBg", Color.FromArgb(isDark ? (byte)0x45 : (byte)0x2A, accent.R, accent.G, accent.B));
+        SetBrush(resources, "App.AccentBrush", palette.Accent);
+        SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, palette.Accent.R, palette.Accent.G, palette.Accent.B));
+        SetBrush(resources, "App.GraphStroke", palette.Accent);
+        SetBrush(resources, "App.GraphFill", Color.FromArgb(isDark ? (byte)0x42 : (byte)0x2E, palette.Accent.R, palette.Accent.G, palette.Accent.B));
+        SetBrush(resources, "App.SelectionBg", Color.FromArgb(isDark ? (byte)0x45 : (byte)0x2A, palette.Accent.R, palette.Accent.G, palette.Accent.B));
 
-        var scale = GetFontScale(textSize);
-        resources["App.FontSize.Xs"] = Math.Round(11.0 * scale, 1);
-        resources["App.FontSize.Sm"] = Math.Round(12.0 * scale, 1);
-        resources["App.FontSize.Body"] = Math.Round(13.0 * scale, 1);
-        resources["App.FontSize.Subtitle"] = Math.Round(15.0 * scale, 1);
-        resources["App.FontSize.Title"] = Math.Round(18.0 * scale, 1);
+        var baseSize = settings.BaseFontSize;
+        resources["App.FontSize.Xs"] = Math.Round(Math.Max(10.0, baseSize - 2.5), 1);
+        resources["App.FontSize.Sm"] = Math.Round(Math.Max(11.0, baseSize - 1.5), 1);
+        resources["App.FontSize.Body"] = baseSize;
+        resources["App.FontSize.Subtitle"] = Math.Round(baseSize + 2.0, 1);
+        resources["App.FontSize.Title"] = Math.Round(baseSize + 5.0, 1);
+        resources["ControlContentThemeFontSize"] = baseSize;
 
-        resources["App.RowHeight"] = GetRowHeight(density);
-        resources["App.CardPadding"] = GetCardPadding(density);
-        resources["App.SectionGap"] = string.Equals(density, "Compact", StringComparison.OrdinalIgnoreCase)
+        resources["App.CardMaxWidth"] = settings.CardMaxWidth;
+        resources["App.CardCornerRadius"] = new CornerRadius(settings.CardCornerRadius);
+        resources["App.CardPadding"] = new Thickness(settings.CardPadding);
+        resources["App.SidebarWidth"] = new GridLength(settings.SidebarWidth);
+        resources["App.RowHeight"] = GetRowHeight(settings.UiDensity);
+        resources["App.SectionGap"] = string.Equals(settings.UiDensity, "Compact", StringComparison.OrdinalIgnoreCase)
             ? new Thickness(0, 0, 0, 8)
-            : string.Equals(density, "Spacious", StringComparison.OrdinalIgnoreCase)
+            : string.Equals(settings.UiDensity, "Spacious", StringComparison.OrdinalIgnoreCase)
                 ? new Thickness(0, 0, 0, 16)
                 : new Thickness(0, 0, 0, 12);
+    }
+
+    private static string NormalizeHex(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return "#2563EB";
+        }
+
+        var trimmed = hex.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            trimmed = "#" + trimmed;
+        }
+
+        try
+        {
+            _ = (Color)ColorConverter.ConvertFromString(trimmed);
+            return trimmed.ToUpperInvariant();
+        }
+        catch (FormatException)
+        {
+            return "#2563EB";
+        }
     }
 
     private static void SetBrush(ResourceDictionary resources, string key, Color color)
@@ -303,7 +401,7 @@ public sealed class ThemeManagerService : IDisposable
 
     private void UpdateSystemThemeHook()
     {
-        var wantHook = string.Equals(_requestedTheme, "System", StringComparison.OrdinalIgnoreCase);
+        var wantHook = string.Equals(_currentSettings.Theme, "System", StringComparison.OrdinalIgnoreCase);
         if (wantHook && !_systemHooked)
         {
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
@@ -319,14 +417,14 @@ public sealed class ThemeManagerService : IDisposable
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
         if (e.Category != UserPreferenceCategory.General &&
-            !string.Equals(_requestedTheme, "System", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(_currentSettings.Theme, "System", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            if (string.Equals(_requestedTheme, "System", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_currentSettings.Theme, "System", StringComparison.OrdinalIgnoreCase))
             {
                 ApplyCore();
             }

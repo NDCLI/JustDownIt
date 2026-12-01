@@ -86,9 +86,17 @@ public sealed class PortableSettings
     public string Theme { get; set; } = "Dark";
     public string AccentColorHex { get; set; } = "#2563EB";
     public bool UseSystemAccent { get; set; }
-    public string WindowBackdrop { get; set; } = "Auto";
+    public string WindowBackdrop { get; set; } = "None";
     public string UiDensity { get; set; } = "Comfortable";
     public string TextSize { get; set; } = "Normal";
+    public double BaseFontSize { get; set; } = 13.5;
+    public double CardMaxWidth { get; set; } = 980.0;
+    public double CardCornerRadius { get; set; } = 10.0;
+    public double CardPadding { get; set; } = 14.0;
+    public double SidebarWidth { get; set; } = 236.0;
+    public double WindowOpacity { get; set; } = 1.0;
+    public double CardOpacity { get; set; } = 1.0;
+    public double CardTintStrength { get; set; } = 0.08;
     public bool EnableAnimations { get; set; } = true;
     public bool ShowSpeedGraphInInspector { get; set; } = true;
     public bool EnableMiniWidget { get; set; } = true;

@@ -1,14 +1,13 @@
 using System.ComponentModel;
 using System.Windows;
 using JustDownIt.Core.Models;
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop;
 
-public partial class MainWindow : FluentWindow
+public partial class MainWindow : AppFluentWindow
 {
     private readonly MainViewModel _viewModel;
     private readonly PortableSettings _settings;
@@ -26,7 +25,7 @@ public partial class MainWindow : FluentWindow
         _themeManager = themeManager;
         DataContext = _viewModel;
 
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme, _themeManager.CurrentBackdrop);
+        SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
         Loaded += async (_, _) => await _viewModel.LoadAsync();
         IsVisibleChanged += (_, _) =>
         {

@@ -1,11 +1,10 @@
-using JustDownIt.Desktop.Interop;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
-using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.Views;
 
-public partial class SettingsWindow : FluentWindow
+public partial class SettingsWindow : AppFluentWindow
 {
     private readonly SettingsViewModel _viewModel;
     private readonly ThemeManagerService _themeManager;
@@ -19,7 +18,7 @@ public partial class SettingsWindow : FluentWindow
         DataContext = _viewModel;
 
         _viewModel.CloseRequested += OnCloseRequested;
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme, _themeManager.CurrentBackdrop);
+        SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
         Closed += (_, _) =>
         {
             _viewModel.CloseRequested -= OnCloseRequested;

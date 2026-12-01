@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
@@ -22,6 +23,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IRemoteWebHostService? _remoteWebHost;
     private readonly ILocalizationService _localization;
     private bool _isLoading;
+    private bool _syncingPercent;
     private int _disposed;
 
     [ObservableProperty]
@@ -49,13 +51,50 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _useSystemAccent;
 
     [ObservableProperty]
-    private string _selectedBackdrop = "Auto";
+    private string _selectedBackdrop = "None";
 
     [ObservableProperty]
     private string _selectedDensity = "Comfortable";
 
     [ObservableProperty]
     private string _selectedTextSize = "Normal";
+
+    [ObservableProperty]
+    private double _baseFontSize = 13.5;
+
+    [ObservableProperty]
+    private double _cardMaxWidth = 980.0;
+
+    [ObservableProperty]
+    private double _cardCornerRadius = 10.0;
+
+    [ObservableProperty]
+    private double _cardPadding = 14.0;
+
+    [ObservableProperty]
+    private double _sidebarWidth = 236.0;
+
+    [ObservableProperty]
+    private double _windowOpacity = 1.0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowOpacityPercent))]
+    private int _windowTransparencyPercent;
+
+    [ObservableProperty]
+    private string _windowTransparencyInput = "0";
+
+    [ObservableProperty]
+    private double _cardOpacity = 1.0;
+
+    [ObservableProperty]
+    private int _cardTransparencyPercent;
+
+    [ObservableProperty]
+    private double _cardTintStrength = 0.08;
+
+    [ObservableProperty]
+    private string _appearanceStatusMessage = string.Empty;
 
     [ObservableProperty]
     private bool _enableAnimations = true;
@@ -145,10 +184,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         BackdropOptions =
         [
-            new("Auto", "Settings_Backdrop_Auto", _localization.Get("Settings_Backdrop_Auto")),
-            new("Mica", "Settings_Backdrop_Mica", _localization.Get("Settings_Backdrop_Mica")),
+            new("None", "Settings_Backdrop_None", _localization.Get("Settings_Backdrop_None")),
+            new("Blur", "Settings_Backdrop_Blur", _localization.Get("Settings_Backdrop_Blur")),
             new("Acrylic", "Settings_Backdrop_Acrylic", _localization.Get("Settings_Backdrop_Acrylic")),
-            new("None", "Settings_Backdrop_None", _localization.Get("Settings_Backdrop_None"))
+            new("Mica", "Settings_Backdrop_Mica", _localization.Get("Settings_Backdrop_Mica")),
+            new("Tabbed", "Settings_Backdrop_Tabbed", _localization.Get("Settings_Backdrop_Tabbed"))
         ];
 
         DensityOptions =
@@ -169,6 +209,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         LoadFromSettings();
     }
 
+    public int WindowOpacityPercent => 100 - WindowTransparencyPercent;
     public bool IsWindows11 => Win32WindowHelper.IsWindows11;
     public IReadOnlyList<string> AvailableThemes { get; } = ["System", "Dark", "Light"];
     public IReadOnlyList<AccentPreset> AccentPresets => ThemeManagerService.AccentPresets;
@@ -183,22 +224,37 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public void LoadFromSettings()
     {
         _isLoading = true;
+        _syncingPercent = true;
         try
         {
+            var normalized = ThemeManagerService.NormalizeAppearance(_settings);
             DefaultDownloadDirectory = _settings.DefaultDownloadDirectory;
             DefaultMaxConnections = _settings.DefaultMaxConnections;
             GlobalSpeedLimitKbps = _settings.GlobalSpeedLimitBps / 1024L;
 
             SelectedLanguage = LocalizationManager.NormalizeCode(_settings.Language);
-            SelectedTheme = NormalizeTheme(_settings.Theme);
-            AccentColorHex = string.IsNullOrWhiteSpace(_settings.AccentColorHex) ? "#2563EB" : _settings.AccentColorHex;
-            UseSystemAccent = _settings.UseSystemAccent;
-            SelectedBackdrop = string.IsNullOrWhiteSpace(_settings.WindowBackdrop) ? "Auto" : _settings.WindowBackdrop;
-            SelectedDensity = string.IsNullOrWhiteSpace(_settings.UiDensity) ? "Comfortable" : _settings.UiDensity;
-            SelectedTextSize = string.IsNullOrWhiteSpace(_settings.TextSize) ? "Normal" : _settings.TextSize;
+            SelectedTheme = normalized.Theme;
+            AccentColorHex = normalized.AccentColorHex;
+            UseSystemAccent = normalized.UseSystemAccent;
+            SelectedBackdrop = normalized.WindowBackdrop;
+            SelectedDensity = normalized.UiDensity;
+            SelectedTextSize = normalized.TextSize;
+
+            BaseFontSize = normalized.BaseFontSize;
+            CardMaxWidth = normalized.CardMaxWidth;
+            CardCornerRadius = normalized.CardCornerRadius;
+            CardPadding = normalized.CardPadding;
+            SidebarWidth = normalized.SidebarWidth;
+            WindowOpacity = normalized.WindowOpacity;
+            var winPct = Math.Clamp((int)Math.Round((1.0 - normalized.WindowOpacity) * 100.0), 0, 70);
+            WindowTransparencyPercent = winPct;
+            WindowTransparencyInput = winPct.ToString(CultureInfo.InvariantCulture);
+            CardOpacity = normalized.CardOpacity;
+            CardTransparencyPercent = Math.Clamp((int)Math.Round((1.0 - normalized.CardOpacity) * 100.0), 0, 60);
+            CardTintStrength = normalized.CardTintStrength;
+
             EnableAnimations = _settings.EnableAnimations;
             ShowSpeedGraphInInspector = _settings.ShowSpeedGraphInInspector;
-
             EnableMiniWidget = _settings.EnableMiniWidget;
             EnableDropZone = _settings.EnableDropZone;
             EnableClipboardMonitor = _settings.EnableClipboardMonitor;
@@ -216,9 +272,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             RemoteWebApiStatus = _remoteWebHost?.IsRunning == true
                 ? $"Running on {_remoteWebHost.ListeningUrl}"
                 : "Stopped (Disabled by default)";
+            AppearanceStatusMessage = string.IsNullOrWhiteSpace(_themeManager.LastEffectiveMaterial)
+                ? string.Empty
+                : _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
         }
         finally
         {
+            _syncingPercent = false;
             _isLoading = false;
         }
     }
@@ -232,11 +292,81 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     partial void OnSelectedThemeChanged(string value) => PreviewAppearanceIfReady();
-    partial void OnAccentColorHexChanged(string value) => PreviewAppearanceIfReady();
     partial void OnUseSystemAccentChanged(bool value) => PreviewAppearanceIfReady();
     partial void OnSelectedBackdropChanged(string value) => PreviewAppearanceIfReady();
     partial void OnSelectedDensityChanged(string value) => PreviewAppearanceIfReady();
     partial void OnSelectedTextSizeChanged(string value) => PreviewAppearanceIfReady();
+    partial void OnBaseFontSizeChanged(double value) => PreviewAppearanceIfReady();
+    partial void OnCardMaxWidthChanged(double value) => PreviewAppearanceIfReady();
+    partial void OnCardCornerRadiusChanged(double value) => PreviewAppearanceIfReady();
+    partial void OnCardPaddingChanged(double value) => PreviewAppearanceIfReady();
+    partial void OnSidebarWidthChanged(double value) => PreviewAppearanceIfReady();
+    partial void OnCardTintStrengthChanged(double value) => PreviewAppearanceIfReady();
+
+    partial void OnWindowOpacityChanged(double value)
+    {
+        if (!_syncingPercent)
+        {
+            _syncingPercent = true;
+            var pct = Math.Clamp((int)Math.Round((1.0 - value) * 100.0), 0, 70);
+            WindowTransparencyPercent = pct;
+            WindowTransparencyInput = pct.ToString(CultureInfo.InvariantCulture);
+            _syncingPercent = false;
+        }
+
+        PreviewAppearanceIfReady();
+    }
+
+    partial void OnWindowTransparencyPercentChanged(int value)
+    {
+        if (_syncingPercent)
+        {
+            return;
+        }
+
+        _syncingPercent = true;
+        var clamped = Math.Clamp(value, 0, 70);
+        if (clamped != value)
+        {
+            WindowTransparencyPercent = clamped;
+        }
+
+        WindowTransparencyInput = clamped.ToString(CultureInfo.InvariantCulture);
+        WindowOpacity = Math.Round(1.0 - (clamped / 100.0), 2);
+        _syncingPercent = false;
+        PreviewAppearanceIfReady();
+    }
+
+    partial void OnCardOpacityChanged(double value)
+    {
+        if (!_syncingPercent)
+        {
+            _syncingPercent = true;
+            CardTransparencyPercent = Math.Clamp((int)Math.Round((1.0 - value) * 100.0), 0, 60);
+            _syncingPercent = false;
+        }
+
+        PreviewAppearanceIfReady();
+    }
+
+    partial void OnCardTransparencyPercentChanged(int value)
+    {
+        if (_syncingPercent)
+        {
+            return;
+        }
+
+        _syncingPercent = true;
+        var clamped = Math.Clamp(value, 0, 60);
+        if (clamped != value)
+        {
+            CardTransparencyPercent = clamped;
+        }
+
+        CardOpacity = Math.Round(1.0 - (clamped / 100.0), 2);
+        _syncingPercent = false;
+        PreviewAppearanceIfReady();
+    }
 
     private void PreviewAppearanceIfReady()
     {
@@ -245,17 +375,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _themeManager.ApplyAppearance(new PortableSettings
+        var previewSettings = new PortableSettings
         {
+            Language = SelectedLanguage,
             Theme = SelectedTheme,
             AccentColorHex = string.IsNullOrWhiteSpace(AccentColorHex) ? "#2563EB" : AccentColorHex.Trim(),
             UseSystemAccent = UseSystemAccent,
             WindowBackdrop = SelectedBackdrop,
             UiDensity = SelectedDensity,
             TextSize = SelectedTextSize,
+            BaseFontSize = BaseFontSize,
+            CardMaxWidth = CardMaxWidth,
+            CardCornerRadius = CardCornerRadius,
+            CardPadding = CardPadding,
+            SidebarWidth = SidebarWidth,
+            WindowOpacity = WindowOpacity,
+            CardOpacity = CardOpacity,
+            CardTintStrength = CardTintStrength,
             EnableAnimations = EnableAnimations,
             ShowSpeedGraphInInspector = ShowSpeedGraphInInspector
-        });
+        };
+
+        _themeManager.ApplyAppearance(previewSettings);
+        AppearanceStatusMessage = _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
     }
 
     public void RevertPreview()
@@ -274,20 +416,74 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         UseSystemAccent = false;
         AccentColorHex = hex;
+        PreviewAppearanceIfReady();
+        AppearanceStatusMessage = _localization.Format("Settings_AccentApplied", AccentColorHex);
+    }
+
+    [RelayCommand]
+    private void ApplyCustomAccent()
+    {
+        UseSystemAccent = false;
+        PreviewAppearanceIfReady();
+        AppearanceStatusMessage = _localization.Format("Settings_AccentApplied", AccentColorHex);
+    }
+
+    [RelayCommand]
+    private void SetWindowTransparencyPreset(string? percentText)
+    {
+        if (int.TryParse(percentText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+        {
+            WindowTransparencyPercent = Math.Clamp(pct, 0, 70);
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyWindowTransparencyInput()
+    {
+        if (int.TryParse(WindowTransparencyInput?.Trim().TrimEnd('%'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+        {
+            WindowTransparencyPercent = Math.Clamp(pct, 0, 70);
+        }
+        else
+        {
+            AppearanceStatusMessage = _localization.Get("Settings_InvalidTransparencyInput");
+        }
     }
 
     [RelayCommand]
     private void ResetAppearanceDefaults()
     {
-        SelectedLanguage = "system";
-        SelectedTheme = "Dark";
-        AccentColorHex = "#2563EB";
-        UseSystemAccent = false;
-        SelectedBackdrop = "Auto";
-        SelectedDensity = "Comfortable";
-        SelectedTextSize = "Normal";
-        EnableAnimations = true;
-        ShowSpeedGraphInInspector = true;
+        _syncingPercent = true;
+        try
+        {
+            SelectedLanguage = "system";
+            SelectedTheme = "Dark";
+            AccentColorHex = "#2563EB";
+            UseSystemAccent = false;
+            SelectedBackdrop = "None";
+            SelectedDensity = "Comfortable";
+            SelectedTextSize = "Normal";
+            BaseFontSize = 13.5;
+            CardMaxWidth = 980.0;
+            CardCornerRadius = 10.0;
+            CardPadding = 14.0;
+            SidebarWidth = 236.0;
+            WindowOpacity = 1.0;
+            WindowTransparencyPercent = 0;
+            WindowTransparencyInput = "0";
+            CardOpacity = 1.0;
+            CardTransparencyPercent = 0;
+            CardTintStrength = 0.08;
+            EnableAnimations = true;
+            ShowSpeedGraphInInspector = true;
+        }
+        finally
+        {
+            _syncingPercent = false;
+        }
+
+        PreviewAppearanceIfReady();
+        AppearanceStatusMessage = _localization.Get("Settings_ResetApplied");
     }
 
     [RelayCommand]
@@ -301,13 +497,42 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 32);
         _settings.GlobalSpeedLimitBps = Math.Max(0, GlobalSpeedLimitKbps) * 1024L;
 
-        _settings.Language = LocalizationManager.NormalizeCode(SelectedLanguage);
-        _settings.Theme = NormalizeTheme(SelectedTheme);
-        _settings.AccentColorHex = string.IsNullOrWhiteSpace(AccentColorHex) ? "#2563EB" : AccentColorHex.Trim();
-        _settings.UseSystemAccent = UseSystemAccent;
-        _settings.WindowBackdrop = string.IsNullOrWhiteSpace(SelectedBackdrop) ? "Auto" : SelectedBackdrop;
-        _settings.UiDensity = string.IsNullOrWhiteSpace(SelectedDensity) ? "Comfortable" : SelectedDensity;
-        _settings.TextSize = string.IsNullOrWhiteSpace(SelectedTextSize) ? "Normal" : SelectedTextSize;
+        var normalized = ThemeManagerService.NormalizeAppearance(new PortableSettings
+        {
+            Language = LocalizationManager.NormalizeCode(SelectedLanguage),
+            Theme = SelectedTheme,
+            AccentColorHex = AccentColorHex,
+            UseSystemAccent = UseSystemAccent,
+            WindowBackdrop = SelectedBackdrop,
+            UiDensity = SelectedDensity,
+            TextSize = SelectedTextSize,
+            BaseFontSize = BaseFontSize,
+            CardMaxWidth = CardMaxWidth,
+            CardCornerRadius = CardCornerRadius,
+            CardPadding = CardPadding,
+            SidebarWidth = SidebarWidth,
+            WindowOpacity = WindowOpacity,
+            CardOpacity = CardOpacity,
+            CardTintStrength = CardTintStrength,
+            EnableAnimations = EnableAnimations,
+            ShowSpeedGraphInInspector = ShowSpeedGraphInInspector
+        });
+
+        _settings.Language = normalized.Language;
+        _settings.Theme = normalized.Theme;
+        _settings.AccentColorHex = normalized.AccentColorHex;
+        _settings.UseSystemAccent = normalized.UseSystemAccent;
+        _settings.WindowBackdrop = normalized.WindowBackdrop;
+        _settings.UiDensity = normalized.UiDensity;
+        _settings.TextSize = normalized.TextSize;
+        _settings.BaseFontSize = normalized.BaseFontSize;
+        _settings.CardMaxWidth = normalized.CardMaxWidth;
+        _settings.CardCornerRadius = normalized.CardCornerRadius;
+        _settings.CardPadding = normalized.CardPadding;
+        _settings.SidebarWidth = normalized.SidebarWidth;
+        _settings.WindowOpacity = normalized.WindowOpacity;
+        _settings.CardOpacity = normalized.CardOpacity;
+        _settings.CardTintStrength = normalized.CardTintStrength;
         _settings.EnableAnimations = EnableAnimations;
         _settings.ShowSpeedGraphInInspector = ShowSpeedGraphInInspector;
 
@@ -424,21 +649,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             item.Label = _localization.Get(item.LabelKey);
         }
-    }
-
-    private static string NormalizeTheme(string? theme)
-    {
-        if (string.Equals(theme, "Light", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Light";
-        }
-
-        if (string.Equals(theme, "System", StringComparison.OrdinalIgnoreCase))
-        {
-            return "System";
-        }
-
-        return "Dark";
     }
 
     public void Dispose()
