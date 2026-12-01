@@ -29,7 +29,9 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
     [
         @"Software\Google\Chrome\NativeMessagingHosts\" + HostName,
         @"Software\Microsoft\Edge\NativeMessagingHosts\" + HostName,
-        @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\" + HostName
+        @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\" + HostName,
+        @"Software\CocCoc\Browser\NativeMessagingHosts\" + HostName,
+        @"Software\Vivaldi\NativeMessagingHosts\" + HostName
     ];
 
     private const string FirefoxRegistryPath = @"Software\Mozilla\NativeMessagingHosts\" + HostName;
@@ -85,7 +87,7 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
         }
 
         var baseDir = AppContext.BaseDirectory;
-        var hostExePath = Path.Combine(baseDir, "JustDownIt.NativeHost.exe");
+        var hostExePath = ResolveNativeHostExePath(baseDir);
         var chromiumManifestPath = Path.Combine(baseDir, $"{HostName}.chromium.json");
         var firefoxManifestPath = Path.Combine(baseDir, $"{HostName}.firefox.json");
 
@@ -107,6 +109,39 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
         }
 
         return registered;
+    }
+
+    private static string ResolveNativeHostExePath(string baseDir)
+    {
+        var adjacent = Path.Combine(baseDir, "JustDownIt.NativeHost.exe");
+        if (File.Exists(adjacent))
+        {
+            return adjacent;
+        }
+
+        var parentConfigDir = Directory.GetParent(baseDir)?.Parent?.Parent?.FullName;
+        if (!string.IsNullOrWhiteSpace(parentConfigDir))
+        {
+            foreach (var config in new[] { "Release", "Debug" })
+            {
+                var devCandidate = Path.GetFullPath(Path.Combine(
+                    parentConfigDir,
+                    "..",
+                    "JustDownIt.NativeHost",
+                    "bin",
+                    config,
+                    "net8.0",
+                    "JustDownIt.NativeHost.exe"));
+                if (File.Exists(devCandidate))
+                {
+                    return devCandidate;
+                }
+            }
+        }
+
+        throw new FileNotFoundException(
+            $"Could not locate JustDownIt.NativeHost.exe alongside {baseDir}. Rebuild the solution cleanly.",
+            adjacent);
     }
 
     public void UninstallAll()

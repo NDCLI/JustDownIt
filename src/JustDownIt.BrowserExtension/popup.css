@@ -99,3 +99,42 @@ body {
 .dl-btn:hover {
   background: #1d4ed8;
 }
+
+.ext-id-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #171c24;
+  border: 1px solid #262e3d;
+  font-size: 11px;
+}
+
+.ext-id-label {
+  color: #9ca3af;
+}
+
+.ext-id-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #93c5fd;
+  font-family: Consolas, monospace;
+}
+
+.copy-btn {
+  border: 1px solid #374151;
+  border-radius: 4px;
+  padding: 2px 7px;
+  background: #1f2937;
+  color: #e5e7eb;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: #374151;
+}

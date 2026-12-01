@@ -1,7 +1,11 @@
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Ipc;
@@ -45,6 +49,7 @@ public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
 public interface INamedPipeIpcServer : IAsyncDisposable
 {
     bool IsRunning { get; }
+    int? ListeningLoopbackPort { get; }
     event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
     event EventHandler<BrowserDownloadInterceptedEventArgs>? DownloadIntercepted;
     void Start();
@@ -54,6 +59,7 @@ public interface INamedPipeIpcServer : IAsyncDisposable
 public sealed class NamedPipeIpcServer : INamedPipeIpcServer
 {
     public const string DefaultPipeName = "JustDownItPipe";
+    public const int DefaultLoopbackPort = 17891;
 
     private static readonly string[] DefaultMonitoredExtensions =
     [
@@ -62,6 +68,7 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
     ];
 
     private readonly string _pipeName;
+    private readonly int? _configuredLoopbackPort;
     private readonly IDownloadEngine _engine;
     private readonly ICategorizationService _categorizer;
     private readonly PortableSettings _settings;
@@ -70,19 +77,26 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
 
     private CancellationTokenSource? _cts;
     private Task? _acceptLoopTask;
+    private TcpListener? _httpListener;
+    private Task? _httpAcceptLoopTask;
 
     public NamedPipeIpcServer(
         IDownloadEngine engine,
         ICategorizationService categorizer,
         PortableSettings settings,
         ILogger<NamedPipeIpcServer> logger,
-        string pipeName = DefaultPipeName)
+        string pipeName = DefaultPipeName,
+        int? loopbackBridgePort = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _categorizer = categorizer ?? throw new ArgumentNullException(nameof(categorizer));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? DefaultPipeName : pipeName;
+        _configuredLoopbackPort = loopbackBridgePort
+            ?? (string.Equals(_pipeName, DefaultPipeName, StringComparison.OrdinalIgnoreCase)
+                ? DefaultLoopbackPort
+                : null);
     }
 
     public event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
@@ -99,6 +113,8 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
         }
     }
 
+    public int? ListeningLoopbackPort { get; private set; }
+
     public void Start()
     {
         lock (_sync)
@@ -111,7 +127,9 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
-            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(ct), CancellationToken.None);
+            var initialPipe = CreateSecuredPipeServer();
+            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(initialPipe, ct), CancellationToken.None);
+            StartLoopbackBridge_NoLock(ct);
         }
     }
 
@@ -119,17 +137,34 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
     {
         CancellationTokenSource? cts;
         Task? loopTask;
+        TcpListener? httpListener;
+        Task? httpLoopTask;
         lock (_sync)
         {
             cts = _cts;
             loopTask = _acceptLoopTask;
+            httpListener = _httpListener;
+            httpLoopTask = _httpAcceptLoopTask;
             _cts = null;
             _acceptLoopTask = null;
+            _httpListener = null;
+            _httpAcceptLoopTask = null;
+            ListeningLoopbackPort = null;
         }
 
         if (cts is not null)
         {
             await cts.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                httpListener?.Stop();
+                httpListener?.Dispose();
+            }
+            catch (Exception)
+            {
+                // Ignore listener cleanup errors on shutdown.
+            }
+
             if (loopTask is not null)
             {
                 try
@@ -142,18 +177,294 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                 }
             }
 
+            if (httpLoopTask is not null)
+            {
+                try
+                {
+                    await httpLoopTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected on shutdown.
+                }
+            }
+
             cts.Dispose();
         }
     }
 
-    private async Task AcceptLoopAsync(CancellationToken ct)
+    private void StartLoopbackBridge_NoLock(CancellationToken ct)
     {
+        if (_configuredLoopbackPort is not { } port || port < 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            ListeningLoopbackPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+            _httpListener = listener;
+            _httpAcceptLoopTask = Task.Run(() => AcceptHttpLoopAsync(listener, ct), CancellationToken.None);
+        }
+        catch (SocketException ex)
+        {
+            ListeningLoopbackPort = null;
+            if (_logger.IsEnabled(LogLevel.Warning))
+            {
+                _logger.LogWarning(ex, "Loopback browser extension bridge on 127.0.0.1:{Port} could not start.", port);
+            }
+        }
+    }
+
+    private async Task AcceptHttpLoopAsync(TcpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient? client = null;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                var accepted = client;
+                client = null;
+                _ = Task.Run(() => HandleHttpClientAsync(accepted, ct), CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                client?.Dispose();
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                client?.Dispose();
+                break;
+            }
+            catch (SocketException)
+            {
+                client?.Dispose();
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task HandleHttpClientAsync(TcpClient client, CancellationToken ct)
+    {
+        using (client)
+        await using (var stream = client.GetStream())
+        {
+            try
+            {
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                readCts.CancelAfter(TimeSpan.FromSeconds(5));
+                var requestToken = readCts.Token;
+
+                var headerBytes = new byte[32_768];
+                var totalRead = 0;
+                var headerEndIndex = -1;
+
+                while (totalRead < headerBytes.Length)
+                {
+                    var n = await stream.ReadAsync(headerBytes.AsMemory(totalRead, headerBytes.Length - totalRead), requestToken)
+                        .ConfigureAwait(false);
+                    if (n == 0)
+                    {
+                        break;
+                    }
+
+                    totalRead += n;
+                    headerEndIndex = FindHeaderTerminator(headerBytes, totalRead);
+                    if (headerEndIndex >= 0)
+                    {
+                        break;
+                    }
+                }
+
+                if (headerEndIndex < 0)
+                {
+                    await WriteHttpResponseAsync(stream, 400, "Bad Request", null, "{\"ok\":false,\"message\":\"Invalid HTTP headers.\"}", requestToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                var headerText = Encoding.ASCII.GetString(headerBytes, 0, headerEndIndex);
+                var lines = headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length == 0)
+                {
+                    return;
+                }
+
+                var requestParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                var method = requestParts.Length > 0 ? requestParts[0] : string.Empty;
+                var path = requestParts.Length > 1 ? requestParts[1] : "/";
+
+                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 1; i < lines.Length; i++)
+                {
+                    var colon = lines[i].IndexOf(':', StringComparison.Ordinal);
+                    if (colon <= 0)
+                    {
+                        continue;
+                    }
+
+                    var key = lines[i][..colon].Trim();
+                    var val = lines[i][(colon + 1)..].Trim();
+                    headers[key] = val;
+                }
+
+                headers.TryGetValue("Origin", out var origin);
+                if (!IsAllowedExtensionOrigin(origin))
+                {
+                    await WriteHttpResponseAsync(stream, 403, "Forbidden", null, "{\"ok\":false,\"message\":\"Untrusted origin.\"}", requestToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                var corsOrigin = string.IsNullOrWhiteSpace(origin) ? "*" : origin;
+
+                if (string.Equals(method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteHttpResponseAsync(stream, 204, "No Content", corsOrigin, string.Empty, requestToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ||
+                    !(string.Equals(path, "/ipc", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(path, "/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    await WriteHttpResponseAsync(stream, 404, "Not Found", corsOrigin, "{\"ok\":false,\"message\":\"Not found.\"}", requestToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                var contentLength = 0;
+                if (headers.TryGetValue("Content-Length", out var lenText))
+                {
+                    _ = int.TryParse(lenText, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength);
+                }
+
+                if (contentLength <= 0 || contentLength > IpcMessageFraming.MaxFrameBytes)
+                {
+                    await WriteHttpResponseAsync(stream, 400, "Bad Request", corsOrigin, "{\"ok\":false,\"message\":\"Invalid Content-Length.\"}", requestToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                var bodyStart = headerEndIndex + 4;
+                var alreadyBuffered = Math.Max(0, totalRead - bodyStart);
+                var bodyBuffer = new byte[contentLength];
+                var copied = Math.Min(alreadyBuffered, contentLength);
+                if (copied > 0)
+                {
+                    Buffer.BlockCopy(headerBytes, bodyStart, bodyBuffer, 0, copied);
+                }
+
+                if (copied < contentLength)
+                {
+                    await stream.ReadExactlyAsync(bodyBuffer.AsMemory(copied, contentLength - copied), requestToken)
+                        .ConfigureAwait(false);
+                }
+
+                var requestJson = Encoding.UTF8.GetString(bodyBuffer);
+                var responseJson = await ProcessMessageAsync(requestJson, ct).ConfigureAwait(false);
+                await WriteHttpResponseAsync(stream, 200, "OK", corsOrigin, responseJson, requestToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException)
+            {
+                // Transient loopback client disconnect.
+            }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug(ex, "Loopback HTTP bridge client error.");
+                }
+            }
+        }
+    }
+
+    private static int FindHeaderTerminator(byte[] buffer, int length)
+    {
+        for (var i = 0; i <= length - 4; i++)
+        {
+            if (buffer[i] == (byte)'\r' &&
+                buffer[i + 1] == (byte)'\n' &&
+                buffer[i + 2] == (byte)'\r' &&
+                buffer[i + 3] == (byte)'\n')
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsAllowedExtensionOrigin(string? origin)
+    {
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return true;
+        }
+
+        return origin.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
+               origin.StartsWith("moz-extension://", StringComparison.OrdinalIgnoreCase) ||
+               origin.StartsWith("edge-extension://", StringComparison.OrdinalIgnoreCase) ||
+               origin.StartsWith("extension://", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task WriteHttpResponseAsync(
+        Stream stream,
+        int statusCode,
+        string reasonPhrase,
+        string? corsOrigin,
+        string jsonBody,
+        CancellationToken ct)
+    {
+        var bodyBytes = string.IsNullOrEmpty(jsonBody) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(jsonBody);
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"HTTP/1.1 {statusCode} {reasonPhrase}\r\n");
+        if (!string.IsNullOrWhiteSpace(corsOrigin))
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"Access-Control-Allow-Origin: {corsOrigin}\r\n");
+            sb.Append("Access-Control-Allow-Methods: POST, OPTIONS\r\n");
+            sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
+        }
+
+        if (bodyBytes.Length > 0)
+        {
+            sb.Append("Content-Type: application/json; charset=utf-8\r\n");
+        }
+
+        sb.Append(CultureInfo.InvariantCulture, $"Content-Length: {bodyBytes.Length}\r\n");
+        sb.Append("Connection: close\r\n\r\n");
+
+        var headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
+        await stream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
+        if (bodyBytes.Length > 0)
+        {
+            await stream.WriteAsync(bodyBytes, ct).ConfigureAwait(false);
+        }
+
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task AcceptLoopAsync(NamedPipeServerStream? initialPipe, CancellationToken ct)
+    {
+        var nextPipe = initialPipe;
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream? server = null;
             try
             {
-                server = CreateSecuredPipeServer();
+                server = nextPipe ?? CreateSecuredPipeServer();
+                nextPipe = null;
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
                 var connectedPipe = server;

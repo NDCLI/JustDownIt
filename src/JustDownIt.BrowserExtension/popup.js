@@ -3,10 +3,35 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.getElementById("intercept-toggle");
   const list = document.getElementById("streams-list");
   const empty = document.getElementById("empty-streams");
+  const extIdEl = document.getElementById("extension-id");
+  const copyBtn = document.getElementById("copy-ext-id");
+
+  if (copyBtn && extIdEl) {
+    copyBtn.addEventListener("click", async () => {
+      const value = extIdEl.textContent || "";
+      if (!value || value === "...") {
+        return;
+      }
+
+      try {
+        await navigator.clipboard.writeText(value);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1200);
+      } catch {
+        // Ignore clipboard errors in restricted frames.
+      }
+    });
+  }
 
   chrome.runtime.sendMessage({ action: "GET_STATE" }, (state) => {
     if (!state) {
       return;
+    }
+
+    if (extIdEl && state.extensionId) {
+      extIdEl.textContent = state.extensionId;
     }
 
     if (state.desktopConnected) {

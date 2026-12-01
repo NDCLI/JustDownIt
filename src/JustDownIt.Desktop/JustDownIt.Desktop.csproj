@@ -34,7 +34,18 @@
     <ProjectReference Include="..\JustDownIt.Core\JustDownIt.Core.csproj" />
     <ProjectReference Include="..\JustDownIt.Data\JustDownIt.Data.csproj" />
     <ProjectReference Include="..\JustDownIt.WebApi\JustDownIt.WebApi.csproj" />
+    <ProjectReference Include="..\JustDownIt.NativeHost\JustDownIt.NativeHost.csproj"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyNativeHostBinaries" AfterTargets="Build">
+    <ItemGroup>
+      <NativeHostFiles Include="..\JustDownIt.NativeHost\bin\$(Configuration)\net8.0\JustDownIt.NativeHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NativeHostFiles)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="JustDownIt.Tests" />

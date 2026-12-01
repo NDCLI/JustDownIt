@@ -389,16 +389,23 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         var readBuffer = ArrayPool<byte>.Shared.Rent(NetworkReadBufferSize);
         var stallTimeout = TimeSpan.FromSeconds(context.ReadTimeoutSeconds);
+        var rearmIntervalMs = Math.Clamp((long)(stallTimeout.TotalMilliseconds / 4.0), 200L, 1_500L);
+        var nextRearmTick = 0L;
         using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         try
         {
             while (true)
             {
-                readCts.CancelAfter(stallTimeout);
+                var nowTick = Environment.TickCount64;
+                if (nowTick >= nextRearmTick)
+                {
+                    readCts.CancelAfter(stallTimeout);
+                    nextRearmTick = nowTick + rearmIntervalMs;
+                }
+
                 var read = await networkStream.ReadAsync(readBuffer.AsMemory(0, NetworkReadBufferSize), readCts.Token)
                     .ConfigureAwait(false);
-                readCts.CancelAfter(Timeout.InfiniteTimeSpan);
 
                 if (read <= 0)
                 {
@@ -427,6 +434,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 }
             }
 
+            readCts.CancelAfter(Timeout.InfiniteTimeSpan);
             await bufferedWriter.FlushAsync(ct).ConfigureAwait(false);
 
             if (context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var committed, out var expectedEnd) &&

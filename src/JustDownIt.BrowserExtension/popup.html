@@ -14,9 +14,15 @@
 
     <label class="toggle-row">
       <input type="checkbox" id="intercept-toggle" checked />
-      <span>Intercept browser downloads (&gt; 5 MB)</span>
+      <span>Intercept browser downloads</span>
     </label>
     <p class="hint">Hold <strong>Alt</strong> or <strong>Ctrl</strong> while clicking to bypass.</p>
+
+    <div class="ext-id-row">
+      <span class="ext-id-label">ID:</span>
+      <code id="extension-id" class="ext-id-value">...</code>
+      <button id="copy-ext-id" class="copy-btn" type="button">Copy</button>
+    </div>
 
     <section class="streams-section">
       <h2>Detected Media Streams</h2>

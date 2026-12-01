@@ -204,7 +204,8 @@ public sealed class EndToEndPostProcessingAndTorrentBridgeTests : IAsyncLifetime
             new StubNotificationService(),
             miniVm,
             action => action(),
-            stubTorrent);
+            stubTorrent,
+            localizationService: new StubEnglishLocalization());
 
         await mainVm.LoadAsync();
 
@@ -374,5 +375,18 @@ public sealed class EndToEndPostProcessingAndTorrentBridgeTests : IAsyncLifetime
     {
         public void ShowDownloadCompleted(string filename, string finalPath) { }
         public void ShowDownloadFailed(string filename, string errorMessage) { }
+    }
+
+    private sealed class StubEnglishLocalization : JustDownIt.Desktop.Localization.ILocalizationService
+    {
+        public string CurrentLanguageCode => "en";
+        public string EffectiveLanguage => "en";
+        public System.Globalization.CultureInfo Culture => System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged { add { } remove { } }
+        public event EventHandler? LanguageChanged { add { } remove { } }
+        public string this[string key] => Get(key);
+        public string Get(string key) => JustDownIt.Desktop.Localization.LocalizationManager.EnglishStrings.TryGetValue(key, out var val) ? val : key;
+        public string Format(string key, params object[] args) => string.Format(Culture, Get(key), args);
+        public void SetLanguage(string? languageCode) { }
     }
 }

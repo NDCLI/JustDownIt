@@ -373,10 +373,10 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
         {
             try
             {
-                LocalizationManager.Instance.SetLanguage("vi");
+                var trayLoc = new IsolatedTrayLocalization();
 
                 // 1. Exercise real Win32 HwndSource + Shell_NotifyIconW safely (works even when Shell_TrayWnd is absent in headless sandbox).
-                using (var realTray = new TrayIconService(NullLogger<TrayIconService>.Instance, LocalizationManager.Instance))
+                using (var realTray = new TrayIconService(NullLogger<TrayIconService>.Instance, trayLoc))
                 {
                     realTray.Initialize();
                     realTray.UpdateTooltip("JustDownIt — 1 · 1.5 MB/s");
@@ -385,7 +385,7 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
                 // 2. Verify full NIM_ADD -> NIM_MODIFY -> Menu -> NIM_DELETE lifecycle & struct cbSize deterministically.
                 using var tray = new TrayIconService(
                     NullLogger<TrayIconService>.Instance,
-                    LocalizationManager.Instance,
+                    trayLoc,
                     (msg, hwnd, cbSize) =>
                     {
                         recordedMessages.Add(msg);
@@ -396,7 +396,7 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
                 tray.Initialize();
                 registeredAfterInit = tray.IsRegistered;
                 tray.UpdateTooltip("JustDownIt — 2 · 4.2 MB/s");
-                LocalizationManager.Instance.SetLanguage("en");
+                trayLoc.SetLanguage("en");
 
                 var menu = tray.BuildContextMenu();
                 itemCount = menu.Items.Count;
@@ -485,5 +485,30 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
         public void RequestExitApplication() => ExitRequested = true;
         public void OpenFile(string filePath) { }
         public void OpenContainingFolder(string filePath) { }
+    }
+
+    private sealed class IsolatedTrayLocalization : ILocalizationService
+    {
+        public string CurrentLanguageCode { get; private set; } = "vi";
+        public string EffectiveLanguage => CurrentLanguageCode;
+        public CultureInfo Culture => CultureInfo.GetCultureInfo(EffectiveLanguage == "vi" ? "vi-VN" : "en-US");
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged { add { } remove { } }
+        public event EventHandler? LanguageChanged;
+        public string this[string key] => Get(key);
+        public string Get(string key)
+        {
+            var dict = EffectiveLanguage == "vi" ? LocalizationManager.VietnameseStrings : LocalizationManager.EnglishStrings;
+            return dict.TryGetValue(key, out var val) ? val : key;
+        }
+        public string Format(string key, params object[] args) => string.Format(Culture, Get(key), args);
+        public void SetLanguage(string? languageCode)
+        {
+            var next = string.Equals(languageCode, "vi", StringComparison.OrdinalIgnoreCase) ? "vi" : "en";
+            if (!string.Equals(CurrentLanguageCode, next, StringComparison.Ordinal))
+            {
+                CurrentLanguageCode = next;
+                LanguageChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 const NATIVE_HOST_NAME = "com.justdownit.nativehost";
+const LOCAL_BRIDGE_URL = "http://127.0.0.1:17891/ipc";
 const DEFAULT_MIN_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const DEFAULT_EXTENSIONS = [
   ".zip", ".rar", ".7z", ".tar", ".gz", ".iso", ".exe", ".msi",
@@ -11,34 +12,97 @@ let config = {
   monitoredExtensions: DEFAULT_EXTENSIONS
 };
 
+let configLoaded = false;
 let bypassUntilMs = 0;
 let desktopConnected = false;
+let lastTransport = "offline";
 const tabStreams = new Map(); // tabId -> Map<streamUrl, { url, type, mime, pageUrl, title }>
+
+async function ensureConfigLoaded() {
+  if (configLoaded) {
+    return;
+  }
+
+  try {
+    const stored = await chrome.storage.local.get("jdiConfig");
+    if (stored && stored.jdiConfig) {
+      config.interceptEnabled = stored.jdiConfig.interceptEnabled ?? true;
+      config.minFileSizeBytes = stored.jdiConfig.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
+      if (Array.isArray(stored.jdiConfig.monitoredExtensions)) {
+        config.monitoredExtensions = stored.jdiConfig.monitoredExtensions;
+      }
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+
+  configLoaded = true;
+}
+
+async function sendViaLocalBridge(payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const res = await fetch(LOCAL_BRIDGE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      return null;
+    }
+
+    const data = await res.json();
+    desktopConnected = true;
+    lastTransport = "local-bridge";
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function sendNative(payload) {
   return new Promise((resolve) => {
     try {
       chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
         if (chrome.runtime.lastError || !response || response.type === "error") {
-          desktopConnected = false;
           resolve(response || { type: "error", message: chrome.runtime.lastError?.message || "Unavailable" });
           return;
         }
 
         desktopConnected = true;
+        lastTransport = "native-host";
         resolve(response);
       });
     } catch (err) {
-      desktopConnected = false;
       resolve({ type: "error", message: String(err) });
     }
   });
 }
 
+async function sendToDesktop(payload) {
+  const bridgeRes = await sendViaLocalBridge(payload);
+  if (bridgeRes && bridgeRes.type !== "error") {
+    return bridgeRes;
+  }
+
+  const nativeRes = await sendNative(payload);
+  if (nativeRes && nativeRes.type !== "error") {
+    return nativeRes;
+  }
+
+  desktopConnected = false;
+  lastTransport = "offline";
+  return nativeRes || { type: "error", message: "Desktop Offline" };
+}
+
 async function syncConfigWithDesktop() {
-  const res = await sendNative({ type: "get_config", requestId: crypto.randomUUID() });
+  await ensureConfigLoaded();
+  const res = await sendToDesktop({ type: "get_config", requestId: crypto.randomUUID() });
   if (res && res.type === "config_sync") {
-    config.interceptEnabled = res.interceptEnabled ?? true;
     config.minFileSizeBytes = res.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
     config.monitoredExtensions = Array.isArray(res.monitoredExtensions)
       ? res.monitoredExtensions
@@ -107,16 +171,16 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.downloads.onCreated.addListener(async (downloadItem) => {
+  await ensureConfigLoaded();
   if (!shouldInterceptDownload(downloadItem)) {
     return;
   }
 
   const targetUrl = downloadItem.finalUrl || downloadItem.url;
   try {
-    await chrome.downloads.cancel(downloadItem.id);
-    await chrome.downloads.erase({ id: downloadItem.id });
+    await chrome.downloads.pause(downloadItem.id);
   } catch {
-    // Ignore if already completed/canceled.
+    // Ignore if pause not applicable.
   }
 
   const reportedSize = typeof downloadItem.fileSize === "number" && downloadItem.fileSize > 0
@@ -126,7 +190,7 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
       : -1);
 
   const cookies = await getCookieHeaderForUrl(targetUrl);
-  await sendNative({
+  const ack = await sendToDesktop({
     type: "add_download",
     requestId: crypto.randomUUID(),
     url: targetUrl,
@@ -137,6 +201,22 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     mimeType: downloadItem.mime || "",
     fileSize: reportedSize
   });
+
+  if (ack && ack.ok) {
+    try {
+      await chrome.downloads.cancel(downloadItem.id);
+      await chrome.downloads.erase({ id: downloadItem.id });
+    } catch {
+      // Ignore cleanup failure.
+    }
+  } else {
+    // Desktop is unreachable or declined — resume browser's native download so user never loses the file.
+    try {
+      await chrome.downloads.resume(downloadItem.id);
+    } catch {
+      // Ignore if resume not supported.
+    }
+  }
 });
 
 function detectStreamType(url, contentType) {
@@ -216,13 +296,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === "GET_STATE") {
     (async () => {
-      const ping = await sendNative({ type: "ping", requestId: crypto.randomUUID() });
+      await ensureConfigLoaded();
+      const ping = await sendToDesktop({ type: "ping", requestId: crypto.randomUUID() });
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const streams = activeTab && tabStreams.has(activeTab.id)
         ? Array.from(tabStreams.get(activeTab.id).values())
         : [];
       sendResponse({
         desktopConnected: ping?.type === "pong",
+        transport: ping?.type === "pong" ? lastTransport : "offline",
+        extensionId: chrome.runtime?.id || "",
         interceptEnabled: config.interceptEnabled,
         streams
       });
@@ -240,7 +323,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === "DOWNLOAD_STREAM") {
     (async () => {
       const cookies = await getCookieHeaderForUrl(msg.url);
-      const ack = await sendNative({
+      const ack = await sendToDesktop({
         type: "add_download",
         requestId: crypto.randomUUID(),
         url: msg.url,

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -81,7 +82,7 @@ public sealed class FeatureUpgradesTests : IDisposable
             [new FakeProbeHandler(100L * 1024 * 1024, "ubuntu-24.04.iso")],
             new FakeCategorizer(_tempDir),
             settings,
-            LocalizationManager.Instance);
+            new FakeLocalization());
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -166,6 +167,68 @@ public sealed class FeatureUpgradesTests : IDisposable
         Assert.Equal(10_485_760, intercepted.ReportedFileSize);
         Assert.Equal("auth=xyz", intercepted.Cookies);
         Assert.Empty(engine.EnqueuedRequests);
+    }
+
+    [Fact]
+    public async Task NamedPipeIpcServer_LoopbackBridge_AllowsExtensionOrigin_AndBlocksUntrustedOrigin()
+    {
+        var engine = new FakeEngine();
+        var settings = new PortableSettings
+        {
+            DefaultDownloadDirectory = _tempDir,
+            PromptOnBrowserDownload = true
+        };
+
+        await using var server = new NamedPipeIpcServer(
+            engine,
+            new FakeCategorizer(_tempDir),
+            settings,
+            NullLogger<NamedPipeIpcServer>.Instance,
+            "JustDownIt_TestPipe_" + Guid.NewGuid().ToString("N"),
+            loopbackBridgePort: 0);
+
+        BrowserDownloadInterceptedEventArgs? intercepted = null;
+        server.DownloadIntercepted += (_, e) => intercepted = e;
+
+        server.Start();
+        Assert.NotNull(server.ListeningLoopbackPort);
+        var endpoint = new Uri($"http://127.0.0.1:{server.ListeningLoopbackPort!.Value}/ipc", UriKind.Absolute);
+
+        using var http = new HttpClient();
+
+        using (var badReq = new HttpRequestMessage(HttpMethod.Post, endpoint))
+        {
+            badReq.Headers.TryAddWithoutValidation("Origin", "https://evil.example");
+            badReq.Content = new StringContent("""{"type":"ping","requestId":"1"}""", Encoding.UTF8, "application/json");
+            using var badResp = await http.SendAsync(badReq);
+            Assert.Equal(HttpStatusCode.Forbidden, badResp.StatusCode);
+        }
+
+        using (var pingReq = new HttpRequestMessage(HttpMethod.Post, endpoint))
+        {
+            pingReq.Headers.TryAddWithoutValidation("Origin", "chrome-extension://abcdefghijklmnop");
+            pingReq.Content = new StringContent("""{"type":"ping","requestId":"p1"}""", Encoding.UTF8, "application/json");
+            using var pingResp = await http.SendAsync(pingReq);
+            Assert.Equal(HttpStatusCode.OK, pingResp.StatusCode);
+            var pingJson = await pingResp.Content.ReadAsStringAsync();
+            Assert.Contains("pong", pingJson, StringComparison.OrdinalIgnoreCase);
+        }
+
+        using (var dlReq = new HttpRequestMessage(HttpMethod.Post, endpoint))
+        {
+            dlReq.Headers.TryAddWithoutValidation("Origin", "chrome-extension://abcdefghijklmnop");
+            dlReq.Content = new StringContent(
+                """{"type":"add_download","requestId":"d1","url":"https://cdn.example.org/release.zip","filename":"release.zip"}""",
+                Encoding.UTF8,
+                "application/json");
+            using var dlResp = await http.SendAsync(dlReq);
+            Assert.Equal(HttpStatusCode.OK, dlResp.StatusCode);
+            var dlJson = await dlResp.Content.ReadAsStringAsync();
+            Assert.Contains("Prompting", dlJson, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.NotNull(intercepted);
+        Assert.Equal("release.zip", intercepted!.Filename);
     }
 
     [Fact]
@@ -372,7 +435,7 @@ public sealed class FeatureUpgradesTests : IDisposable
             themeManager,
             new FakeStartup(),
             clipboard,
-            localizationService: LocalizationManager.Instance,
+            localizationService: new FakeLocalization(),
             windowNavigator: nav,
             ecoPowerService: eco);
 
@@ -414,7 +477,7 @@ public sealed class FeatureUpgradesTests : IDisposable
             new FakeNotifications(),
             new MiniWidgetViewModel(engine, nav),
             uiDispatcher: static a => a(),
-            localizationService: LocalizationManager.Instance);
+            localizationService: new FakeLocalization());
 
         vm.AllDownloads.Add(new DownloadRowViewModel(new DownloadItem
         {
@@ -655,5 +718,18 @@ public sealed class FeatureUpgradesTests : IDisposable
     {
         public void ShowDownloadCompleted(string filename, string finalPath) { }
         public void ShowDownloadFailed(string filename, string errorMessage) { }
+    }
+
+    private sealed class FakeLocalization : ILocalizationService
+    {
+        public string CurrentLanguageCode { get; private set; } = "en";
+        public string EffectiveLanguage => "en";
+        public CultureInfo Culture => CultureInfo.GetCultureInfo("en-US");
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged { add { } remove { } }
+        public event EventHandler? LanguageChanged { add { } remove { } }
+        public string this[string key] => Get(key);
+        public string Get(string key) => LocalizationManager.EnglishStrings.TryGetValue(key, out var val) ? val : key;
+        public string Format(string key, params object[] args) => string.Format(Culture, Get(key), args);
+        public void SetLanguage(string? languageCode) => CurrentLanguageCode = string.IsNullOrWhiteSpace(languageCode) ? "en" : languageCode;
     }
 }
