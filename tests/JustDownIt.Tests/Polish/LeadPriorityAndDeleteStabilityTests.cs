@@ -75,29 +75,32 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
     {
         var budget = new HttpProtocolHandler.WorkerConcurrencyBudget();
 
-        // Starts gently at 2 connections (prevents 48-socket flood on Fshare / strict hosts).
-        Assert.Equal(2, budget.GetEffectiveLimit(48));
+        // Starts gently at 1 connection (guarantees zero race on Fshare Free limit_conn=1).
+        Assert.Equal(1, budget.GetEffectiveLimit(48));
 
-        // Healthy responses double the slow-start window rapidly (2 -> 4 -> 8 -> 16 -> 32 -> 48).
+        // Healthy responses double the slow-start window rapidly (1 -> 2 -> 4 -> 8 -> 16 -> 32 -> 48).
         long t = 1_000;
         budget.BeginHealthyStream(t);
+        Assert.Equal(2, budget.GetEffectiveLimit(48));
+
+        t += 50;
         budget.BeginHealthyStream(t);
         Assert.Equal(4, budget.GetEffectiveLimit(48));
 
-        t += 250;
+        t += 50;
         budget.BeginHealthyStream(t);
         budget.BeginHealthyStream(t);
         Assert.Equal(8, budget.GetEffectiveLimit(48));
 
-        t += 250;
+        t += 50;
         for (var i = 0; i < 4; i++) budget.BeginHealthyStream(t);
         Assert.Equal(16, budget.GetEffectiveLimit(48));
 
-        t += 250;
+        t += 50;
         for (var i = 0; i < 8; i++) budget.BeginHealthyStream(t);
         Assert.Equal(32, budget.GetEffectiveLimit(48));
 
-        t += 250;
+        t += 50;
         for (var i = 0; i < 16; i++) budget.BeginHealthyStream(t);
         Assert.Equal(48, budget.GetEffectiveLimit(48));
 
@@ -122,11 +125,12 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
     }
 
     [Theory]
-    [InlineData(503)] // Nginx limit_conn (Fshare standard)
-    [InlineData(403)] // Strict anti-leech WAF rejecting excess parallel sockets
-    public async Task HttpProtocolHandler_FshareStrictLimitConnServer_AutoCapsAndCompletesWithoutFailing(int rejectionStatusCode)
+    [InlineData(1, 503)] // Fshare Free exact scenario: strict limit_conn = 1 returning 503
+    [InlineData(2, 503)] // Nginx limit_conn = 2 returning 503
+    [InlineData(2, 403)] // Strict anti-leech WAF rejecting excess parallel sockets with 403
+    public async Task HttpProtocolHandler_FshareStrictLimitConnServer_AutoCapsAndCompletesWithoutFailing(int maxConnAllowed, int rejectionStatusCode)
     {
-        // Spin up a real local TCP HTTP/1.1 server enforcing strict limit_conn = 2 (just like Fshare).
+        // Spin up a real local TCP HTTP/1.1 server enforcing strict limit_conn (1 or 2, just like Fshare).
         var payload = new byte[2 * 1024 * 1024]; // 2 MB
         RandomNumberGenerator.Fill(payload);
         var expectedHash = Convert.ToHexString(SHA256.HashData(payload));
@@ -205,7 +209,7 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
                         var currentActive = Interlocked.Increment(ref activeStreams);
                         try
                         {
-                            if (currentActive > 2)
+                            if (currentActive > maxConnAllowed)
                             {
                                 Interlocked.Increment(ref rejectionCount);
                                 var rejectResp = $"HTTP/1.1 {rejectionStatusCode} Limit Exceeded\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -242,13 +246,13 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
 
         try
         {
-            var outFile = Path.Combine(_tempDir, $"fshare_{rejectionStatusCode}.bin");
+            var outFile = Path.Combine(_tempDir, $"fshare_c{maxConnAllowed}_{rejectionStatusCode}.bin");
             var item = new DownloadItem
             {
-                Id = $"dl-fshare-{rejectionStatusCode}",
+                Id = $"dl-fshare-c{maxConnAllowed}-{rejectionStatusCode}",
                 Url = $"http://127.0.0.1:{port}/dl/test.zip",
                 OriginalUrl = $"http://127.0.0.1:{port}/dl/test.zip",
-                Filename = $"fshare_{rejectionStatusCode}.bin",
+                Filename = $"fshare_c{maxConnAllowed}_{rejectionStatusCode}.bin",
                 SaveDirectory = _tempDir,
                 FinalPath = outFile,
                 TempPath = outFile + ".jdi.part",

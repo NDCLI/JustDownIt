@@ -56,7 +56,14 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             using var headResponse = await SendWithHttp3FallbackAsync(
                 client,
-                () => CreateRequest(HttpMethod.Head, uri, request.Headers, request.Cookies, request.Auth),
+                () =>
+                {
+                    var req = CreateRequest(HttpMethod.Head, uri, request.Headers, request.Cookies, request.Auth);
+                    // Close probe connection immediately so strict limit_conn=1 hosts (e.g. Fshare)
+                    // do not count the idle HEAD socket against the download connection quota.
+                    req.Headers.ConnectionClose = true;
+                    return req;
+                },
                 HttpCompletionOption.ResponseHeadersRead,
                 ct).ConfigureAwait(false);
 
@@ -507,7 +514,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
 
             var effectiveLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
-            if (workerId >= effectiveLimit)
+            if (workerBudget.ActiveHealthyWorkers >= effectiveLimit && workerId >= effectiveLimit)
             {
                 return;
             }
@@ -544,7 +551,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             ct.ThrowIfCancellationRequested();
 
             var currentLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
-            if (workerId > 0 && workerId >= currentLimit)
+            if (workerBudget.ActiveHealthyWorkers >= currentLimit)
             {
                 context.Coordinator.ReleaseToPending(lease.ChunkIndex);
                 return false;
@@ -570,10 +577,9 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             catch (NonRetryableHttpException ex)
             {
                 // Strict file hosts (e.g., Fshare / Nginx limit_conn / anti-leech WAF) often return HTTP 403
-                // ONLY on excess parallel sockets while workers #0..k are downloading fine. Never kill the whole download!
-                if (workerId > 0 &&
-                    ex.StatusCode == HttpStatusCode.Forbidden &&
-                    workerBudget.HasProvenHealthyTraffic)
+                // ONLY on excess parallel sockets while another worker is actively streaming fine. Never kill the download!
+                if (ex.StatusCode == HttpStatusCode.Forbidden &&
+                    workerBudget.ActiveHealthyWorkers > 0)
                 {
                     await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, $"HTTP {(int)ex.StatusCode}")
                         .ConfigureAwait(false);
@@ -586,37 +592,41 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     .ConfigureAwait(false);
                 throw;
             }
-            catch (RetryableHttpException ex) when (workerId > 0 && (workerBudget.HasProvenHealthyTraffic || attempt >= 1))
+            catch (RetryableHttpException ex) when (workerBudget.ActiveHealthyWorkers > 0 || (workerId > 0 && (workerBudget.HasProvenHealthyTraffic || attempt >= 1)))
             {
-                // Host rejected excess connection (503 / 429 / 509 / 502 / 504): lock host concurrency ceiling
-                // and yield cleanly so healthy connections finish uninterrupted at peak sustainable speed.
+                // ANY worker (including worker #0 if worker #1 won the race on a limit_conn=1 host like Fshare!)
+                // must yield cleanly when another worker is actively streaming, locking the host cap without failing.
                 await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, $"HTTP {(int)ex.StatusCode}")
                     .ConfigureAwait(false);
                 return false;
             }
-            catch (RetryableHttpException ex) when (attempt < context.MaxRetries)
+            catch (RetryableHttpException ex) when (attempt < (workerBudget.IsHostCapped ? context.MaxRetries + 3 : context.MaxRetries))
             {
                 attempt++;
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+                if (workerBudget.ActiveHealthyWorkers > 0)
+                {
+                    await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, $"HTTP {(int)ex.StatusCode}")
+                        .ConfigureAwait(false);
+                    return false;
+                }
+
                 workerBudget.ScaleDownOnRateLimit(desiredWorkerProvider());
 
                 var delayMs = ex.RetryAfter is { } retryAfter
                     ? Math.Clamp((int)retryAfter.TotalMilliseconds, 500, 60_000)
-                    : ComputeBackoffDelayMs(context.BaseRetryDelayMs, attempt);
+                    : Math.Max(workerBudget.IsHostCapped ? 1500 : 0, ComputeBackoffDelayMs(context.BaseRetryDelayMs, attempt));
 
                 await context.LogAsync(
                     "Warning",
-                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; concurrency capped at {workerBudget.RateLimitCeiling}, retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
+                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; concurrency capped at {workerBudget.RateLimitCeiling}, retrying in {delayMs} ms (attempt {attempt}/{(workerBudget.IsHostCapped ? context.MaxRetries + 3 : context.MaxRetries)}).")
                     .ConfigureAwait(false);
 
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (workerId > 0 &&
-                                       attempt >= 1 &&
-                                       workerBudget.ActiveHealthyWorkers > 0 &&
-                                       IsConnectionRejectionError(ex))
+            catch (Exception ex) when (workerBudget.ActiveHealthyWorkers > 0 && IsConnectionRejectionError(ex))
             {
-                // Host dropped/reset excess parallel socket while primary connections are actively streaming.
+                // Host dropped/reset excess parallel socket while another connection is actively streaming.
                 await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, ex.GetType().Name)
                     .ConfigureAwait(false);
                 return false;
@@ -650,7 +660,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
             catch (Exception ex)
             {
-                if (workerId > 0 && workerBudget.ActiveHealthyWorkers > 0)
+                if (workerBudget.ActiveHealthyWorkers > 0)
                 {
                     await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, ex.GetType().Name)
                         .ConfigureAwait(false);
@@ -1559,10 +1569,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
             else
             {
-                // True ACK-paced slow-start: begin with 2 connections so strict limit_conn hosts (Fshare, 1fichier, etc.)
-                // are never flooded with 48 simultaneous sockets, while fast CDNs double on every verified RTT wave (2->4->8->16->32->48).
+                // True ACK-paced slow-start from 1 connection: guarantees worker #0 always wins the first slot
+                // on strict limit_conn=1 hosts (Fshare Free) without racing, while fast CDNs double on every
+                // verified RTT wave (1->2->4->8->16->32->48 in ~180ms).
                 _rateLimitCeiling = 48;
-                _rampWindow = 2;
+                _rampWindow = 1;
                 _isHostCapped = 0;
             }
         }
