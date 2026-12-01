@@ -126,6 +126,8 @@ public sealed class DesktopViewModelTests : IDisposable
         public void ShowTaskDetailsWindow(string downloadId) { }
         public void SetMiniWidgetVisible(bool visible) { }
         public void SetDropZoneVisible(bool visible) { }
+        public void CloseAuxiliaryWindows() { }
+        public void RequestExitApplication() { }
         public void OpenFile(string filePath) { }
         public void OpenContainingFolder(string filePath) { }
     }

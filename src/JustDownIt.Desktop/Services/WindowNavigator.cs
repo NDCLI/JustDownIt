@@ -177,6 +177,33 @@ public sealed class WindowNavigator : IWindowNavigator
         }
     }
 
+    public void CloseAuxiliaryWindows()
+    {
+        if (_miniWidgetWindow is not null)
+        {
+            _miniWidgetWindow.Close();
+            _miniWidgetWindow = null;
+        }
+
+        if (_dropZoneWindow is not null)
+        {
+            _dropZoneWindow.Close();
+            _dropZoneWindow = null;
+        }
+    }
+
+    public void RequestExitApplication()
+    {
+        if (Application.Current is App app)
+        {
+            app.ShutdownApplication();
+            return;
+        }
+
+        CloseAuxiliaryWindows();
+        Application.Current?.Shutdown();
+    }
+
     public void OpenFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))

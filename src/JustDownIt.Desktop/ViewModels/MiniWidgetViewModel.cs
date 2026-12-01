@@ -129,4 +129,18 @@ public sealed partial class MiniWidgetViewModel : ObservableObject
         IsFlyoutOpen = false;
         _navigator.ShowMainWindow();
     }
+
+    [RelayCommand]
+    private void HideToTray()
+    {
+        IsFlyoutOpen = false;
+        _navigator.SetMiniWidgetVisible(false);
+    }
+
+    [RelayCommand]
+    private void ExitApplication()
+    {
+        IsFlyoutOpen = false;
+        _navigator.RequestExitApplication();
+    }
 }

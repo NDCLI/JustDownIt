@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.ViewModels;
@@ -83,6 +85,16 @@ public partial class TaskbarMiniWidgetWindow : Window
 
     private void OnWidgetClicked(object sender, MouseButtonEventArgs e)
     {
+        for (DependencyObject? current = e.OriginalSource as DependencyObject;
+             current is not null;
+             current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is ButtonBase)
+            {
+                return;
+            }
+        }
+
         _viewModel.ToggleFlyoutCommand.Execute(null);
     }
 }

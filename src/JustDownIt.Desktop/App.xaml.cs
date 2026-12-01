@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Windows;
-using System.Windows.Controls;
 using JustDownIt.Core;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
@@ -14,14 +13,13 @@ using JustDownIt.WebApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
-using Wpf.Ui.Tray.Controls;
 
 namespace JustDownIt.Desktop;
 
 public partial class App : Application, IDisposable
 {
     private ServiceProvider? _serviceProvider;
-    private NotifyIcon? _trayIcon;
+    private ITrayIconService? _trayIconService;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -63,6 +61,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<INotificationService, ToastNotificationService>();
         services.AddSingleton<IStartupRegistryService, StartupRegistryService>();
+        services.AddSingleton<ITrayIconService, TrayIconService>();
         services.AddSingleton<IWindowNavigator, WindowNavigator>();
 
         // ViewModels
@@ -108,6 +107,8 @@ public partial class App : Application, IDisposable
         var queueManager = _serviceProvider.GetRequiredService<IQueueManager>();
         var scheduler = _serviceProvider.GetRequiredService<ISchedulerService>();
         var ipcServer = _serviceProvider.GetRequiredService<INamedPipeIpcServer>();
+        var trayIcon = _serviceProvider.GetRequiredService<ITrayIconService>();
+        _trayIconService = trayIcon;
 
         queueManager.QueueCompleted += (_, args) =>
         {
@@ -127,7 +128,7 @@ public partial class App : Application, IDisposable
             clipboard.Start();
         }
 
-        SetupSystemTray(navigator, mainVm, localization);
+        SetupSystemTray(trayIcon, navigator, mainVm, engine);
 
         if (settings.EnableMiniWidget)
         {
@@ -150,107 +151,57 @@ public partial class App : Application, IDisposable
         }
     }
 
-    private void SetupSystemTray(IWindowNavigator navigator, MainViewModel mainVm, ILocalizationService localization)
+    private void SetupSystemTray(
+        ITrayIconService trayIcon,
+        IWindowNavigator navigator,
+        MainViewModel mainVm,
+        IDownloadEngine engine)
     {
-        var menu = new ContextMenu();
+        trayIcon.OpenRequested += (_, _) => navigator.ShowMainWindow();
+        trayIcon.AddDownloadRequested += (_, _) => navigator.ShowAddDownloadDialog();
+        trayIcon.PauseAllRequested += (_, _) => mainVm.StopAllCommand.Execute(null);
+        trayIcon.ToggleMiniWidgetRequested += (_, _) => mainVm.ToggleMiniWidgetCommand.Execute(null);
+        trayIcon.ToggleDropZoneRequested += (_, _) => mainVm.ToggleDropZoneCommand.Execute(null);
+        trayIcon.ExitRequested += (_, _) => ShutdownApplication();
+        trayIcon.Initialize();
 
-        var openItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_Open") };
-        openItem.Click += (_, _) => navigator.ShowMainWindow();
-
-        var addItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_AddDownload") };
-        addItem.Click += (_, _) => navigator.ShowAddDownloadDialog();
-
-        var pauseAllItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_PauseAll") };
-        pauseAllItem.Click += (_, _) => mainVm.StopAllCommand.Execute(null);
-
-        var widgetItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_ToggleWidget") };
-        widgetItem.Click += (_, _) => mainVm.ToggleMiniWidgetCommand.Execute(null);
-
-        var dropZoneItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_ToggleDropZone") };
-        dropZoneItem.Click += (_, _) => mainVm.ToggleDropZoneCommand.Execute(null);
-
-        var exitItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_Exit") };
-        exitItem.Click += (_, _) => ShutdownApplication();
-
-        localization.LanguageChanged += (_, _) =>
+        engine.SnapshotUpdated += (_, snap) =>
         {
-            Dispatcher.InvokeAsync(() =>
-            {
-                openItem.Header = localization.Get("Tray_Open");
-                addItem.Header = localization.Get("Tray_AddDownload");
-                pauseAllItem.Header = localization.Get("Tray_PauseAll");
-                widgetItem.Header = localization.Get("Tray_ToggleWidget");
-                dropZoneItem.Header = localization.Get("Tray_ToggleDropZone");
-                exitItem.Header = localization.Get("Tray_Exit");
-            });
+            var tooltip = snap.ActiveDownloadCount > 0
+                ? $"JustDownIt — {snap.ActiveDownloadCount} · {DownloadRowViewModel.FormatSpeed(snap.AggregateSpeedBytesPerSecond)}"
+                : "JustDownIt";
+            _ = Dispatcher.InvokeAsync(() => trayIcon.UpdateTooltip(tooltip));
         };
-
-        menu.Items.Add(openItem);
-        menu.Items.Add(addItem);
-        menu.Items.Add(pauseAllItem);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(widgetItem);
-        menu.Items.Add(dropZoneItem);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(exitItem);
-
-        System.Windows.Media.ImageSource? trayIconSource = null;
-        try
-        {
-            trayIconSource = System.Windows.Media.Imaging.BitmapFrame.Create(
-                new Uri("pack://application:,,,/Resources/AppIcon.ico", UriKind.Absolute));
-        }
-        catch
-        {
-            // Fallback cleanly if pack resource cannot be decoded.
-        }
-
-        _trayIcon = new NotifyIcon
-        {
-            TooltipText = "JustDownIt",
-            MenuOnRightClick = true,
-            FocusOnLeftClick = true,
-            Menu = menu
-        };
-
-        if (trayIconSource is not null)
-        {
-            _trayIcon.Icon = trayIconSource;
-        }
-
-#pragma warning disable CS8622
-        _trayIcon.LeftDoubleClick += (s, args) => navigator.ShowMainWindow();
-#pragma warning restore CS8622
-        _trayIcon.Register();
     }
 
     public void Dispose()
     {
-        _trayIcon?.Dispose();
-        _trayIcon = null;
+        _trayIconService?.Dispose();
+        _trayIconService = null;
         _serviceProvider?.Dispose();
         _serviceProvider = null;
         GC.SuppressFinalize(this);
     }
 
-    private void ShutdownApplication()
+    public void ShutdownApplication()
     {
+        _trayIconService?.Dispose();
+        _trayIconService = null;
+
+        _serviceProvider?.GetService<IWindowNavigator>()?.CloseAuxiliaryWindows();
+
         if (MainWindow is MainWindow main)
         {
             main.ForceCloseForShutdown();
         }
 
-        Shutdown();
+        Shutdown(0);
     }
 
     protected override async void OnExit(ExitEventArgs e)
     {
-        if (_trayIcon is not null)
-        {
-            _trayIcon.Unregister();
-            _trayIcon.Dispose();
-            _trayIcon = null;
-        }
+        _trayIconService?.Dispose();
+        _trayIconService = null;
 
         if (_serviceProvider is not null)
         {

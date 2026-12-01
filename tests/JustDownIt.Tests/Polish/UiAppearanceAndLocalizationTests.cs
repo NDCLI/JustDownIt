@@ -17,6 +17,7 @@ using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace JustDownIt.Tests.Polish;
@@ -338,6 +339,100 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
         Assert.False(reloaded.ShowSpeedGraphInInspector);
     }
 
+    [Fact]
+    public void MiniWidgetViewModel_SupportsHideToTrayAndFullAppExitCommands()
+    {
+        var navigator = new TrackingNavigator();
+        var miniVm = new MiniWidgetViewModel(new StubEngine(), navigator);
+        miniVm.IsFlyoutOpen = true;
+
+        miniVm.HideToTrayCommand.Execute(null);
+        Assert.False(miniVm.IsFlyoutOpen);
+        Assert.Equal(false, navigator.LastMiniWidgetVisible);
+        Assert.False(navigator.ExitRequested);
+
+        miniVm.IsFlyoutOpen = true;
+        miniVm.ExitApplicationCommand.Execute(null);
+        Assert.False(miniVm.IsFlyoutOpen);
+        Assert.True(navigator.ExitRequested);
+    }
+
+    [Fact]
+    public void TrayIconService_RegistersNativeTrayIconBuildsLocalizedMenuAndDisposesCleanly()
+    {
+        Exception? threadEx = null;
+        var recordedMessages = new System.Collections.Generic.List<uint>();
+        uint? recordedStructSize = null;
+        var registeredAfterInit = false;
+        var registeredAfterDispose = true;
+        var exitFired = false;
+        var itemCount = 0;
+        string? firstHeader = null;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                LocalizationManager.Instance.SetLanguage("vi");
+
+                // 1. Exercise real Win32 HwndSource + Shell_NotifyIconW safely (works even when Shell_TrayWnd is absent in headless sandbox).
+                using (var realTray = new TrayIconService(NullLogger<TrayIconService>.Instance, LocalizationManager.Instance))
+                {
+                    realTray.Initialize();
+                    realTray.UpdateTooltip("JustDownIt — 1 · 1.5 MB/s");
+                }
+
+                // 2. Verify full NIM_ADD -> NIM_MODIFY -> Menu -> NIM_DELETE lifecycle & struct cbSize deterministically.
+                using var tray = new TrayIconService(
+                    NullLogger<TrayIconService>.Instance,
+                    LocalizationManager.Instance,
+                    (msg, hwnd, cbSize) =>
+                    {
+                        recordedMessages.Add(msg);
+                        recordedStructSize = cbSize;
+                        return hwnd != nint.Zero;
+                    });
+                tray.ExitRequested += (_, _) => exitFired = true;
+                tray.Initialize();
+                registeredAfterInit = tray.IsRegistered;
+                tray.UpdateTooltip("JustDownIt — 2 · 4.2 MB/s");
+                LocalizationManager.Instance.SetLanguage("en");
+
+                var menu = tray.BuildContextMenu();
+                itemCount = menu.Items.Count;
+                if (menu.Items[0] is System.Windows.Controls.MenuItem openMenuItem)
+                {
+                    firstHeader = openMenuItem.Header?.ToString();
+                }
+
+                if (menu.Items[^1] is System.Windows.Controls.MenuItem exitMenuItem)
+                {
+                    exitMenuItem.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+                }
+
+                tray.Dispose();
+                registeredAfterDispose = tray.IsRegistered;
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+
+        Assert.Null(threadEx);
+        Assert.True(registeredAfterInit);
+        Assert.False(registeredAfterDispose);
+        Assert.Equal(nint.Size == 8 ? 976u : 956u, recordedStructSize);
+        Assert.Equal([0u, 1u, 1u, 2u], recordedMessages);
+        Assert.Equal("Open JustDownIt", firstHeader);
+        Assert.Equal(8, itemCount);
+        Assert.True(exitFired);
+    }
+
     private sealed class StubClipboard : IClipboardMonitorService
     {
         public bool IsMonitoring => false;
@@ -351,5 +446,43 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
     {
         public bool IsEnabled() => false;
         public void SetEnabled(bool enable, string executablePath) { }
+    }
+
+    private sealed class StubEngine : IDownloadEngine
+    {
+        public event EventHandler<EngineSnapshot>? SnapshotUpdated { add { } remove { } }
+        public bool IsIdleTimerRunning => false;
+        public Task InitializeAsync(System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public Task<DownloadItem> EnqueueAsync(DownloadRequest request, System.Threading.CancellationToken ct = default) => Task.FromResult(new DownloadItem());
+        public Task StartAsync(string downloadId, System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public Task PauseAsync(string downloadId, System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public Task ResumeAsync(string downloadId, System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public Task CancelAsync(string downloadId, bool deleteFiles = false, System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public Task RefreshDownloadUrlAsync(string downloadId, string newUrl, System.Collections.Generic.IReadOnlyDictionary<string, string>? newHeaders = null, string? cookies = null, System.Threading.CancellationToken ct = default) => Task.CompletedTask;
+        public System.Collections.Generic.IReadOnlyList<DownloadProgressSnapshot> GetActiveSnapshots() => [];
+        public int? GetWorkStealCount(string downloadId) => null;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class TrackingNavigator : IWindowNavigator
+    {
+        public bool? LastMiniWidgetVisible { get; private set; }
+        public bool ExitRequested { get; private set; }
+        public void ShowMainWindow() { }
+        public void ShowAddDownloadDialog(string? prefilledUrl = null) { }
+        public void ShowMediaDownloadDialog(string? prefilledUrl = null) { }
+        public void ShowTorrentSelectionDialog(string? prefilledSource = null) { }
+        public void ShowBatchDownloadDialog() { }
+        public void ShowQueueManagerWindow() { }
+        public void ShowCategoryRulesWindow() { }
+        public void ShowPowerCountdownDialog(PostCompletionAction action) { }
+        public void ShowSettingsWindow() { }
+        public void ShowTaskDetailsWindow(string downloadId) { }
+        public void SetMiniWidgetVisible(bool visible) => LastMiniWidgetVisible = visible;
+        public void SetDropZoneVisible(bool visible) { }
+        public void CloseAuxiliaryWindows() { }
+        public void RequestExitApplication() => ExitRequested = true;
+        public void OpenFile(string filePath) { }
+        public void OpenContainingFolder(string filePath) { }
     }
 }

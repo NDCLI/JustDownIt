@@ -374,6 +374,10 @@ public sealed class LocalizationManager : ILocalizationService
 
         ["Widget_OpenApp"] = "Open App",
         ["Widget_ActiveDownloads"] = "Active Downloads",
+        ["Widget_HideToTray"] = "Hide to Tray",
+        ["Widget_ExitApp"] = "Exit App",
+        ["Widget_HideTooltip"] = "Hide widget (keep running in background tray)",
+        ["Widget_ExitTooltip"] = "Exit JustDownIt completely",
         ["DropZone_DefaultText"] = "Drop URL"
     };
 
@@ -627,6 +631,10 @@ public sealed class LocalizationManager : ILocalizationService
 
         ["Widget_OpenApp"] = "Mở ứng dụng",
         ["Widget_ActiveDownloads"] = "Đang tải xuống",
+        ["Widget_HideToTray"] = "Ẩn xuống khay chạy ngầm",
+        ["Widget_ExitApp"] = "Tắt hoàn toàn",
+        ["Widget_HideTooltip"] = "Ẩn widget (vẫn chạy ngầm dưới khay hệ thống)",
+        ["Widget_ExitTooltip"] = "Tắt hoàn toàn JustDownIt",
         ["DropZone_DefaultText"] = "Thả URL"
     };
 }

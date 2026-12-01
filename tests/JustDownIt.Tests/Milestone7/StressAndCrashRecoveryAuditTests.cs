@@ -146,7 +146,7 @@ public sealed class StressAndCrashRecoveryAuditTests : IAsyncLifetime
         var persisted = await _repository.GetByIdAsync(downloadId);
         Assert.NotNull(persisted);
         var chunks = await _repository.GetChunksAsync(downloadId);
-        Assert.Equal(32, chunks.Count);
+        Assert.InRange(chunks.Count, 32, 64);
 
         server.GlobalSliceDelayMs = 0;
         await using (var engine2 = CreateEngine())

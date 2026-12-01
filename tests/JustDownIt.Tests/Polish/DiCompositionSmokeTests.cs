@@ -62,6 +62,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<INotificationService, ToastNotificationService>();
         services.AddSingleton<IStartupRegistryService, StartupRegistryService>();
+        services.AddSingleton<ITrayIconService, TrayIconService>();
         services.AddSingleton<IWindowNavigator, WindowNavigator>();
 
         services.AddSingleton<MiniWidgetViewModel>();
@@ -84,6 +85,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         await engine.InitializeAsync();
 
         Assert.NotNull(provider.GetRequiredService<ILocalizationService>());
+        Assert.NotNull(provider.GetRequiredService<ITrayIconService>());
         Assert.NotNull(provider.GetRequiredService<IPostProcessor>());
         Assert.NotNull(provider.GetRequiredService<ICategorizationService>());
         Assert.NotNull(provider.GetRequiredService<IBatchUrlExpander>());

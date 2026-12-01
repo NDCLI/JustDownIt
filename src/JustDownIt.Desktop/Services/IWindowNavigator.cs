@@ -16,6 +16,8 @@ public interface IWindowNavigator
     void ShowTaskDetailsWindow(string downloadId);
     void SetMiniWidgetVisible(bool visible);
     void SetDropZoneVisible(bool visible);
+    void CloseAuxiliaryWindows();
+    void RequestExitApplication();
     void OpenFile(string filePath);
     void OpenContainingFolder(string filePath);
 }

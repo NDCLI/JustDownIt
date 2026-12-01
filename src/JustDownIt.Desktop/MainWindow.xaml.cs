@@ -45,8 +45,19 @@ public partial class MainWindow : AppFluentWindow
 
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
-        if (_allowExit || !_settings.MinimizeToTrayOnClose)
+        if (_allowExit)
         {
+            return;
+        }
+
+        if (!_settings.MinimizeToTrayOnClose)
+        {
+            if (Application.Current is App app)
+            {
+                e.Cancel = true;
+                app.ShutdownApplication();
+            }
+
             return;
         }
 
