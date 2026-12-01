@@ -1,0 +1,78 @@
+<ui:FluentWindow x:Class="JustDownIt.Desktop.Views.CategoryRulesWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Category Rules"
+                 Width="680"
+                 Height="480"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="Auto-Categorization Rules" Grid.Row="0" ShowMaximize="False" />
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0">
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                    <ui:Button Content="New" Command="{Binding NewRuleCommand}" Margin="0,0,6,0" />
+                    <ui:Button Content="Delete" Command="{Binding DeleteSelectedCommand}" />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Rules}" SelectedItem="{Binding SelectedRule}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="2">
+                                <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Pattern}" FontSize="11" Opacity="0.7" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="Category Name" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:TextBox Text="{Binding EditCategoryName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="120" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Rule Type (RegexFilename > RegexDomain > Extension)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding RuleTypes}" SelectedItem="{Binding EditRuleType}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Priority" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:NumberBox Value="{Binding EditPriority}" Minimum="1" Maximum="10000" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Pattern (e.g. .iso, .tar.gz or ^ubuntu.*\.iso$)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:TextBox Text="{Binding EditPattern, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+
+                <TextBlock Text="Target Directory" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <ui:TextBox Text="{Binding EditTargetDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" />
+
+                <CheckBox Content="Enable this categorization rule" IsChecked="{Binding EditIsEnabled}" Margin="0,0,0,12" />
+
+                <StackPanel Orientation="Horizontal">
+                    <ui:Button Content="Save Rule" Appearance="Primary" Command="{Binding SaveRuleCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="Close" Command="{Binding CloseCommand}" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="#22C55E" TextWrapping="Wrap" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

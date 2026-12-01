@@ -120,6 +120,7 @@ public sealed class DesktopViewModelTests : IDisposable
         public void ShowTorrentSelectionDialog(string? prefilledSource = null) { }
         public void ShowBatchDownloadDialog() { }
         public void ShowQueueManagerWindow() { }
+        public void ShowCategoryRulesWindow() { }
         public void ShowPowerCountdownDialog(PostCompletionAction action) { }
         public void ShowSettingsWindow() { }
         public void ShowTaskDetailsWindow(string downloadId) { }

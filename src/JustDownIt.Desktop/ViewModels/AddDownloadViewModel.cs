@@ -10,6 +10,9 @@ public sealed partial class AddDownloadViewModel : ObservableObject
 {
     private readonly IDownloadEngine _engine;
     private readonly PortableSettings _settings;
+    private readonly ICategorizationService? _categorizationService;
+    private bool _userEditedSaveDirectory;
+    private bool _isAutoUpdatingDirectory;
 
     [ObservableProperty]
     private string _url = string.Empty;
@@ -68,12 +71,82 @@ public sealed partial class AddDownloadViewModel : ObservableObject
     [ObservableProperty]
     private string? _validationError;
 
-    public AddDownloadViewModel(IDownloadEngine engine, PortableSettings settings)
+    public AddDownloadViewModel(
+        IDownloadEngine engine,
+        PortableSettings settings,
+        ICategorizationService? categorizationService = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _categorizationService = categorizationService;
+        _isAutoUpdatingDirectory = true;
         _saveDirectory = _settings.DefaultDownloadDirectory;
+        _isAutoUpdatingDirectory = false;
         _maxConnections = _settings.DefaultMaxConnections;
+    }
+
+    partial void OnSaveDirectoryChanged(string value)
+    {
+        if (!_isAutoUpdatingDirectory)
+        {
+            _userEditedSaveDirectory = true;
+        }
+    }
+
+    partial void OnUrlChanged(string value)
+    {
+        if (_categorizationService is null || string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("ftp", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase)))
+        {
+            _ = AutoCategorizeAsync(uri);
+        }
+    }
+
+    internal async Task AutoCategorizeAsync(Uri uri)
+    {
+        if (_categorizationService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var rawFilename = Path.GetFileName(uri.LocalPath);
+            if (string.IsNullOrWhiteSpace(rawFilename))
+            {
+                rawFilename = "download.bin";
+            }
+
+            var resolved = await _categorizationService
+                .ResolveAsync(rawFilename, uri, _settings.DefaultDownloadDirectory)
+                .ConfigureAwait(false);
+
+            Category = resolved.CategoryName;
+            if (!_userEditedSaveDirectory)
+            {
+                _isAutoUpdatingDirectory = true;
+                try
+                {
+                    SaveDirectory = resolved.TargetDirectory;
+                }
+                finally
+                {
+                    _isAutoUpdatingDirectory = false;
+                }
+            }
+        }
+        catch
+        {
+            // Keep manual/default values if categorization lookup fails.
+        }
     }
 
     public IReadOnlyList<AuthType> AuthTypes { get; } = Enum.GetValues<AuthType>();

@@ -19,6 +19,7 @@ public sealed class DownloadEngine : IDownloadEngine
     private readonly IHashVerifier _hashVerifier;
     private readonly PortableSettings _settings;
     private readonly IEcoPowerService? _ecoPowerService;
+    private readonly IPostProcessor? _postProcessor;
     private readonly ILogger<DownloadEngine> _logger;
 
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
@@ -35,7 +36,8 @@ public sealed class DownloadEngine : IDownloadEngine
         IHashVerifier hashVerifier,
         PortableSettings? settings,
         ILogger<DownloadEngine> logger,
-        IEcoPowerService? ecoPowerService = null)
+        IEcoPowerService? ecoPowerService = null,
+        IPostProcessor? postProcessor = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _protocolHandlers = (protocolHandlers ?? throw new ArgumentNullException(nameof(protocolHandlers))).ToList();
@@ -44,6 +46,7 @@ public sealed class DownloadEngine : IDownloadEngine
         _settings = settings ?? new PortableSettings();
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _ecoPowerService = ecoPowerService;
+        _postProcessor = postProcessor;
 
         _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
     }
@@ -408,7 +411,7 @@ public sealed class DownloadEngine : IDownloadEngine
             item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
             await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
 
-            var targetFinalPath = GetUniqueFinalPath(item.FinalPath);
+            var targetFinalPath = GetUniqueFinalPath(item.FinalPath, checkPartFile: false);
             item.FinalPath = targetFinalPath;
             item.Filename = Path.GetFileName(targetFinalPath);
             File.Move(item.TempPath, item.FinalPath, overwrite: true);
@@ -440,6 +443,49 @@ public sealed class DownloadEngine : IDownloadEngine
             if (item.TotalBytes < 0)
             {
                 item.TotalBytes = item.DownloadedBytes;
+            }
+
+            if (_postProcessor is not null &&
+                (_settings.ScanWithWindowsDefender ||
+                 _settings.AutoExtractArchives ||
+                 !string.IsNullOrWhiteSpace(_settings.AutoMoveCompletedDirectory)))
+            {
+                item.Status = DownloadStatus.PostProcessing;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+
+                var ppOptions = new PostProcessOptions(
+                    _settings.AutoExtractArchives,
+                    _settings.ScanWithWindowsDefender,
+                    _settings.AutoMoveCompletedDirectory,
+                    PostCompletionAction.None);
+
+                var ppResult = await _postProcessor.ExecuteAsync(item, ppOptions, ct).ConfigureAwait(false);
+                if (ppResult.VirusScanClean == false)
+                {
+                    DetachActiveSession(session);
+                    item.Status = DownloadStatus.Failed;
+                    item.ErrorMessage = ppResult.DiagnosticMessage ?? "Windows Defender flagged the downloaded file.";
+                    item.UpdatedAt = DateTimeOffset.UtcNow;
+                    await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+                    await _repository.AppendLogAsync(item.Id, "Error", item.ErrorMessage, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(ppResult.FinalPathAfterMove) &&
+                    !string.Equals(ppResult.FinalPathAfterMove, item.FinalPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.FinalPath = ppResult.FinalPathAfterMove;
+                    item.Filename = Path.GetFileName(ppResult.FinalPathAfterMove);
+                    await _repository.AppendLogAsync(item.Id, "Info", $"Moved to: {item.FinalPath}", CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+
+                if (ppResult.Extracted && !string.IsNullOrWhiteSpace(ppResult.ExtractedDirectory))
+                {
+                    await _repository.AppendLogAsync(item.Id, "Info", $"Extracted to: {ppResult.ExtractedDirectory}", CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
             }
 
             DetachActiveSession(session);
@@ -628,9 +674,9 @@ public sealed class DownloadEngine : IDownloadEngine
     private static ProxyConfig? DeserializeProxy(string? json) =>
         string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ProxyConfig>(json);
 
-    private static string GetUniqueFinalPath(string desiredPath)
+    private static string GetUniqueFinalPath(string desiredPath, bool checkPartFile = true)
     {
-        if (!File.Exists(desiredPath) && !File.Exists(desiredPath + ".jdi.part"))
+        if (!File.Exists(desiredPath) && (!checkPartFile || !File.Exists(desiredPath + ".jdi.part")))
         {
             return desiredPath;
         }
@@ -642,7 +688,7 @@ public sealed class DownloadEngine : IDownloadEngine
         for (var i = 1; i < 10_000; i++)
         {
             var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate) && !File.Exists(candidate + ".jdi.part"))
+            if (!File.Exists(candidate) && (!checkPartFile || !File.Exists(candidate + ".jdi.part")))
             {
                 return candidate;
             }

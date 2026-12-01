@@ -10,6 +10,7 @@ public interface IWindowNavigator
     void ShowTorrentSelectionDialog(string? prefilledSource = null);
     void ShowBatchDownloadDialog();
     void ShowQueueManagerWindow();
+    void ShowCategoryRulesWindow();
     void ShowPowerCountdownDialog(PostCompletionAction action);
     void ShowSettingsWindow();
     void ShowTaskDetailsWindow(string downloadId);

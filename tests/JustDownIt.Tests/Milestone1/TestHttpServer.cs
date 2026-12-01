@@ -53,13 +53,20 @@ internal sealed class TestHttpServer : IAsyncDisposable
         set => Volatile.Write(ref _remainingPrematureEofs, value);
     }
 
-    public static async Task<TestHttpServer> StartAsync(int payloadSizeBytes)
+    public static Task<TestHttpServer> StartAsync(int payloadSizeBytes)
     {
         var payload = new byte[payloadSizeBytes];
         for (var i = 0; i < payload.Length; i++)
         {
             payload[i] = (byte)((i * 31 + 17) & 0xFF);
         }
+
+        return StartWithPayloadAsync(payload);
+    }
+
+    public static async Task<TestHttpServer> StartWithPayloadAsync(byte[] payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
 
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();

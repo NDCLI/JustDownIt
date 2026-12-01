@@ -71,6 +71,7 @@ public partial class App : Application, IDisposable
         services.AddTransient<TorrentSelectionViewModel>();
         services.AddTransient<BatchDownloadViewModel>();
         services.AddTransient<QueueManagerViewModel>();
+        services.AddTransient<CategoryRulesViewModel>();
         services.AddTransient<PowerCountdownViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
@@ -175,6 +176,17 @@ public partial class App : Application, IDisposable
         menu.Items.Add(new Separator());
         menu.Items.Add(exitItem);
 
+        System.Windows.Media.ImageSource? trayIconSource = null;
+        try
+        {
+            trayIconSource = System.Windows.Media.Imaging.BitmapFrame.Create(
+                new Uri("pack://application:,,,/Resources/AppIcon.ico", UriKind.Absolute));
+        }
+        catch
+        {
+            // Fallback cleanly if pack resource cannot be decoded.
+        }
+
         _trayIcon = new NotifyIcon
         {
             TooltipText = "JustDownIt",
@@ -182,6 +194,11 @@ public partial class App : Application, IDisposable
             FocusOnLeftClick = true,
             Menu = menu
         };
+
+        if (trayIconSource is not null)
+        {
+            _trayIcon.Icon = trayIconSource;
+        }
 
 #pragma warning disable CS8622
         _trayIcon.LeftDoubleClick += (s, args) => navigator.ShowMainWindow();

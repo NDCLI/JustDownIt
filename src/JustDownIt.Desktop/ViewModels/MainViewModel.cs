@@ -25,6 +25,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly INotificationService _notifications;
     private readonly MiniWidgetViewModel _miniWidgetViewModel;
     private readonly Action<Action> _uiDispatcher;
+    private readonly ITorrentEngine? _torrentEngine;
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
     private readonly List<double> _rawSpeedSamples = [];
     private int _disposed;
@@ -78,7 +79,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IWindowNavigator navigator,
         INotificationService notifications,
         MiniWidgetViewModel miniWidgetViewModel,
-        Action<Action>? uiDispatcher = null)
+        Action<Action>? uiDispatcher = null,
+        ITorrentEngine? torrentEngine = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
@@ -90,6 +92,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _miniWidgetViewModel = miniWidgetViewModel ?? throw new ArgumentNullException(nameof(miniWidgetViewModel));
         _uiDispatcher = uiDispatcher ?? DefaultWpfDispatch;
+        _torrentEngine = torrentEngine;
 
         _snapshotThrottler = new UiThrottleDispatcher<EngineSnapshot>(
             () => _ecoPowerService.CurrentPolicy.UiRefreshIntervalMs,
@@ -102,6 +105,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _engine.SnapshotUpdated += OnEngineSnapshotUpdated;
         _ecoPowerService.PolicyChanged += OnEcoPolicyChanged;
         _clipboardMonitor.UrlsDetected += OnClipboardUrlsDetected;
+        if (_torrentEngine is not null)
+        {
+            _torrentEngine.TorrentProgressUpdated += OnTorrentProgressUpdated;
+        }
     }
 
     public ObservableCollection<DownloadRowViewModel> AllDownloads { get; } = [];
@@ -129,6 +136,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             Queues.Clear();
+            Queues.Add(new DownloadQueue { Id = "All", Name = "All Queues" });
             foreach (var q in queues)
             {
                 Queues.Add(q);
@@ -384,6 +392,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _snapshotThrottler.TrySubmit(snapshot);
     }
 
+    private void OnTorrentProgressUpdated(object? sender, TorrentProgressSnapshot snapshot)
+    {
+        _uiDispatcher(() =>
+        {
+            var row = AllDownloads.FirstOrDefault(r => string.Equals(r.Id, snapshot.DownloadId, StringComparison.Ordinal));
+            if (row is not null)
+            {
+                row.ApplyTorrentSnapshot(snapshot);
+            }
+        });
+    }
+
     private void OnEcoPolicyChanged(object? sender, EcoPolicy policy)
     {
         _uiDispatcher(() => UpdatePowerBadge(policy));
@@ -424,7 +444,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await _engine.ResumeAsync(SelectedDownload.Id).ConfigureAwait(false);
+        if (SelectedDownload.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+        {
+            await _torrentEngine.ResumeTorrentAsync(SelectedDownload.Id).ConfigureAwait(false);
+        }
+        else
+        {
+            await _engine.ResumeAsync(SelectedDownload.Id).ConfigureAwait(false);
+        }
+
         await LoadAsync().ConfigureAwait(false);
     }
 
@@ -436,7 +464,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await _engine.PauseAsync(SelectedDownload.Id).ConfigureAwait(false);
+        if (SelectedDownload.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+        {
+            await _torrentEngine.PauseTorrentAsync(SelectedDownload.Id).ConfigureAwait(false);
+        }
+        else
+        {
+            await _engine.PauseAsync(SelectedDownload.Id).ConfigureAwait(false);
+        }
+
         await LoadAsync().ConfigureAwait(false);
     }
 
@@ -446,6 +482,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var snap in _engine.GetActiveSnapshots())
         {
             await _engine.PauseAsync(snap.DownloadId).ConfigureAwait(false);
+        }
+
+        if (_torrentEngine is not null)
+        {
+            foreach (var torrent in _torrentEngine.GetActiveTorrents())
+            {
+                await _torrentEngine.PauseTorrentAsync(torrent.DownloadId).ConfigureAwait(false);
+            }
         }
 
         await LoadAsync().ConfigureAwait(false);
@@ -487,7 +531,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         var id = SelectedDownload.Id;
-        await _engine.CancelAsync(id, deleteFiles: false).ConfigureAwait(false);
+        if (SelectedDownload.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+        {
+            await _torrentEngine.StopAndRemoveTorrentAsync(id, deleteFiles: false).ConfigureAwait(false);
+        }
+        else
+        {
+            await _engine.CancelAsync(id, deleteFiles: false).ConfigureAwait(false);
+        }
+
         await _downloadRepository.DeleteAsync(id).ConfigureAwait(false);
         await LoadAsync().ConfigureAwait(false);
     }
@@ -501,7 +553,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         var id = SelectedDownload.Id;
-        await _engine.CancelAsync(id, deleteFiles: true).ConfigureAwait(false);
+        if (SelectedDownload.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+        {
+            await _torrentEngine.StopAndRemoveTorrentAsync(id, deleteFiles: true).ConfigureAwait(false);
+        }
+        else
+        {
+            await _engine.CancelAsync(id, deleteFiles: true).ConfigureAwait(false);
+        }
+
         await _downloadRepository.DeleteAsync(id).ConfigureAwait(false);
         await LoadAsync().ConfigureAwait(false);
     }
@@ -538,6 +598,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _navigator.ShowQueueManagerWindow();
         _ = LoadAsync();
+    }
+
+    [RelayCommand]
+    private void OpenCategoryRules()
+    {
+        _navigator.ShowCategoryRulesWindow();
     }
 
     [RelayCommand]
@@ -587,6 +653,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _engine.SnapshotUpdated -= OnEngineSnapshotUpdated;
         _ecoPowerService.PolicyChanged -= OnEcoPolicyChanged;
         _clipboardMonitor.UrlsDetected -= OnClipboardUrlsDetected;
+        if (_torrentEngine is not null)
+        {
+            _torrentEngine.TorrentProgressUpdated -= OnTorrentProgressUpdated;
+        }
+
         _snapshotThrottler.Dispose();
     }
 }

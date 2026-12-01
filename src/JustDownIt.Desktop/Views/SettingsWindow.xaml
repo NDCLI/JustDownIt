@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Settings"
                  Width="520"
-                 Height="520"
+                 Height="600"
                  ResizeMode="NoResize"
                  WindowStartupLocation="CenterOwner"
                  ExtendsContentIntoTitleBar="True">
@@ -60,6 +60,16 @@
                 <CheckBox Content="Enable Windows Toast Notifications" IsChecked="{Binding EnableToastNotifications}" Margin="0,0,0,6" />
                 <CheckBox Content="Minimize to System Tray on Close" IsChecked="{Binding MinimizeToTrayOnClose}" Margin="0,0,0,6" />
                 <CheckBox Content="Start with Windows (HKCU Run Registry)" IsChecked="{Binding StartWithWindows}" Margin="0,0,0,12" />
+
+                <Border BorderBrush="#262C36" BorderThickness="0,1,0,0" Padding="0,10,0,10" Margin="0,0,0,2">
+                    <StackPanel>
+                        <TextBlock Text="Post-Processing Automation" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <CheckBox Content="Auto-extract archives (.zip, .rar, .7z) on completion" IsChecked="{Binding AutoExtractArchives}" Margin="0,0,0,6" />
+                        <CheckBox Content="Scan completed files with Windows Defender (MpCmdRun.exe)" IsChecked="{Binding ScanWithWindowsDefender}" Margin="0,0,0,6" />
+                        <TextBlock Text="Auto-Move Completed Files Directory (optional)" FontSize="12" Margin="0,2,0,4" />
+                        <ui:TextBox Text="{Binding AutoMoveCompletedDirectory, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Leave empty to keep in category folder" />
+                    </StackPanel>
+                </Border>
 
                 <Border BorderBrush="#262C36" BorderThickness="0,1,0,0" Padding="0,10,0,0">
                     <StackPanel>

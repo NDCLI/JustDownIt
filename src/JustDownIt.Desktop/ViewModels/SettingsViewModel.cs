@@ -52,6 +52,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _startWithWindows;
 
     [ObservableProperty]
+    private bool _autoExtractArchives;
+
+    [ObservableProperty]
+    private bool _scanWithWindowsDefender;
+
+    [ObservableProperty]
+    private string _autoMoveCompletedDirectory = string.Empty;
+
+    [ObservableProperty]
     private string _browserExtensionId = string.Empty;
 
     [ObservableProperty]
@@ -108,6 +117,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         EnableToastNotifications = _settings.EnableToastNotifications;
         MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
         StartWithWindows = _settings.StartWithWindows;
+        AutoExtractArchives = _settings.AutoExtractArchives;
+        ScanWithWindowsDefender = _settings.ScanWithWindowsDefender;
+        AutoMoveCompletedDirectory = _settings.AutoMoveCompletedDirectory ?? string.Empty;
         RemoteWebApiEnabled = _settings.RemoteWebApiEnabled;
         RemoteWebApiPort = _settings.RemoteWebApiPort;
         RemoteWebApiKey = string.IsNullOrWhiteSpace(_settings.RemoteWebApiKey)
@@ -136,6 +148,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.EnableToastNotifications = EnableToastNotifications;
         _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _settings.StartWithWindows = StartWithWindows;
+        _settings.AutoExtractArchives = AutoExtractArchives;
+        _settings.ScanWithWindowsDefender = ScanWithWindowsDefender;
+        _settings.AutoMoveCompletedDirectory = string.IsNullOrWhiteSpace(AutoMoveCompletedDirectory)
+            ? null
+            : AutoMoveCompletedDirectory.Trim();
         _settings.RemoteWebApiEnabled = RemoteWebApiEnabled;
         _settings.RemoteWebApiPort = Math.Clamp(RemoteWebApiPort, 1024, 65535);
         _settings.RemoteWebApiKey = string.IsNullOrWhiteSpace(RemoteWebApiKey)

@@ -100,6 +100,16 @@ public sealed class WindowNavigator : IWindowNavigator
         window.ShowDialog();
     }
 
+    public void ShowCategoryRulesWindow()
+    {
+        var vm = _services.GetRequiredService<CategoryRulesViewModel>();
+        var window = new CategoryRulesWindow(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        window.ShowDialog();
+    }
+
     public void ShowPowerCountdownDialog(PostCompletionAction action)
     {
         if (action == PostCompletionAction.None)

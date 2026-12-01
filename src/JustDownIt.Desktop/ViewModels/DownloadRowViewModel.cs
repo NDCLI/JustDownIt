@@ -140,6 +140,22 @@ public sealed partial class DownloadRowViewModel : ObservableObject
         NotifyComputedProperties();
     }
 
+    public void ApplyTorrentSnapshot(TorrentProgressSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        Filename = snapshot.Name;
+        Status = snapshot.Status;
+        TotalBytes = snapshot.TotalBytes;
+        DownloadedBytes = snapshot.DownloadedBytes;
+        SpeedBytesPerSecond = snapshot.DownloadRateBps;
+        ActiveConnections = snapshot.Seeders + snapshot.Peers;
+        EstimatedRemaining = snapshot.DownloadRateBps > 0 && snapshot.TotalBytes > snapshot.DownloadedBytes
+            ? TimeSpan.FromSeconds((snapshot.TotalBytes - snapshot.DownloadedBytes) / snapshot.DownloadRateBps)
+            : null;
+
+        NotifyComputedProperties();
+    }
+
     private void NotifyComputedProperties()
     {
         OnPropertyChanged(nameof(ProgressPercent));
