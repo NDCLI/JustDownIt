@@ -10,10 +10,10 @@ public sealed class SegmentCoordinatorTests
     [Fact]
     public void CreateInitialChunks_ClampsTo32AndFallsBackWhenRangesUnsupported()
     {
-        var chunks32 = SegmentCoordinator.CreateInitialChunks("dl", 64L * 1024 * 1024, 64, supportsRanges: true);
-        Assert.Equal(32, chunks32.Count);
-        Assert.Equal(0, chunks32[0].StartOffset);
-        Assert.Equal((64L * 1024 * 1024) - 1, chunks32[^1].EndOffset);
+        var chunks48 = SegmentCoordinator.CreateInitialChunks("dl", 64L * 1024 * 1024, 64, supportsRanges: true);
+        Assert.Equal(48, chunks48.Count);
+        Assert.Equal(0, chunks48[0].StartOffset);
+        Assert.Equal((64L * 1024 * 1024) - 1, chunks48[^1].EndOffset);
 
         var single = SegmentCoordinator.CreateInitialChunks("dl", 10L * 1024 * 1024, 16, supportsRanges: false);
         Assert.Single(single);

@@ -56,7 +56,7 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
 
-        var clampedConnections = Math.Clamp(connectionCount, 1, 32);
+        var clampedConnections = Math.Clamp(connectionCount, 1, 48);
         var now = DateTimeOffset.UtcNow;
 
         if (!supportsRanges || totalBytes <= 0)

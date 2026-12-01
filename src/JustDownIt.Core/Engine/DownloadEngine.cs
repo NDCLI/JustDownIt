@@ -25,6 +25,8 @@ public sealed class DownloadEngine : IDownloadEngine
     private readonly ILogger<DownloadEngine> _logger;
 
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _sessionLifecycleTasks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _deletedDownloadIds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _completedWorkStealCounts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _networkInterruptedDownloadIds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTimeOffset NextRetryUtc, int Attempt)> _deferredNetworkRetries = new(StringComparer.Ordinal);
@@ -180,6 +182,8 @@ public sealed class DownloadEngine : IDownloadEngine
         var uri = new Uri(item.Url, UriKind.Absolute);
         var handler = ResolveHandler(uri);
 
+        _deletedDownloadIds.TryRemove(downloadId, out _);
+
         var session = new ActiveSession(item);
         if (!_activeSessions.TryAdd(downloadId, session))
         {
@@ -201,7 +205,9 @@ public sealed class DownloadEngine : IDownloadEngine
 
         EnsureMonitorLoopRunning();
 
-        session.RunTask = Task.Run(() => ExecuteSessionAsync(session, handler), CancellationToken.None);
+        var runTask = Task.Run(() => ExecuteSessionAsync(session, handler), CancellationToken.None);
+        session.RunTask = runTask;
+        _sessionLifecycleTasks[downloadId] = runTask;
         await Task.Yield();
     }
 
@@ -213,10 +219,11 @@ public sealed class DownloadEngine : IDownloadEngine
         {
             session.RequestedStopStatus = DownloadStatus.Paused;
             await session.CancelAsync().ConfigureAwait(false);
-            if (session.RunTask is not null)
-            {
-                await session.RunTask.WaitAsync(ct).ConfigureAwait(false);
-            }
+            await WaitForSessionLifecycleAsync(downloadId, session.RunTask, ct).ConfigureAwait(false);
+        }
+        else if (_sessionLifecycleTasks.TryGetValue(downloadId, out var tearingDown))
+        {
+            await WaitForSessionLifecycleAsync(downloadId, tearingDown, ct).ConfigureAwait(false);
         }
         else
         {
@@ -230,6 +237,23 @@ public sealed class DownloadEngine : IDownloadEngine
         }
     }
 
+    public async Task PauseAllAsync(CancellationToken ct = default)
+    {
+        var sessions = _activeSessions.Values.ToArray();
+        if (sessions.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var session in sessions)
+        {
+            session.RequestedStopStatus = DownloadStatus.Paused;
+        }
+
+        await Task.WhenAll(sessions.Select(static s => s.CancelAsync())).ConfigureAwait(false);
+        await Task.WhenAll(sessions.Select(s => WaitForSessionLifecycleAsync(s.Item.Id, s.RunTask, ct))).ConfigureAwait(false);
+    }
+
     public Task ResumeAsync(string downloadId, CancellationToken ct = default) =>
         StartAsync(downloadId, ct);
 
@@ -238,28 +262,72 @@ public sealed class DownloadEngine : IDownloadEngine
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
         _networkInterruptedDownloadIds.TryRemove(downloadId, out _);
         _deferredNetworkRetries.TryRemove(downloadId, out _);
+        _deletedDownloadIds.TryAdd(downloadId, 0);
 
+        Task? lifecycleTask = null;
         if (_activeSessions.TryGetValue(downloadId, out var session))
         {
             session.RequestedStopStatus = DownloadStatus.Canceled;
             await session.CancelAsync().ConfigureAwait(false);
-            if (session.RunTask is not null)
-            {
-                await session.RunTask.WaitAsync(ct).ConfigureAwait(false);
-            }
+            lifecycleTask = session.RunTask;
         }
+
+        if (lifecycleTask is null && _sessionLifecycleTasks.TryGetValue(downloadId, out var pendingLifecycle))
+        {
+            lifecycleTask = pendingLifecycle;
+        }
+
+        await WaitForSessionLifecycleAsync(downloadId, lifecycleTask, ct).ConfigureAwait(false);
 
         var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
         if (item is not null)
         {
-            item.Status = DownloadStatus.Canceled;
-            item.UpdatedAt = DateTimeOffset.UtcNow;
-            await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
-
-            if (deleteFiles)
+            if (!deleteFiles)
             {
-                TryDeleteFile(item.TempPath);
-                TryDeleteFile(item.FinalPath);
+                item.Status = DownloadStatus.Canceled;
+                item.UpdatedAt = DateTimeOffset.UtcNow;
+                try
+                {
+                    await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        _logger.LogDebug(ex, "Skipping canceled status upsert for {DownloadId} during concurrent removal.", downloadId);
+                    }
+                }
+            }
+            else
+            {
+                await TryDeleteFileWithRetryAsync(item.TempPath).ConfigureAwait(false);
+                await TryDeleteFileWithRetryAsync(item.FinalPath).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task WaitForSessionLifecycleAsync(string downloadId, Task? runTask, CancellationToken ct)
+    {
+        if (runTask is null || runTask.IsCompleted)
+        {
+            return;
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await runTask.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Timed out waiting for session {DownloadId} teardown after 10s; continuing safely.", downloadId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(ex, "Session {DownloadId} ended with exception during teardown.", downloadId);
             }
         }
     }
@@ -431,7 +499,8 @@ public sealed class DownloadEngine : IDownloadEngine
                         enableTurboAutoScaling: _settings.EnableTurboAutoScaling && effectiveMode == DownloadPerformanceMode.Turbo,
                         isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower,
                         performanceMode: effectiveMode,
-                        activeDownloadCount: Math.Max(1, _activeSessions.Count));
+                        activeDownloadCount: Math.Max(1, _activeSessions.Count),
+                        targetWorkerCountProvider: () => ComputeDynamicTargetWorkers(item.Id));
 
                     await handler.DownloadAsync(context, ct).ConfigureAwait(false);
                     break;
@@ -560,10 +629,24 @@ public sealed class DownloadEngine : IDownloadEngine
             item.Status = session.RequestedStopStatus ?? DownloadStatus.Paused;
             item.UpdatedAt = DateTimeOffset.UtcNow;
 
-            await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
-            await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
-            await _repository.AppendLogAsync(item.Id, "Info", $"Download {item.Status} at {item.DownloadedBytes} bytes.", CancellationToken.None)
-                .ConfigureAwait(false);
+            if (!_deletedDownloadIds.ContainsKey(item.Id))
+            {
+                try
+                {
+                    await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
+                    await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+                    await _repository.AppendLogAsync(item.Id, "Info", $"Download {item.Status} at {item.DownloadedBytes} bytes.", CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception dbEx)
+                {
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        _logger.LogDebug(dbEx, "Skipping pause DB persistence for {DownloadId} (removed concurrently).", item.Id);
+                    }
+                }
+            }
+
             TaskStateChanged?.Invoke(this, item.Id);
         }
         catch (Exception ex)
@@ -587,15 +670,33 @@ public sealed class DownloadEngine : IDownloadEngine
                 }
             }
 
-            await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
-            await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
-            await _repository.AppendLogAsync(item.Id, "Error", ex.Message, CancellationToken.None).ConfigureAwait(false);
+            if (!_deletedDownloadIds.ContainsKey(item.Id))
+            {
+                try
+                {
+                    await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
+                    await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+                    await _repository.AppendLogAsync(item.Id, "Error", ex.Message, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception dbEx)
+                {
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        _logger.LogDebug(dbEx, "Skipping failure DB persistence for {DownloadId} (removed concurrently).", item.Id);
+                    }
+                }
+            }
+
             TaskStateChanged?.Invoke(this, item.Id);
         }
         finally
         {
             DetachActiveSession(session);
             session.Dispose();
+            if (session.RunTask is not null)
+            {
+                _sessionLifecycleTasks.TryRemove(new KeyValuePair<string, Task>(item.Id, session.RunTask));
+            }
 
             EmitSnapshot();
             StopMonitorLoopIfIdle();
@@ -819,15 +920,19 @@ public sealed class DownloadEngine : IDownloadEngine
                 var checkpointIntervalMs = resolvedMode == DownloadPerformanceMode.Heavy24x7
                     ? Math.Max(_settings.ChunkCheckpointIntervalMs, 5000)
                     : resolvedMode == DownloadPerformanceMode.Eco || _settings.LowImpactPerformanceMode
-                        ? Math.Max(_settings.ChunkCheckpointIntervalMs, 3000)
-                        : _settings.ChunkCheckpointIntervalMs;
+                        ? Math.Max(_settings.ChunkCheckpointIntervalMs, 4000)
+                        : _activeSessions.Count > 1
+                            ? Math.Max(_settings.ChunkCheckpointIntervalMs, 3000)
+                            : _settings.ChunkCheckpointIntervalMs;
                 if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= checkpointIntervalMs)
                 {
                     lastCheckpoint = Stopwatch.GetTimestamp();
                     foreach (var session in _activeSessions.Values)
                     {
                         var status = session.Item.Status;
-                        if (status != DownloadStatus.Downloading || !_activeSessions.ContainsKey(session.Item.Id))
+                        if (status != DownloadStatus.Downloading ||
+                            !_activeSessions.ContainsKey(session.Item.Id) ||
+                            _deletedDownloadIds.ContainsKey(session.Item.Id))
                         {
                             continue;
                         }
@@ -838,13 +943,25 @@ public sealed class DownloadEngine : IDownloadEngine
                             continue;
                         }
 
-                        var chunks = session.Coordinator.GetSnapshot();
-                        await _repository.SaveChunksAsync(session.Item.Id, chunks, ct).ConfigureAwait(false);
-                        if (session.Item.Status == DownloadStatus.Downloading && _activeSessions.ContainsKey(session.Item.Id))
+                        try
                         {
-                            await _repository.UpdateProgressAsync(session.Item.Id, downloaded, DownloadStatus.Downloading, ct)
-                                .ConfigureAwait(false);
-                            session.LastCheckpointedBytes = downloaded;
+                            var chunks = session.Coordinator.GetSnapshot();
+                            await _repository.SaveChunksAsync(session.Item.Id, chunks, ct).ConfigureAwait(false);
+                            if (session.Item.Status == DownloadStatus.Downloading &&
+                                _activeSessions.ContainsKey(session.Item.Id) &&
+                                !_deletedDownloadIds.ContainsKey(session.Item.Id))
+                            {
+                                await _repository.UpdateProgressAsync(session.Item.Id, downloaded, DownloadStatus.Downloading, ct)
+                                    .ConfigureAwait(false);
+                                session.LastCheckpointedBytes = downloaded;
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            if (_logger.IsEnabled(LogLevel.Debug))
+                            {
+                                _logger.LogDebug(ex, "Skipping transient checkpoint error for {DownloadId}.", session.Item.Id);
+                            }
                         }
                     }
                 }
@@ -958,6 +1075,134 @@ public sealed class DownloadEngine : IDownloadEngine
         return desiredPath;
     }
 
+    internal int ComputeDynamicTargetWorkers(string downloadId)
+    {
+        if (!_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            return 1;
+        }
+
+        var item = session.Item;
+        if (!item.SupportsRanges)
+        {
+            return 1;
+        }
+
+        var effectiveMode = _ecoPowerService?.ResolveEffectiveMode(item.TotalBytes) ?? _settings.PerformanceMode;
+        var effectivePolicy = _ecoPowerService?.GetEffectivePolicy(item.MaxConnections);
+        var requested = effectivePolicy?.MaxConnectionsPerFile ?? item.MaxConnections;
+        var isAcPower = (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower;
+        var lowImpact = _settings.LowImpactPerformanceMode || effectiveMode == DownloadPerformanceMode.Eco;
+        var turboAutoScale = _settings.EnableTurboAutoScaling && effectiveMode == DownloadPerformanceMode.Turbo;
+
+        var activeList = _activeSessions.Values
+            .Where(static s => s.Item.Status is DownloadStatus.Downloading or DownloadStatus.Probing or DownloadStatus.Queued)
+            .ToArray();
+
+        if (activeList.Length <= 1)
+        {
+            return Protocols.HttpProtocolHandler.ComputeEffectiveWorkerCount(
+                requested,
+                item.TotalBytes,
+                item.SupportsRanges,
+                turboAutoScale,
+                lowImpact,
+                isAcPower,
+                effectiveMode,
+                activeDownloadCount: 1);
+        }
+
+        var leadSession = SelectLeadSession(activeList);
+        var isLead = leadSession is null || string.Equals(leadSession.Item.Id, downloadId, StringComparison.Ordinal);
+        if (isLead)
+        {
+            // Lead File Priority Boost: dedicate full mode socket budget to finish the closest file at peak speed.
+            return Protocols.HttpProtocolHandler.ComputeEffectiveWorkerCount(
+                requested,
+                item.TotalBytes,
+                item.SupportsRanges,
+                turboAutoScale,
+                lowImpact,
+                isAcPower,
+                effectiveMode,
+                activeDownloadCount: 1);
+        }
+
+        // Secondary concurrent files run in warm-standby mode so they don't starve the Lead File or trigger host 429s.
+        var leadHost = TryExtractHost(leadSession!.GetUrl());
+        var myHost = TryExtractHost(session.GetUrl());
+        var sameHost = !string.IsNullOrEmpty(leadHost) &&
+                       string.Equals(leadHost, myHost, StringComparison.OrdinalIgnoreCase);
+
+        return SelectSecondaryWorkerCount(effectiveMode, sameHost);
+    }
+
+    internal static int SelectSecondaryWorkerCount(DownloadPerformanceMode mode, bool sameHostAsLead) =>
+        mode switch
+        {
+            DownloadPerformanceMode.Eco => 2,
+            DownloadPerformanceMode.Heavy24x7 => sameHostAsLead ? 2 : 4,
+            _ => sameHostAsLead ? 2 : 4
+        };
+
+    internal static string? SelectLeadDownloadId(
+        IReadOnlyList<(string Id, long DownloadedBytes, long TotalBytes, DateTimeOffset StartedOrCreated)> candidates)
+    {
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        string? bestId = null;
+        double bestProgress = -1.0;
+        DateTimeOffset bestTime = DateTimeOffset.MaxValue;
+
+        foreach (var c in candidates)
+        {
+            var progress = c.TotalBytes > 0
+                ? Math.Clamp((double)c.DownloadedBytes / c.TotalBytes, 0.0, 1.0)
+                : 0.0;
+
+            // Favor the file closest to finishing (by > 2% margin so jitter doesn't cause thrashing),
+            // otherwise break ties by earliest start/creation time (FIFO).
+            var clearlyAhead = progress > bestProgress + 0.02;
+            var tiedAndEarlier = Math.Abs(progress - bestProgress) <= 0.02 && c.StartedOrCreated < bestTime;
+            if (bestId is null || clearlyAhead || tiedAndEarlier)
+            {
+                bestId = c.Id;
+                bestProgress = progress;
+                bestTime = c.StartedOrCreated;
+            }
+        }
+
+        return bestId;
+    }
+
+    private static ActiveSession? SelectLeadSession(ActiveSession[] activeSessions)
+    {
+        if (activeSessions.Length == 0)
+        {
+            return null;
+        }
+
+        var candidates = new (string Id, long DownloadedBytes, long TotalBytes, DateTimeOffset StartedOrCreated)[activeSessions.Length];
+        for (var i = 0; i < activeSessions.Length; i++)
+        {
+            var s = activeSessions[i];
+            candidates[i] = (
+                s.Item.Id,
+                s.Coordinator.GetDownloadedBytes(),
+                s.Item.TotalBytes,
+                s.Item.StartedAt ?? s.Item.CreatedAt);
+        }
+
+        var leadId = SelectLeadDownloadId(candidates);
+        return activeSessions.FirstOrDefault(s => string.Equals(s.Item.Id, leadId, StringComparison.Ordinal));
+    }
+
+    private static string TryExtractHost(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
+
     private static void TryDeleteFile(string path)
     {
         try
@@ -967,10 +1212,44 @@ public sealed class DownloadEngine : IDownloadEngine
                 File.Delete(path);
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Ignore cleanup failure for locked external files.
         }
+    }
+
+    private static Task TryDeleteFileWithRetryAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return Task.CompletedTask;
+        }
+
+        return Task.Run(async () =>
+        {
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(path))
+                    {
+                        return;
+                    }
+
+                    File.Delete(path);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 5)
+                    {
+                        return;
+                    }
+
+                    await Task.Delay(120 * (attempt + 1)).ConfigureAwait(false);
+                }
+            }
+        });
     }
 
     public async ValueTask DisposeAsync()

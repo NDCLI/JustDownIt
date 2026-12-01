@@ -33,6 +33,6 @@ public sealed class Phase0ScaffoldTests
     {
         Assert.Equal("justdownit.db", DatabaseConstants.DefaultDatabaseFileName);
         Assert.Contains("journal_mode = WAL", DatabaseConstants.ConnectionPragmasSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("busy_timeout = 5000", DatabaseConstants.ConnectionPragmasSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("busy_timeout = 10000", DatabaseConstants.ConnectionPragmasSql, StringComparison.OrdinalIgnoreCase);
     }
 }

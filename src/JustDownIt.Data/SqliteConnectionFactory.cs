@@ -12,7 +12,7 @@ public sealed class SqliteConnectionFactory
 {
     private const int SqliteBusy = 5;
     private const int SqliteLocked = 6;
-    private const int MaxAttempts = 5;
+    private const int MaxAttempts = 8;
 
     private readonly string _connectionString;
 
@@ -38,9 +38,9 @@ public sealed class SqliteConnectionFactory
         {
             DataSource = fullPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
+            Cache = SqliteCacheMode.Default,
             Pooling = true,
-            DefaultTimeout = 5
+            DefaultTimeout = 10
         };
 
         _connectionString = builder.ToString();

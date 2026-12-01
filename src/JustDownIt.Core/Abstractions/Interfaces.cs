@@ -90,6 +90,7 @@ public interface IDownloadEngine : IAsyncDisposable
     Task<DownloadItem> EnqueueAsync(DownloadRequest request, CancellationToken ct = default);
     Task StartAsync(string downloadId, CancellationToken ct = default);
     Task PauseAsync(string downloadId, CancellationToken ct = default);
+    Task PauseAllAsync(CancellationToken ct = default) => Task.CompletedTask;
     Task ResumeAsync(string downloadId, CancellationToken ct = default);
     Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default);
     Task RefreshDownloadUrlAsync(string downloadId, string newUrl, IReadOnlyDictionary<string, string>? newHeaders = null, string? cookies = null, CancellationToken ct = default);
@@ -108,6 +109,7 @@ public sealed class DownloadTaskContext
     private readonly Action<int> _liveBytesCallback;
     private readonly Func<string, string, Task> _logCallback;
     private readonly Func<bool> _isNetworkAvailableProvider;
+    private readonly Func<int>? _targetWorkerCountProvider;
 
     public DownloadTaskContext(
         DownloadItem item,
@@ -132,7 +134,8 @@ public sealed class DownloadTaskContext
         bool enableTurboAutoScaling = true,
         bool isAcPower = true,
         DownloadPerformanceMode performanceMode = DownloadPerformanceMode.Turbo,
-        int activeDownloadCount = 1)
+        int activeDownloadCount = 1,
+        Func<int>? targetWorkerCountProvider = null)
     {
         Item = item;
         Coordinator = coordinator;
@@ -157,6 +160,7 @@ public sealed class DownloadTaskContext
         _liveBytesCallback = liveBytesCallback;
         _logCallback = logCallback;
         _isNetworkAvailableProvider = isNetworkAvailableProvider ?? NetworkInterface.GetIsNetworkAvailable;
+        _targetWorkerCountProvider = targetWorkerCountProvider;
     }
 
     public DownloadItem Item { get; }
@@ -181,6 +185,7 @@ public sealed class DownloadTaskContext
     public AuthConfig? GetAuth() => _authProvider();
     public ProxyConfig? GetProxy() => _proxyProvider();
     public bool IsNetworkAvailable() => _isNetworkAvailableProvider();
+    public int? GetDynamicTargetWorkerCount() => _targetWorkerCountProvider?.Invoke();
     public void ReportLiveBytes(int byteCount) => _liveBytesCallback(byteCount);
     public Task LogAsync(string level, string message) => _logCallback(level, message);
 }

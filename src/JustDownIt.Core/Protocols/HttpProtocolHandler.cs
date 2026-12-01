@@ -262,44 +262,188 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             RemoteResourceChangedException? remoteChangedEx = null;
-            var workerCount = ComputeEffectiveWorkerCount(
-                context.EffectiveMaxConnections,
-                context.Item.TotalBytes,
-                context.Item.SupportsRanges,
-                context.EnableTurboAutoScaling,
-                context.LowImpactMode,
-                context.IsAcPower,
-                context.PerformanceMode,
-                context.ActiveDownloadCount);
+            Exception? fatalEx = null;
 
-            var workerBudget = new WorkerConcurrencyBudget(workerCount);
-            var workers = new Task[workerCount];
-
-            for (var i = 0; i < workerCount; i++)
+            int GetDesiredWorkerCount()
             {
-                var workerId = i;
-                workers[i] = Task.Run(async () =>
+                if (!context.Item.SupportsRanges)
+                {
+                    return 1;
+                }
+
+                var dynamicTarget = context.GetDynamicTargetWorkerCount();
+                if (dynamicTarget.HasValue)
+                {
+                    return Math.Clamp(dynamicTarget.Value, 1, 48);
+                }
+
+                return ComputeEffectiveWorkerCount(
+                    context.EffectiveMaxConnections,
+                    context.Item.TotalBytes,
+                    context.Item.SupportsRanges,
+                    context.EnableTurboAutoScaling,
+                    context.LowImpactMode,
+                    context.IsAcPower,
+                    context.PerformanceMode,
+                    context.ActiveDownloadCount);
+            }
+
+            var workerBudget = new WorkerConcurrencyBudget();
+            var slots = new Task?[48];
+
+            void TryScaleUp()
+            {
+                if (sessionCts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var desired = GetDesiredWorkerCount();
+                workerBudget.TryRecoverIfHealthy(desired);
+                var effectiveLimit = workerBudget.GetEffectiveLimit(desired);
+
+                for (var slot = 0; slot < effectiveLimit; slot++)
+                {
+                    if (slots[slot] is not null)
+                    {
+                        continue;
+                    }
+
+                    if (!context.Coordinator.TryAcquireNextSegment(out var initialLease) &&
+                        !context.Coordinator.TryStealWork(out initialLease))
+                    {
+                        break;
+                    }
+
+                    if (initialLease is null)
+                    {
+                        break;
+                    }
+
+                    var workerId = slot;
+                    var firstLease = initialLease;
+                    slots[workerId] = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await RunWorkerAsync(
+                                workerId,
+                                firstLease,
+                                client,
+                                context,
+                                workerBudget,
+                                GetDesiredWorkerCount,
+                                sessionCts.Token).ConfigureAwait(false);
+                        }
+                        catch (RemoteResourceChangedException ex)
+                        {
+                            Interlocked.CompareExchange(ref remoteChangedEx, ex, null);
+                            await sessionCts.CancelAsync().ConfigureAwait(false);
+                            throw;
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            Interlocked.CompareExchange(ref fatalEx, ex, null);
+                            await sessionCts.CancelAsync().ConfigureAwait(false);
+                            throw;
+                        }
+                    }, CancellationToken.None);
+                }
+            }
+
+            TryScaleUp();
+
+            while (true)
+            {
+                var running = new List<Task>(48);
+                for (var i = 0; i < slots.Length; i++)
+                {
+                    var task = slots[i];
+                    if (task is null)
+                    {
+                        continue;
+                    }
+
+                    if (task.IsCompleted)
+                    {
+                        slots[i] = null;
+                        if (task.IsFaulted && task.Exception is { InnerException: { } inner })
+                        {
+                            if (inner is RemoteResourceChangedException rce)
+                            {
+                                Interlocked.CompareExchange(ref remoteChangedEx, rce, null);
+                            }
+                            else if (inner is not OperationCanceledException)
+                            {
+                                Interlocked.CompareExchange(ref fatalEx, inner, null);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        running.Add(task);
+                    }
+                }
+
+                if (fatalEx is null && remoteChangedEx is null && !sessionCts.IsCancellationRequested)
+                {
+                    TryScaleUp();
+
+                    // Re-collect any newly spawned workers before deciding whether we are done.
+                    running.Clear();
+                    for (var i = 0; i < slots.Length; i++)
+                    {
+                        if (slots[i] is { } t)
+                        {
+                            running.Add(t);
+                        }
+                    }
+                }
+
+                if (running.Count == 0)
+                {
+                    break;
+                }
+
+                if (sessionCts.IsCancellationRequested)
                 {
                     try
                     {
-                        await RunWorkerAsync(workerId, client, context, workerBudget, sessionCts.Token).ConfigureAwait(false);
+                        await Task.WhenAll(running).ConfigureAwait(false);
                     }
-                    catch (RemoteResourceChangedException ex)
+                    catch
                     {
-                        Interlocked.CompareExchange(ref remoteChangedEx, ex, null);
-                        await sessionCts.CancelAsync().ConfigureAwait(false);
-                        throw;
+                        // Handled below via remoteChangedEx / fatalEx / ct.
                     }
-                }, CancellationToken.None);
+                }
+                else
+                {
+                    var pollTask = Task.Delay(400, sessionCts.Token);
+                    running.Add(pollTask);
+                    try
+                    {
+                        await Task.WhenAny(running).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected on cancellation.
+                    }
+                }
             }
 
-            try
-            {
-                await Task.WhenAll(workers).ConfigureAwait(false);
-            }
-            catch when (remoteChangedEx is not null && !ct.IsCancellationRequested)
+            if (remoteChangedEx is not null && !ct.IsCancellationRequested)
             {
                 throw remoteChangedEx;
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
+            if (fatalEx is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fatalEx).Throw();
             }
         }
         finally
@@ -310,30 +454,37 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
     private async Task RunWorkerAsync(
         int workerId,
+        SegmentLease firstLease,
         HttpClient client,
         DownloadTaskContext context,
         WorkerConcurrencyBudget workerBudget,
+        Func<int> desiredWorkerProvider,
         CancellationToken ct)
     {
+        var lease = firstLease;
         while (!ct.IsCancellationRequested)
         {
-            if (workerId >= workerBudget.Limit)
+            await DownloadSegmentWithRetriesAsync(workerId, lease, client, context, workerBudget, desiredWorkerProvider, ct)
+                .ConfigureAwait(false);
+
+            var effectiveLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
+            if (workerId >= effectiveLimit)
             {
                 return;
             }
 
-            if (!context.Coordinator.TryAcquireNextSegment(out var lease) &&
-                !context.Coordinator.TryStealWork(out lease))
+            if (!context.Coordinator.TryAcquireNextSegment(out var nextLease) &&
+                !context.Coordinator.TryStealWork(out nextLease))
             {
                 return;
             }
 
-            if (lease is null)
+            if (nextLease is null)
             {
                 return;
             }
 
-            await DownloadSegmentWithRetriesAsync(workerId, lease, client, context, workerBudget, ct).ConfigureAwait(false);
+            lease = nextLease;
         }
     }
 
@@ -343,6 +494,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         HttpClient client,
         DownloadTaskContext context,
         WorkerConcurrencyBudget workerBudget,
+        Func<int> desiredWorkerProvider,
         CancellationToken ct)
     {
         var attempt = 0;
@@ -353,7 +505,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
             try
             {
-                await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, ct).ConfigureAwait(false);
+                var currentLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
+                await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, currentLimit, ct).ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -379,7 +532,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             {
                 attempt++;
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
-                workerBudget.ScaleDownOnRateLimit();
+                workerBudget.ScaleDownOnRateLimit(desiredWorkerProvider());
 
                 var delayMs = ex.RetryAfter is { } retryAfter
                     ? Math.Clamp((int)retryAfter.TotalMilliseconds, 500, 60_000)
@@ -387,7 +540,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
                 await context.LogAsync(
                     "Warning",
-                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; concurrency capped at {workerBudget.Limit}, retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
+                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; concurrency capped at {workerBudget.RateLimitCeiling}, retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
                     .ConfigureAwait(false);
 
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
@@ -485,6 +638,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         SegmentLease lease,
         HttpClient client,
         DownloadTaskContext context,
+        int currentWorkerLimit,
         CancellationToken ct)
     {
         if (!context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var startFrom, out var rangeEnd))
@@ -576,8 +730,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
 
         await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var flushSizeBytes = currentWorkerLimit > 16 && !context.LowImpactMode
+            ? Math.Min(context.BufferFlushSizeBytes, 1_048_576)
+            : context.BufferFlushSizeBytes;
         await using var bufferedWriter = context.FileWriter.CreateBufferedWriter(
-            context.BufferFlushSizeBytes,
+            flushSizeBytes,
             newCommittedOffset => context.Coordinator.MarkFlushed(lease.ChunkIndex, newCommittedOffset));
 
         var readBuffer = ArrayPool<byte>.Shared.Rent(NetworkReadBufferSize);
@@ -1207,20 +1364,22 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         throw lastException ?? new SocketException((int)SocketError.HostUnreachable);
     }
 
-    private sealed class WorkerConcurrencyBudget
+    internal sealed class WorkerConcurrencyBudget
     {
-        private int _limit;
+        private int _rateLimitCeiling = 48;
         private long _lastScaleDownTick;
+        private long _lastRecoverTick;
 
-        public WorkerConcurrencyBudget(int initialLimit) => _limit = Math.Max(1, initialLimit);
+        public int RateLimitCeiling => Volatile.Read(ref _rateLimitCeiling);
 
-        public int Limit => Volatile.Read(ref _limit);
+        public int GetEffectiveLimit(int dynamicTarget) =>
+            Math.Clamp(Math.Min(Math.Max(1, dynamicTarget), Volatile.Read(ref _rateLimitCeiling)), 1, 48);
 
-        public void ScaleDownOnRateLimit()
+        public void ScaleDownOnRateLimit(int currentTarget, long? nowTickOverride = null)
         {
-            var now = Environment.TickCount64;
+            var now = nowTickOverride ?? Environment.TickCount64;
             var prevTick = Volatile.Read(ref _lastScaleDownTick);
-            if (now - prevTick < 1500)
+            if (prevTick != 0 && now - prevTick < 1500)
             {
                 return;
             }
@@ -1230,15 +1389,54 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 return;
             }
 
+            Interlocked.Exchange(ref _lastRecoverTick, now);
+
             while (true)
             {
-                var current = Volatile.Read(ref _limit);
-                var next = Math.Max(4, current / 2);
-                if (next >= current || Interlocked.CompareExchange(ref _limit, next, current) == current)
+                var current = Volatile.Read(ref _rateLimitCeiling);
+                var reference = Math.Min(current, Math.Max(2, currentTarget));
+                var next = Math.Max(2, reference / 2);
+                if (next >= current || Interlocked.CompareExchange(ref _rateLimitCeiling, next, current) == current)
                 {
                     return;
                 }
             }
+        }
+
+        /// <summary>
+        /// AIMD recovery: after 10 seconds without HTTP 429/503 responses, gently steps concurrency
+        /// back up by +2 every 4 seconds toward the dynamic target so transient throttling never
+        /// permanently cripples a multi-GB download.
+        /// </summary>
+        public bool TryRecoverIfHealthy(int dynamicTarget, long? nowTickOverride = null)
+        {
+            var ceiling = Volatile.Read(ref _rateLimitCeiling);
+            var target = Math.Clamp(dynamicTarget, 1, 48);
+            if (ceiling >= target)
+            {
+                return false;
+            }
+
+            var now = nowTickOverride ?? Environment.TickCount64;
+            var lastDown = Volatile.Read(ref _lastScaleDownTick);
+            if (lastDown != 0 && now - lastDown < 10_000)
+            {
+                return false;
+            }
+
+            var lastRecover = Volatile.Read(ref _lastRecoverTick);
+            if (lastRecover != 0 && now - lastRecover < 4_000)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _lastRecoverTick, now, lastRecover) != lastRecover)
+            {
+                return false;
+            }
+
+            var next = Math.Min(target, ceiling + 2);
+            return Interlocked.CompareExchange(ref _rateLimitCeiling, next, ceiling) == ceiling;
         }
     }
 

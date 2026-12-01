@@ -184,6 +184,9 @@ public sealed partial class DownloadRowViewModel : ObservableObject
     public void ApplySnapshot(DownloadProgressSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        var hadChunks = Chunks.Count > 0;
+        var prevSummary = ChunksSummary;
+
         Filename = snapshot.Filename;
         Status = snapshot.Status;
         TotalBytes = snapshot.TotalBytes;
@@ -213,7 +216,22 @@ public sealed partial class DownloadRowViewModel : ObservableObject
             }
         }
 
-        NotifyComputedProperties();
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(ProgressDisplay));
+        OnPropertyChanged(nameof(SizeDisplay));
+        OnPropertyChanged(nameof(SpeedDisplay));
+        OnPropertyChanged(nameof(EtaDisplay));
+        OnPropertyChanged(nameof(StatusDisplay));
+
+        if (hadChunks != (Chunks.Count > 0))
+        {
+            OnPropertyChanged(nameof(HasChunks));
+        }
+
+        if (!string.Equals(prevSummary, ChunksSummary, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(ChunksSummary));
+        }
     }
 
     public void ApplyTorrentSnapshot(TorrentProgressSnapshot snapshot)
