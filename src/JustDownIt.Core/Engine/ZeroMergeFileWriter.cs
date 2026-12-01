@@ -1,14 +1,19 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace JustDownIt.Core.Engine;
 
 /// <summary>
-/// Thread-safe Zero-Merge file writer backed by <see cref="RandomAccess"/> and pre-allocation.
-/// Multiple workers write concurrently to exact byte offsets without post-download merging.
+/// Thread-safe Zero-Merge file writer backed by <see cref="RandomAccess"/>, Windows NTFS sparse
+/// pre-allocation (eliminating synchronous zero-fill stalls on out-of-order chunk writes), and
+/// ping-pong double-buffered async disk flushes so network workers never stall waiting for SSD I/O.
 /// </summary>
-public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
+public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
 {
+    private const uint FsctlSetSparse = 0x000900C4;
+    private const long SparseThresholdBytes = 4 * 1024 * 1024; // 4 MB
+
     private readonly SafeFileHandle _handle;
     private int _disposed;
 
@@ -34,13 +39,19 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
                     FileAccess.ReadWrite,
                     FileShare.ReadWrite,
                     FileOptions.Asynchronous,
-                    preallocationSize: totalBytes);
+                    preallocationSize: totalBytes >= SparseThresholdBytes ? 0 : totalBytes);
+
+                if (totalBytes >= SparseThresholdBytes)
+                {
+                    TryMarkSparse(_handle);
+                }
+
                 RandomAccess.SetLength(_handle, totalBytes);
                 return;
             }
             catch (IOException)
             {
-                // Fallback if file already exists or filesystem rejects preallocation hints.
+                // Fallback if file already exists or filesystem rejects creation hints.
             }
             catch (UnauthorizedAccessException)
             {
@@ -57,6 +68,11 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
 
         if (totalBytes > 0 && RandomAccess.GetLength(_handle) < totalBytes)
         {
+            if (totalBytes >= SparseThresholdBytes)
+            {
+                TryMarkSparse(_handle);
+            }
+
             RandomAccess.SetLength(_handle, totalBytes);
         }
     }
@@ -75,6 +91,43 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
         return new ChunkBufferedWriter(this, flushThresholdBytes, onFlushed);
     }
 
+    private static void TryMarkSparse(SafeFileHandle handle)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            _ = DeviceIoControl(
+                handle,
+                FsctlSetSparse,
+                nint.Zero,
+                0,
+                nint.Zero,
+                0,
+                out _,
+                nint.Zero);
+        }
+        catch (Exception)
+        {
+            // Non-NTFS filesystems (FAT32/exFAT) do not support sparse files; proceed normally.
+        }
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeviceIoControl(
+        SafeFileHandle hDevice,
+        uint dwIoControlCode,
+        nint lpInBuffer,
+        uint nInBufferSize,
+        nint lpOutBuffer,
+        uint nOutBufferSize,
+        out uint lpBytesReturned,
+        nint lpOverlapped);
+
     public ValueTask DisposeAsync()
     {
         Dispose();
@@ -90,15 +143,17 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Rents a pooled buffer (1 MB-4 MB) per active worker to batch contiguous writes
-    /// and minimize SSD wakeups and GC allocations.
+    /// Ping-pong double-buffered writer per worker: overlaps SSD writes in the background
+    /// while the worker immediately resumes reading from the TCP socket.
     /// </summary>
     public sealed class ChunkBufferedWriter : IAsyncDisposable, IDisposable
     {
         private readonly ZeroMergeFileWriter _owner;
         private readonly Action<long> _onFlushed;
-        private byte[]? _buffer;
         private readonly int _flushThreshold;
+        private byte[]? _activeBuffer;
+        private byte[]? _flushingBuffer;
+        private Task? _pendingFlushTask;
         private int _bufferedLength;
         private long _bufferStartOffset = -1;
         private bool _disposed;
@@ -108,7 +163,8 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
             _owner = owner;
             _onFlushed = onFlushed ?? throw new ArgumentNullException(nameof(onFlushed));
             _flushThreshold = Math.Clamp(flushThresholdBytes, 65_536, 4_194_304);
-            _buffer = ArrayPool<byte>.Shared.Rent(_flushThreshold);
+            _activeBuffer = ArrayPool<byte>.Shared.Rent(_flushThreshold);
+            _flushingBuffer = ArrayPool<byte>.Shared.Rent(_flushThreshold);
         }
 
         public async ValueTask AppendAsync(long fileOffset, ReadOnlyMemory<byte> data, CancellationToken ct)
@@ -120,14 +176,13 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
                 return;
             }
 
-            var buffer = _buffer ?? throw new ObjectDisposedException(nameof(ChunkBufferedWriter));
             var sourceOffset = 0;
 
             while (sourceOffset < data.Length)
             {
                 if (_bufferedLength > 0 && fileOffset != _bufferStartOffset + _bufferedLength)
                 {
-                    await FlushAsync(ct).ConfigureAwait(false);
+                    await DispatchActiveBufferAsync(ct).ConfigureAwait(false);
                 }
 
                 if (_bufferedLength == 0)
@@ -135,6 +190,7 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
                     _bufferStartOffset = fileOffset;
                 }
 
+                var buffer = _activeBuffer ?? throw new ObjectDisposedException(nameof(ChunkBufferedWriter));
                 var spaceLeft = _flushThreshold - _bufferedLength;
                 var toCopy = Math.Min(spaceLeft, data.Length - sourceOffset);
 
@@ -145,14 +201,62 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
 
                 if (_bufferedLength >= _flushThreshold)
                 {
-                    await FlushAsync(ct).ConfigureAwait(false);
+                    await DispatchActiveBufferAsync(ct).ConfigureAwait(false);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Awaits any in-flight background write, swaps buffers, and launches an asynchronous
+        /// disk write so the caller immediately returns to network reads without stalling.
+        /// </summary>
+        private async ValueTask DispatchActiveBufferAsync(CancellationToken ct)
+        {
+            if (_disposed || _bufferedLength == 0 || _activeBuffer is null || _flushingBuffer is null)
+            {
+                return;
+            }
+
+            await AwaitPendingFlushAsync().ConfigureAwait(false);
+
+            var length = _bufferedLength;
+            var startOffset = _bufferStartOffset;
+
+            // Swap ping-pong buffers so the network worker can immediately fill the other buffer.
+            (_activeBuffer, _flushingBuffer) = (_flushingBuffer, _activeBuffer);
+            _bufferedLength = 0;
+            _bufferStartOffset = -1;
+
+            var writeBuffer = _flushingBuffer;
+            _pendingFlushTask = WriteAndNotifyAsync(writeBuffer, startOffset, length, ct);
+        }
+
+        private async Task WriteAndNotifyAsync(byte[] buffer, long startOffset, int length, CancellationToken ct)
+        {
+            await _owner.WriteAsync(startOffset, buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+            _onFlushed(startOffset + length);
+        }
+
+        private async ValueTask AwaitPendingFlushAsync()
+        {
+            var pending = _pendingFlushTask;
+            if (pending is not null)
+            {
+                _pendingFlushTask = null;
+                await pending.ConfigureAwait(false);
             }
         }
 
         public async ValueTask FlushAsync(CancellationToken ct)
         {
-            if (_disposed || _bufferedLength == 0 || _buffer is null)
+            if (_disposed)
+            {
+                return;
+            }
+
+            await AwaitPendingFlushAsync().ConfigureAwait(false);
+
+            if (_bufferedLength == 0 || _activeBuffer is null)
             {
                 return;
             }
@@ -160,17 +264,36 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
             var length = _bufferedLength;
             var startOffset = _bufferStartOffset;
 
-            await _owner.WriteAsync(startOffset, _buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+            await _owner.WriteAsync(startOffset, _activeBuffer.AsMemory(0, length), ct).ConfigureAwait(false);
 
             _bufferedLength = 0;
             _bufferStartOffset = -1;
             _onFlushed(startOffset + length);
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
-            Dispose();
-            return ValueTask.CompletedTask;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            var pending = _pendingFlushTask;
+            _pendingFlushTask = null;
+            if (pending is not null)
+            {
+                try
+                {
+                    await pending.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Ensure pooled buffers are always returned safely after I/O completes.
+                }
+            }
+
+            ReturnBuffers();
         }
 
         public void Dispose()
@@ -181,10 +304,35 @@ public sealed class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
             }
 
             _disposed = true;
-            var rented = Interlocked.Exchange(ref _buffer, null);
-            if (rented is not null)
+            var pending = _pendingFlushTask;
+            _pendingFlushTask = null;
+            if (pending is not null && !pending.IsCompleted)
             {
-                ArrayPool<byte>.Shared.Return(rented);
+                try
+                {
+                    pending.GetAwaiter().GetResult();
+                }
+                catch
+                {
+                    // Ensure pooled buffers are never returned while RandomAccess.WriteAsync still reads them.
+                }
+            }
+
+            ReturnBuffers();
+        }
+
+        private void ReturnBuffers()
+        {
+            var active = Interlocked.Exchange(ref _activeBuffer, null);
+            if (active is not null)
+            {
+                ArrayPool<byte>.Shared.Return(active);
+            }
+
+            var flushing = Interlocked.Exchange(ref _flushingBuffer, null);
+            if (flushing is not null)
+            {
+                ArrayPool<byte>.Shared.Return(flushing);
             }
         }
     }

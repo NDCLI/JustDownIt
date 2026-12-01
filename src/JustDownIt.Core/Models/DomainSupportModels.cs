@@ -83,6 +83,7 @@ public sealed class PortableSettings
     public int ReadTimeoutSeconds { get; set; } = 20;
     public bool AutoReconnectOnNetworkDrop { get; set; } = true;
     public bool LowImpactPerformanceMode { get; set; }
+    public bool EnableTurboAutoScaling { get; set; } = true;
 
     // UI, Appearance & Localization preferences
     public string Language { get; set; } = "system";

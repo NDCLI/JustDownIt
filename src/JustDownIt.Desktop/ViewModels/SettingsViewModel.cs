@@ -37,7 +37,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _defaultDownloadDirectory = string.Empty;
 
     [ObservableProperty]
-    private int _defaultMaxConnections = 8;
+    private int _defaultMaxConnections = 16;
 
     [ObservableProperty]
     private long _globalSpeedLimitKbps;
@@ -50,6 +50,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _lowImpactPerformanceMode;
+
+    [ObservableProperty]
+    private bool _enableTurboAutoScaling = true;
 
     [ObservableProperty]
     private string _selectedLanguage = "system";
@@ -281,6 +284,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ReadTimeoutSeconds = _settings.ReadTimeoutSeconds;
             AutoReconnectOnNetworkDrop = _settings.AutoReconnectOnNetworkDrop;
             LowImpactPerformanceMode = _settings.LowImpactPerformanceMode;
+            EnableTurboAutoScaling = _settings.EnableTurboAutoScaling;
 
             SelectedLanguage = LocalizationManager.NormalizeCode(_settings.Language);
             SelectedTheme = normalized.Theme;
@@ -591,11 +595,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.DefaultDownloadDirectory = string.IsNullOrWhiteSpace(DefaultDownloadDirectory)
             ? _settings.DefaultDownloadDirectory
             : DefaultDownloadDirectory.Trim();
-        _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 32);
+        _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 48);
         _settings.GlobalSpeedLimitBps = Math.Max(0, GlobalSpeedLimitKbps) * 1024L;
         _settings.ReadTimeoutSeconds = Math.Clamp(ReadTimeoutSeconds, 5, 120);
         _settings.AutoReconnectOnNetworkDrop = AutoReconnectOnNetworkDrop;
         _settings.LowImpactPerformanceMode = LowImpactPerformanceMode;
+        _settings.EnableTurboAutoScaling = EnableTurboAutoScaling;
 
         var normalized = ThemeManagerService.NormalizeAppearance(new PortableSettings
         {

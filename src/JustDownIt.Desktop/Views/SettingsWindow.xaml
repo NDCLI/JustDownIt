@@ -462,7 +462,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="{loc:Loc Settings_MaxConnections}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                            <ui:NumberBox Value="{Binding DefaultMaxConnections}" Minimum="1" Maximum="32" />
+                                            <ui:NumberBox Value="{Binding DefaultMaxConnections}" Minimum="1" Maximum="48" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="{loc:Loc Settings_SpeedLimit}" FontWeight="SemiBold" Margin="0,0,0,4" />
@@ -479,6 +479,7 @@
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource App.TextPrimary}"
                                                Margin="0,0,0,10" />
+                                    <CheckBox Content="{loc:Loc Settings_TurboAutoScaling}" IsChecked="{Binding EnableTurboAutoScaling}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_AutoReconnect}" IsChecked="{Binding AutoReconnectOnNetworkDrop}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_LowImpactMode}" IsChecked="{Binding LowImpactPerformanceMode}" Margin="0,0,0,12" />
                                     <Grid>

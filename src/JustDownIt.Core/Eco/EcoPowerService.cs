@@ -92,7 +92,7 @@ public sealed class EcoPowerService : IEcoPowerService
     {
         lock (_sync)
         {
-            var clampedRequested = Math.Clamp(requestedConnections, 1, 32);
+            var clampedRequested = Math.Clamp(requestedConnections, 1, 48);
             return BuildPolicy(_currentProfile, clampedRequested, ShouldEnableEcoQoS_NoLock());
         }
     }
@@ -163,7 +163,7 @@ public sealed class EcoPowerService : IEcoPowerService
         var preferEco = ShouldEnableEcoQoS_NoLock();
         _ecoQoSController.SetEcoMode(preferEco);
 
-        var nextPolicy = BuildPolicy(_currentProfile, Math.Clamp(_settings.DefaultMaxConnections, 1, 32), preferEco);
+        var nextPolicy = BuildPolicy(_currentProfile, Math.Clamp(_settings.DefaultMaxConnections, 1, 48), preferEco);
         if (nextPolicy == _currentPolicy)
         {
             return null;
@@ -209,7 +209,7 @@ public sealed class EcoPowerService : IEcoPowerService
 
             _ => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
-                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 32),
+                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 48),
                 FlushBufferSizeBytes: Math.Clamp(_settings.BufferFlushSizeAcBytes, 65_536, 4_194_304),
                 UiRefreshIntervalMs: AcUiRefreshIntervalMs,
                 AnimationsEnabled: true,

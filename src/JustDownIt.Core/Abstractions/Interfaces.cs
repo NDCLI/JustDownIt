@@ -124,19 +124,23 @@ public sealed class DownloadTaskContext
         int readTimeoutSeconds = 20,
         bool autoReconnectOnNetworkDrop = true,
         bool lowImpactMode = false,
-        Func<bool>? isNetworkAvailableProvider = null)
+        Func<bool>? isNetworkAvailableProvider = null,
+        bool enableTurboAutoScaling = true,
+        bool isAcPower = true)
     {
         Item = item;
         Coordinator = coordinator;
         FileWriter = fileWriter;
         BandwidthLimiter = bandwidthLimiter;
-        EffectiveMaxConnections = Math.Clamp(effectiveMaxConnections, 1, 32);
+        EffectiveMaxConnections = Math.Clamp(effectiveMaxConnections, 1, 48);
         BufferFlushSizeBytes = Math.Clamp(bufferFlushSizeBytes, 65_536, 4_194_304);
         MaxRetries = Math.Max(0, maxRetries);
         BaseRetryDelayMs = Math.Max(50, baseRetryDelayMs);
         ReadTimeoutSeconds = Math.Clamp(readTimeoutSeconds, 1, 120);
         AutoReconnectOnNetworkDrop = autoReconnectOnNetworkDrop;
         LowImpactMode = lowImpactMode;
+        EnableTurboAutoScaling = enableTurboAutoScaling;
+        IsAcPower = isAcPower;
         _urlProvider = urlProvider;
         _headersProvider = headersProvider;
         _cookiesProvider = cookiesProvider;
@@ -158,6 +162,8 @@ public sealed class DownloadTaskContext
     public int ReadTimeoutSeconds { get; }
     public bool AutoReconnectOnNetworkDrop { get; }
     public bool LowImpactMode { get; }
+    public bool EnableTurboAutoScaling { get; }
+    public bool IsAcPower { get; }
 
     public string GetCurrentUrl() => _urlProvider();
     public IReadOnlyDictionary<string, string>? GetHeaders() => _headersProvider();

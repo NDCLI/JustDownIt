@@ -324,6 +324,59 @@ public sealed class P2EcosystemAndUxTests : IDisposable
         Assert.All(observedProtocols, static p => Assert.Equal("HTTP/1.1", p));
     }
 
+    [Fact]
+    public async Task TurboAutoScalingAndDoubleBufferedSparseWriter_ScaleCleanlyAndPreserveExactBytes()
+    {
+        // 1. Turbo auto-scaling adapts cleanly by file size, power profile, and low-impact mode.
+        Assert.Equal(1, HttpProtocolHandler.ComputeEffectiveWorkerCount(16, 100L * 1024 * 1024, false, true, false, true));
+        Assert.Equal(16, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 8L * 1024 * 1024, true, true, false, true));
+        Assert.Equal(32, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 24L * 1024 * 1024, true, true, false, true));
+        Assert.Equal(48, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 200L * 1024 * 1024, true, true, false, true));
+        Assert.Equal(8, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 200L * 1024 * 1024, true, false, false, true));
+        Assert.Equal(8, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 200L * 1024 * 1024, true, true, true, true));
+        Assert.Equal(8, HttpProtocolHandler.ComputeEffectiveWorkerCount(8, 200L * 1024 * 1024, true, true, false, false));
+
+        // 2. Sparse NTFS pre-allocation + ping-pong double-buffered concurrent out-of-order writes produce byte-exact output.
+        const int totalBytes = 6 * 1024 * 1024;
+        const int workers = 24;
+        const int chunkSize = totalBytes / workers;
+        var expected = new byte[totalBytes];
+        Random.Shared.NextBytes(expected);
+
+        var outPath = Path.Combine(_tempDir, "sparse_doublebuf.part");
+        await using (var writer = new ZeroMergeFileWriter(outPath, totalBytes))
+        {
+            var tasks = new Task[workers];
+            for (var i = 0; i < workers; i++)
+            {
+                // Deliberately write in reverse order so highest offset writes first (tests NTFS sparse + out-of-order writes).
+                var idx = workers - 1 - i;
+                var start = idx * chunkSize;
+                var len = idx == workers - 1 ? totalBytes - start : chunkSize;
+                tasks[i] = Task.Run(async () =>
+                {
+                    long lastCommitted = start;
+                    await using var bufWriter = writer.CreateBufferedWriter(65_536, committed => lastCommitted = committed);
+                    var offset = 0;
+                    while (offset < len)
+                    {
+                        var slice = Math.Min(32_768, len - offset);
+                        await bufWriter.AppendAsync(start + offset, expected.AsMemory(start + offset, slice), CancellationToken.None);
+                        offset += slice;
+                    }
+
+                    await bufWriter.FlushAsync(CancellationToken.None);
+                    Assert.Equal(start + len, lastCommitted);
+                });
+            }
+
+            await Task.WhenAll(tasks);
+        }
+
+        var actual = await File.ReadAllBytesAsync(outPath);
+        Assert.Equal(expected, actual);
+    }
+
     private sealed class StubHttpHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;

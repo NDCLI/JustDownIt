@@ -54,7 +54,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{loc:Loc Add_Connections}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                <ui:NumberBox Value="{Binding MaxConnections}" Minimum="1" Maximum="32" />
+                                <ui:NumberBox Value="{Binding MaxConnections}" Minimum="1" Maximum="48" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="{loc:Loc Add_SpeedLimit}" FontWeight="SemiBold" Margin="0,0,0,4" />

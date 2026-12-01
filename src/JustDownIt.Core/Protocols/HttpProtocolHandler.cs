@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
@@ -20,8 +21,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 {
     private const int NetworkReadBufferSize = 262_144; // 256 KB
     private const int Http2StreamWindowBytes = 16 * 1024 * 1024; // 16 MB BDP receive window
+    private const long DnsCacheTtlMs = 60_000;
     private readonly ConcurrentDictionary<string, byte> _http3DisabledHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _http2RequiredHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (IPAddress[] Addresses, long ExpiryTick)> _dnsCache = new(StringComparer.OrdinalIgnoreCase);
+    private int _dnsRoundRobinCounter;
     private readonly ILogger<HttpProtocolHandler> _logger;
     private readonly HttpClient _directClient;
 
@@ -185,6 +189,41 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
     }
 
+    internal static int ComputeEffectiveWorkerCount(
+        int requestedConnections,
+        long totalBytes,
+        bool supportsRanges,
+        bool enableTurboAutoScaling,
+        bool lowImpactMode,
+        bool isAcPower)
+    {
+        if (!supportsRanges)
+        {
+            return 1;
+        }
+
+        var baseCount = Math.Clamp(requestedConnections, 1, 48);
+        if (enableTurboAutoScaling && !lowImpactMode && isAcPower && totalBytes > 0)
+        {
+            var turboTarget = totalBytes switch
+            {
+                >= 64L * 1024 * 1024 => 48,
+                >= 16L * 1024 * 1024 => 32,
+                >= 4L * 1024 * 1024 => 16,
+                _ => baseCount
+            };
+            baseCount = Math.Max(baseCount, turboTarget);
+        }
+
+        if (totalBytes > 0)
+        {
+            var maxUseful = (int)Math.Clamp(totalBytes / SegmentCoordinator.MinWorkStealRemainingBytes, 1L, 48L);
+            return Math.Clamp(baseCount, 1, maxUseful);
+        }
+
+        return Math.Clamp(baseCount, 1, 48);
+    }
+
     public async Task DownloadAsync(DownloadTaskContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -196,7 +235,15 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             RemoteResourceChangedException? remoteChangedEx = null;
-            var workerCount = context.Item.SupportsRanges ? context.EffectiveMaxConnections : 1;
+            var workerCount = ComputeEffectiveWorkerCount(
+                context.EffectiveMaxConnections,
+                context.Item.TotalBytes,
+                context.Item.SupportsRanges,
+                context.EnableTurboAutoScaling,
+                context.LowImpactMode,
+                context.IsAcPower);
+
+            var workerBudget = new WorkerConcurrencyBudget(workerCount);
             var workers = new Task[workerCount];
 
             for (var i = 0; i < workerCount; i++)
@@ -206,7 +253,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 {
                     try
                     {
-                        await RunWorkerAsync(workerId, client, context, sessionCts.Token).ConfigureAwait(false);
+                        await RunWorkerAsync(workerId, client, context, workerBudget, sessionCts.Token).ConfigureAwait(false);
                     }
                     catch (RemoteResourceChangedException ex)
                     {
@@ -236,10 +283,16 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         int workerId,
         HttpClient client,
         DownloadTaskContext context,
+        WorkerConcurrencyBudget workerBudget,
         CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            if (workerId >= workerBudget.Limit)
+            {
+                return;
+            }
+
             if (!context.Coordinator.TryAcquireNextSegment(out var lease) &&
                 !context.Coordinator.TryStealWork(out lease))
             {
@@ -251,7 +304,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 return;
             }
 
-            await DownloadSegmentWithRetriesAsync(workerId, lease, client, context, ct).ConfigureAwait(false);
+            await DownloadSegmentWithRetriesAsync(workerId, lease, client, context, workerBudget, ct).ConfigureAwait(false);
         }
     }
 
@@ -260,6 +313,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         SegmentLease lease,
         HttpClient client,
         DownloadTaskContext context,
+        WorkerConcurrencyBudget workerBudget,
         CancellationToken ct)
     {
         var attempt = 0;
@@ -296,6 +350,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             {
                 attempt++;
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+                workerBudget.ScaleDownOnRateLimit();
 
                 var delayMs = ex.RetryAfter is { } retryAfter
                     ? Math.Clamp((int)retryAfter.TotalMilliseconds, 500, 60_000)
@@ -303,7 +358,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
                 await context.LogAsync(
                     "Warning",
-                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
+                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; concurrency capped at {workerBudget.Limit}, retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
                     .ConfigureAwait(false);
 
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
@@ -789,7 +844,9 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         if (request.Headers.UserAgent.Count == 0)
         {
-            request.Headers.TryAddWithoutValidation("User-Agent", "JustDownIt/0.1 (Windows NT)");
+            request.Headers.TryAddWithoutValidation(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 JustDownIt/1.0");
         }
 
         return request;
@@ -1010,7 +1067,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         return disposableProxyClient;
     }
 
-    private static HttpClient CreateHttpClient(ProxyConfig? proxy)
+    private HttpClient CreateHttpClient(ProxyConfig? proxy)
     {
         var handler = new SocketsHttpHandler
         {
@@ -1024,7 +1081,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
             KeepAlivePingDelay = TimeSpan.FromSeconds(15),
             KeepAlivePingTimeout = TimeSpan.FromSeconds(5),
-            MaxConnectionsPerServer = 64,
+            MaxConnectionsPerServer = 128,
             UseCookies = false
         };
 
@@ -1034,11 +1091,120 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             handler.UseProxy = true;
             handler.Proxy = webProxy;
         }
+        else
+        {
+            // Spread parallel connections across all CDN edge IPs returned by DNS (round-robin)
+            // with TCP_NODELAY and automatic per-IP failover, while preserving OS TCP Auto-Tuning.
+            handler.ConnectCallback = ConnectMultiIpRoundRobinAsync;
+        }
 
         return new HttpClient(handler, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
+    }
+
+    private async ValueTask<Stream> ConnectMultiIpRoundRobinAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken ct)
+    {
+        var host = context.DnsEndPoint.Host;
+        var port = context.DnsEndPoint.Port;
+
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(host, out var literalIp))
+        {
+            addresses = [literalIp];
+        }
+        else
+        {
+            var now = Environment.TickCount64;
+            if (_dnsCache.TryGetValue(host, out var cached) && now < cached.ExpiryTick && cached.Addresses.Length > 0)
+            {
+                addresses = cached.Addresses;
+            }
+            else
+            {
+                addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+                if (addresses.Length > 0)
+                {
+                    _dnsCache[host] = (addresses, now + DnsCacheTtlMs);
+                }
+            }
+        }
+
+        if (addresses.Length == 0)
+        {
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        var startIndex = addresses.Length == 1
+            ? 0
+            : (int)((uint)Interlocked.Increment(ref _dnsRoundRobinCounter) % (uint)addresses.Length);
+
+        Exception? lastException = null;
+        var attempts = Math.Min(addresses.Length, 4);
+        for (var offset = 0; offset < attempts; offset++)
+        {
+            var ip = addresses[(startIndex + offset) % addresses.Length];
+            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            {
+                NoDelay = true
+            };
+
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(ip, port), ct).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && offset + 1 < attempts)
+            {
+                socket.Dispose();
+                lastException = ex;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        throw lastException ?? new SocketException((int)SocketError.HostUnreachable);
+    }
+
+    private sealed class WorkerConcurrencyBudget
+    {
+        private int _limit;
+        private long _lastScaleDownTick;
+
+        public WorkerConcurrencyBudget(int initialLimit) => _limit = Math.Max(1, initialLimit);
+
+        public int Limit => Volatile.Read(ref _limit);
+
+        public void ScaleDownOnRateLimit()
+        {
+            var now = Environment.TickCount64;
+            var prevTick = Volatile.Read(ref _lastScaleDownTick);
+            if (now - prevTick < 1500)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _lastScaleDownTick, now, prevTick) != prevTick)
+            {
+                return;
+            }
+
+            while (true)
+            {
+                var current = Volatile.Read(ref _limit);
+                var next = Math.Max(4, current / 2);
+                if (next >= current || Interlocked.CompareExchange(ref _limit, next, current) == current)
+                {
+                    return;
+                }
+            }
+        }
     }
 
     public void Dispose()

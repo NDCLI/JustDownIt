@@ -138,7 +138,7 @@ public sealed class DownloadEngine : IDownloadEngine
             AuthType = request.Auth?.Type ?? AuthType.None,
             AuthPayload = request.Auth is not null ? JsonSerializer.Serialize(request.Auth) : null,
             ProxyJson = request.Proxy is not null ? JsonSerializer.Serialize(request.Proxy) : null,
-            MaxConnections = Math.Clamp(request.MaxConnections > 0 ? request.MaxConnections : _settings.DefaultMaxConnections, 1, 32),
+            MaxConnections = Math.Clamp(request.MaxConnections > 0 ? request.MaxConnections : _settings.DefaultMaxConnections, 1, 48),
             SpeedLimitBps = Math.Max(0, request.SpeedLimitBps),
             ExpectedHashAlgo = request.ExpectedHashAlgo?.ToString(),
             ExpectedHashValue = request.ExpectedHashValue,
@@ -409,7 +409,9 @@ public sealed class DownloadEngine : IDownloadEngine
                         logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None),
                         readTimeoutSeconds: _settings.ReadTimeoutSeconds,
                         autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
-                        lowImpactMode: _settings.LowImpactPerformanceMode);
+                        lowImpactMode: _settings.LowImpactPerformanceMode,
+                        enableTurboAutoScaling: _settings.EnableTurboAutoScaling,
+                        isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower);
 
                     await handler.DownloadAsync(context, ct).ConfigureAwait(false);
                     break;
