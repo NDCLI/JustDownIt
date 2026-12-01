@@ -44,10 +44,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _selectedCategoryFilter = "All";
 
     [ObservableProperty]
+    private string _selectedProtocolFilter = "All";
+
+    [ObservableProperty]
+    private bool _isCategoriesExpanded = true;
+
+    [ObservableProperty]
     private SidebarFilterOption? _selectedStatusOption;
 
     [ObservableProperty]
     private SidebarFilterOption? _selectedCategoryOption;
+
+    [ObservableProperty]
+    private SidebarFilterOption? _selectedMediaOption;
+
+    [ObservableProperty]
+    private SidebarFilterOption? _selectedTorrentOption;
 
     [ObservableProperty]
     private string _selectedQueueFilter = "All";
@@ -148,6 +160,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             new("Torrents", "Filter_Category_Torrents", _localization.Get("Filter_Category_Torrents"), SymbolRegular.Globe24)
         ];
 
+        MediaFilterOptions =
+        [
+            new("Media", "Sidebar_MediaItem", _localization.Get("Sidebar_MediaItem"), SymbolRegular.Video24)
+        ];
+
+        TorrentFilterOptions =
+        [
+            new("Torrent", "Sidebar_TorrentItem", _localization.Get("Sidebar_TorrentItem"), SymbolRegular.Globe24)
+        ];
+
         _selectedStatusOption = StatusFilterOptions[0];
         _selectedCategoryOption = CategoryFilterOptions[0];
 
@@ -169,6 +191,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<DownloadLogEntry> SelectedItemLogs { get; } = [];
     public ObservableCollection<SidebarFilterOption> StatusFilterOptions { get; }
     public ObservableCollection<SidebarFilterOption> CategoryFilterOptions { get; }
+    public ObservableCollection<SidebarFilterOption> MediaFilterOptions { get; }
+    public ObservableCollection<SidebarFilterOption> TorrentFilterOptions { get; }
 
     public IReadOnlyList<string> StatusFilters { get; } =
         ["All", "Downloading", "Paused", "Completed", "Failed", "Queued"];
@@ -210,12 +234,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _syncingFilters = true;
         try
         {
+            SelectedMediaOption = null;
+            SelectedTorrentOption = null;
+            SelectedProtocolFilter = "All";
             SelectedStatusFilter = value.Key;
         }
         finally
         {
             _syncingFilters = false;
         }
+
+        ApplyFilters();
     }
 
     partial void OnSelectedCategoryOptionChanged(SidebarFilterOption? value)
@@ -228,11 +257,89 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _syncingFilters = true;
         try
         {
+            SelectedMediaOption = null;
+            SelectedTorrentOption = null;
+            SelectedProtocolFilter = "All";
             SelectedCategoryFilter = value.Key;
         }
         finally
         {
             _syncingFilters = false;
+        }
+
+        ApplyFilters();
+    }
+
+    partial void OnSelectedMediaOptionChanged(SidebarFilterOption? value)
+    {
+        if (_syncingFilters || value is null)
+        {
+            return;
+        }
+
+        _syncingFilters = true;
+        try
+        {
+            SelectedTorrentOption = null;
+            SelectedStatusFilter = "All";
+            SelectedStatusOption = StatusFilterOptions.FirstOrDefault();
+            SelectedCategoryFilter = "All";
+            SelectedCategoryOption = CategoryFilterOptions.FirstOrDefault();
+            SelectedProtocolFilter = "Media";
+        }
+        finally
+        {
+            _syncingFilters = false;
+        }
+
+        ApplyFilters();
+    }
+
+    partial void OnSelectedTorrentOptionChanged(SidebarFilterOption? value)
+    {
+        if (_syncingFilters || value is null)
+        {
+            return;
+        }
+
+        _syncingFilters = true;
+        try
+        {
+            SelectedMediaOption = null;
+            SelectedStatusFilter = "All";
+            SelectedStatusOption = StatusFilterOptions.FirstOrDefault();
+            SelectedCategoryFilter = "All";
+            SelectedCategoryOption = CategoryFilterOptions.FirstOrDefault();
+            SelectedProtocolFilter = "Torrent";
+        }
+        finally
+        {
+            _syncingFilters = false;
+        }
+
+        ApplyFilters();
+    }
+
+    partial void OnSelectedProtocolFilterChanged(string value)
+    {
+        if (!_syncingFilters)
+        {
+            _syncingFilters = true;
+            try
+            {
+                SelectedMediaOption = string.Equals(value, "Media", StringComparison.OrdinalIgnoreCase)
+                    ? MediaFilterOptions.FirstOrDefault()
+                    : null;
+                SelectedTorrentOption = string.Equals(value, "Torrent", StringComparison.OrdinalIgnoreCase)
+                    ? TorrentFilterOptions.FirstOrDefault()
+                    : null;
+            }
+            finally
+            {
+                _syncingFilters = false;
+            }
+
+            ApplyFilters();
         }
     }
 
@@ -249,9 +356,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 _syncingFilters = false;
             }
-        }
 
-        ApplyFilters();
+            ApplyFilters();
+        }
     }
 
     partial void OnSelectedCategoryFilterChanged(string value)
@@ -267,9 +374,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 _syncingFilters = false;
             }
-        }
 
-        ApplyFilters();
+            ApplyFilters();
+        }
     }
 
     partial void OnSelectedQueueFilterChanged(string value) => ApplyFilters();
@@ -511,10 +618,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 opt.Count = AllDownloads.Count(r => string.Equals(r.Category, opt.Key, StringComparison.OrdinalIgnoreCase));
             }
         }
+
+        foreach (var opt in MediaFilterOptions)
+        {
+            opt.Count = AllDownloads.Count(static r => r.Protocol == DownloadProtocol.Media);
+        }
+
+        foreach (var opt in TorrentFilterOptions)
+        {
+            opt.Count = AllDownloads.Count(static r => r.Protocol == DownloadProtocol.Torrent);
+        }
     }
 
     private bool MatchesFilters(DownloadRowViewModel row)
     {
+        if (!string.Equals(SelectedProtocolFilter, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.Equals(SelectedProtocolFilter, "Media", StringComparison.OrdinalIgnoreCase) &&
+                row.Protocol != DownloadProtocol.Media)
+            {
+                return false;
+            }
+
+            if (string.Equals(SelectedProtocolFilter, "Torrent", StringComparison.OrdinalIgnoreCase) &&
+                row.Protocol != DownloadProtocol.Torrent)
+            {
+                return false;
+            }
+        }
+
         if (!string.Equals(SelectedStatusFilter, "All", StringComparison.OrdinalIgnoreCase))
         {
             if (!string.Equals(row.Status.ToString(), SelectedStatusFilter, StringComparison.OrdinalIgnoreCase))
@@ -599,6 +731,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             foreach (var opt in CategoryFilterOptions)
+            {
+                opt.Label = _localization.Get(opt.LabelKey);
+            }
+
+            foreach (var opt in MediaFilterOptions)
+            {
+                opt.Label = _localization.Get(opt.LabelKey);
+            }
+
+            foreach (var opt in TorrentFilterOptions)
             {
                 opt.Label = _localization.Get(opt.LabelKey);
             }
@@ -765,6 +907,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _navigator.ShowSettingsWindow();
         ShowSpeedGraph = _settings.ShowSpeedGraphInInspector;
+        IsMiniWidgetVisible = _settings.EnableMiniWidget;
+        IsDropZoneVisible = _settings.EnableDropZone;
     }
 
     [RelayCommand]

@@ -95,6 +95,7 @@
                                                Margin="0,0,0,10" />
                                     <CheckBox Content="{loc:Loc Settings_EnableWidget}" IsChecked="{Binding EnableMiniWidget}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_EnableDropZone}" IsChecked="{Binding EnableDropZone}" Margin="0,0,0,8" />
+                                    <CheckBox Content="{loc:Loc Settings_PromptBrowserDownload}" IsChecked="{Binding PromptOnBrowserDownload}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_ClipboardMonitor}" IsChecked="{Binding EnableClipboardMonitor}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_ToastNotifications}" IsChecked="{Binding EnableToastNotifications}" Margin="0,0,0,8" />
                                     <CheckBox Content="{loc:Loc Settings_MinimizeTray}" IsChecked="{Binding MinimizeToTrayOnClose}" Margin="0,0,0,8" />
@@ -180,13 +181,34 @@
                                             <ComboBox ItemsSource="{Binding BackdropOptions}"
                                                       DisplayMemberPath="Label"
                                                       SelectedValuePath="Value"
-                                                      SelectedValue="{Binding SelectedBackdrop}" />
+                                                      SelectedValue="{Binding SelectedBackdrop}"
+                                                      Margin="0,0,0,10" />
+
+                                            <TextBlock Margin="0,2,0,2">
+                                                <Run Text="{loc:Loc Settings_BlurStrength}" />
+                                                <Run Text=": " />
+                                                <Run Text="{Binding BackdropBlurStrength, Mode=OneWay}" FontWeight="Bold" />
+                                                <Run Text="%" />
+                                            </TextBlock>
+                                            <Slider Minimum="0"
+                                                    Maximum="100"
+                                                    TickFrequency="5"
+                                                    IsSnapToTickEnabled="True"
+                                                    Value="{Binding BackdropBlurStrength}"
+                                                    Margin="0,0,0,6" />
+                                            <WrapPanel Margin="0,0,0,4">
+                                                <ui:Button Content="0%" Command="{Binding SetBackdropBlurPresetCommand}" CommandParameter="0" Padding="8,3" Margin="0,0,4,4" />
+                                                <ui:Button Content="25%" Command="{Binding SetBackdropBlurPresetCommand}" CommandParameter="25" Padding="8,3" Margin="0,0,4,4" />
+                                                <ui:Button Content="50%" Command="{Binding SetBackdropBlurPresetCommand}" CommandParameter="50" Padding="8,3" Margin="0,0,4,4" />
+                                                <ui:Button Content="75%" Command="{Binding SetBackdropBlurPresetCommand}" CommandParameter="75" Padding="8,3" Margin="0,0,4,4" />
+                                                <ui:Button Content="100%" Command="{Binding SetBackdropBlurPresetCommand}" CommandParameter="100" Padding="8,3" Margin="0,0,0,4" />
+                                            </WrapPanel>
 
                                             <TextBlock Text="{loc:Loc Settings_Win10BackdropHint}"
                                                        FontSize="11"
                                                        Opacity="0.68"
                                                        TextWrapping="Wrap"
-                                                       Margin="0,6,0,0" />
+                                                       Margin="0,4,0,0" />
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="2">
@@ -418,36 +440,63 @@
                 <!-- Tab 2: Downloads & Engine -->
                 <TabItem Header="Downloads">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <Border Style="{StaticResource AppCardStyle}" MaxWidth="{DynamicResource App.CardMaxWidth}">
-                            <StackPanel>
-                                <TextBlock Text="{loc:Loc Settings_Section_Storage}"
-                                           FontSize="{DynamicResource App.FontSize.Subtitle}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource App.TextPrimary}"
-                                           Margin="0,0,0,10" />
-                                <TextBlock Text="{loc:Loc Settings_DefaultDir}"
-                                           FontWeight="SemiBold"
-                                           Margin="0,0,0,4" />
-                                <ui:TextBox Text="{Binding DefaultDownloadDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                            Margin="0,0,0,12" />
+                        <StackPanel MaxWidth="{DynamicResource App.CardMaxWidth}">
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Settings_Section_Storage}"
+                                               FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,10" />
+                                    <TextBlock Text="{loc:Loc Settings_DefaultDir}"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,0,4" />
+                                    <ui:TextBox Text="{Binding DefaultDownloadDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                                Margin="0,0,0,12" />
 
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="12" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="{loc:Loc Settings_MaxConnections}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                        <ui:NumberBox Value="{Binding DefaultMaxConnections}" Minimum="1" Maximum="32" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="{loc:Loc Settings_SpeedLimit}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                        <ui:NumberBox Value="{Binding GlobalSpeedLimitKbps}" Minimum="0" />
-                                    </StackPanel>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Settings_MaxConnections}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                            <ui:NumberBox Value="{Binding DefaultMaxConnections}" Minimum="1" Maximum="32" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{loc:Loc Settings_SpeedLimit}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                            <ui:NumberBox Value="{Binding GlobalSpeedLimitKbps}" Minimum="0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Settings_Section_EngineReliability}"
+                                               FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,10" />
+                                    <CheckBox Content="{loc:Loc Settings_AutoReconnect}" IsChecked="{Binding AutoReconnectOnNetworkDrop}" Margin="0,0,0,8" />
+                                    <CheckBox Content="{loc:Loc Settings_LowImpactMode}" IsChecked="{Binding LowImpactPerformanceMode}" Margin="0,0,0,12" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="180" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{loc:Loc Settings_ReadTimeout}"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="Wrap" />
+                                        <ui:NumberBox Grid.Column="2" Value="{Binding ReadTimeoutSeconds}" Minimum="5" Maximum="120" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </ScrollViewer>
                 </TabItem>
 

@@ -361,6 +361,7 @@ public sealed class EndToEndPostProcessingAndTorrentBridgeTests : IAsyncLifetime
         public void ShowPowerCountdownDialog(PostCompletionAction action) { }
         public void ShowSettingsWindow() { }
         public void ShowTaskDetailsWindow(string downloadId) { }
+        public void ShowBrowserDownloadPopup(JustDownIt.Desktop.Services.BrowserDownloadInterceptedEventArgs args) { }
         public void SetMiniWidgetVisible(bool visible) { }
         public void SetDropZoneVisible(bool visible) { }
         public void CloseAuxiliaryWindows() { }

@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 
@@ -102,6 +103,7 @@ public sealed class DownloadTaskContext
     private readonly Func<ProxyConfig?> _proxyProvider;
     private readonly Action<int> _liveBytesCallback;
     private readonly Func<string, string, Task> _logCallback;
+    private readonly Func<bool> _isNetworkAvailableProvider;
 
     public DownloadTaskContext(
         DownloadItem item,
@@ -118,7 +120,11 @@ public sealed class DownloadTaskContext
         Func<AuthConfig?> authProvider,
         Func<ProxyConfig?> proxyProvider,
         Action<int> liveBytesCallback,
-        Func<string, string, Task> logCallback)
+        Func<string, string, Task> logCallback,
+        int readTimeoutSeconds = 20,
+        bool autoReconnectOnNetworkDrop = true,
+        bool lowImpactMode = false,
+        Func<bool>? isNetworkAvailableProvider = null)
     {
         Item = item;
         Coordinator = coordinator;
@@ -128,6 +134,9 @@ public sealed class DownloadTaskContext
         BufferFlushSizeBytes = Math.Clamp(bufferFlushSizeBytes, 65_536, 4_194_304);
         MaxRetries = Math.Max(0, maxRetries);
         BaseRetryDelayMs = Math.Max(50, baseRetryDelayMs);
+        ReadTimeoutSeconds = Math.Clamp(readTimeoutSeconds, 1, 120);
+        AutoReconnectOnNetworkDrop = autoReconnectOnNetworkDrop;
+        LowImpactMode = lowImpactMode;
         _urlProvider = urlProvider;
         _headersProvider = headersProvider;
         _cookiesProvider = cookiesProvider;
@@ -135,6 +144,7 @@ public sealed class DownloadTaskContext
         _proxyProvider = proxyProvider;
         _liveBytesCallback = liveBytesCallback;
         _logCallback = logCallback;
+        _isNetworkAvailableProvider = isNetworkAvailableProvider ?? NetworkInterface.GetIsNetworkAvailable;
     }
 
     public DownloadItem Item { get; }
@@ -145,12 +155,16 @@ public sealed class DownloadTaskContext
     public int BufferFlushSizeBytes { get; }
     public int MaxRetries { get; }
     public int BaseRetryDelayMs { get; }
+    public int ReadTimeoutSeconds { get; }
+    public bool AutoReconnectOnNetworkDrop { get; }
+    public bool LowImpactMode { get; }
 
     public string GetCurrentUrl() => _urlProvider();
     public IReadOnlyDictionary<string, string>? GetHeaders() => _headersProvider();
     public string? GetCookies() => _cookiesProvider();
     public AuthConfig? GetAuth() => _authProvider();
     public ProxyConfig? GetProxy() => _proxyProvider();
+    public bool IsNetworkAvailable() => _isNetworkAvailableProvider();
     public void ReportLiveBytes(int byteCount) => _liveBytesCallback(byteCount);
     public Task LogAsync(string level, string message) => _logCallback(level, message);
 }

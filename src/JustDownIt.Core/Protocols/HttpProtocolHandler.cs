@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.NetworkInformation;
 using System.Text;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
@@ -187,7 +188,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, ct).ConfigureAwait(false);
                 return;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }
@@ -199,14 +200,41 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     .ConfigureAwait(false);
                 throw;
             }
+            catch (RetryableHttpException ex) when (attempt < context.MaxRetries)
+            {
+                attempt++;
+                context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+
+                var delayMs = ex.RetryAfter is { } retryAfter
+                    ? Math.Clamp((int)retryAfter.TotalMilliseconds, 500, 60_000)
+                    : ComputeBackoffDelayMs(context.BaseRetryDelayMs, attempt);
+
+                await context.LogAsync(
+                    "Warning",
+                    $"Worker {workerId} chunk {lease.ChunkIndex} HTTP {(int)ex.StatusCode}; retrying in {delayMs} ms (attempt {attempt}/{context.MaxRetries}).")
+                    .ConfigureAwait(false);
+
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (context.AutoReconnectOnNetworkDrop && !context.IsNetworkAvailable() && attempt < context.MaxRetries + 3)
+            {
+                attempt++;
+                context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+
+                await context.LogAsync(
+                    "Warning",
+                    $"Worker {workerId} chunk {lease.ChunkIndex} network lost ({ex.Message}); waiting for connectivity...")
+                    .ConfigureAwait(false);
+
+                await WaitForNetworkConnectivityAsync(context, ct).ConfigureAwait(false);
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
             catch (Exception ex) when (attempt < context.MaxRetries)
             {
                 attempt++;
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
 
-                var delayMs = Math.Min(
-                    30_000,
-                    (context.BaseRetryDelayMs * (1 << Math.Min(attempt - 1, 8))) + Random.Shared.Next(25, 200));
+                var delayMs = ComputeBackoffDelayMs(context.BaseRetryDelayMs, attempt);
 
                 await context.LogAsync(
                     "Warning",
@@ -225,6 +253,53 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     .ConfigureAwait(false);
                 throw;
             }
+        }
+    }
+
+    private static int ComputeBackoffDelayMs(int baseRetryDelayMs, int attempt) =>
+        Math.Min(30_000, (baseRetryDelayMs * (1 << Math.Min(attempt - 1, 8))) + Random.Shared.Next(25, 200));
+
+    private static async Task WaitForNetworkConnectivityAsync(DownloadTaskContext context, CancellationToken ct)
+    {
+        if (context.IsNetworkAvailable())
+        {
+            return;
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args)
+        {
+            if (args.IsAvailable || context.IsNetworkAvailable())
+            {
+                tcs.TrySetResult(true);
+            }
+        }
+
+        NetworkChange.NetworkAvailabilityChanged += OnAvailabilityChanged;
+        try
+        {
+            using var maxWaitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            maxWaitCts.CancelAfter(TimeSpan.FromMinutes(5));
+
+            while (!context.IsNetworkAvailable() && !maxWaitCts.IsCancellationRequested)
+            {
+                var delayTask = Task.Delay(1500, maxWaitCts.Token);
+                await Task.WhenAny(tcs.Task, delayTask).ConfigureAwait(false);
+                if (tcs.Task.IsCompleted)
+                {
+                    break;
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Max wait elapsed; return to retry loop which will fail or re-attempt cleanly.
+        }
+        finally
+        {
+            NetworkChange.NetworkAvailabilityChanged -= OnAvailabilityChanged;
         }
     }
 
@@ -276,6 +351,28 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}).");
         }
 
+        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+        {
+            TimeSpan? retryAfter = null;
+            if (response.Headers.RetryAfter?.Delta is { } delta)
+            {
+                retryAfter = delta;
+            }
+            else if (response.Headers.RetryAfter?.Date is { } date)
+            {
+                var diff = date - DateTimeOffset.UtcNow;
+                if (diff > TimeSpan.Zero)
+                {
+                    retryAfter = diff;
+                }
+            }
+
+            throw new RetryableHttpException(
+                response.StatusCode,
+                retryAfter,
+                $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}).");
+        }
+
         response.EnsureSuccessStatusCode();
 
         if (context.Item.SupportsRanges &&
@@ -291,12 +388,17 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             newCommittedOffset => context.Coordinator.MarkFlushed(lease.ChunkIndex, newCommittedOffset));
 
         var readBuffer = ArrayPool<byte>.Shared.Rent(NetworkReadBufferSize);
+        var stallTimeout = TimeSpan.FromSeconds(context.ReadTimeoutSeconds);
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
         try
         {
             while (true)
             {
-                var read = await networkStream.ReadAsync(readBuffer.AsMemory(0, NetworkReadBufferSize), ct)
+                readCts.CancelAfter(stallTimeout);
+                var read = await networkStream.ReadAsync(readBuffer.AsMemory(0, NetworkReadBufferSize), readCts.Token)
                     .ConfigureAwait(false);
+                readCts.CancelAfter(Timeout.InfiniteTimeSpan);
 
                 if (read <= 0)
                 {
@@ -336,26 +438,41 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
             context.Coordinator.MarkCompleted(lease.ChunkIndex);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
+            throw new TimeoutException($"Worker {workerId} chunk {lease.ChunkIndex} stalled after {context.ReadTimeoutSeconds}s without data.");
+        }
         catch (OperationCanceledException)
         {
             // Flush already-verified buffered bytes before suspending so Pause/Resume loses zero downloaded data.
-            try
-            {
-                await bufferedWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception flushEx)
-            {
-                if (_logger.IsEnabled(LogLevel.Debug))
-                {
-                    _logger.LogDebug(flushEx, "Best-effort flush on cancellation failed for worker {WorkerId}", workerId);
-                }
-            }
-
+            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            // Preserve all already-received bytes on unexpected socket drops before retrying the remainder.
+            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
             throw;
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(readBuffer);
+        }
+    }
+
+    private async Task BestEffortFlushAsync(ZeroMergeFileWriter.ChunkBufferedWriter bufferedWriter, int workerId)
+    {
+        try
+        {
+            await bufferedWriter.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception flushEx)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(flushEx, "Best-effort flush failed for worker {WorkerId}", workerId);
+            }
         }
     }
 
@@ -522,8 +639,13 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             AutomaticDecompression = DecompressionMethods.None,
             AllowAutoRedirect = true,
-            ConnectTimeout = TimeSpan.FromSeconds(20),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+            EnableMultipleHttp2Connections = true,
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+            KeepAlivePingDelay = TimeSpan.FromSeconds(15),
+            KeepAlivePingTimeout = TimeSpan.FromSeconds(5),
             MaxConnectionsPerServer = 64,
             UseCookies = false
         };
@@ -554,5 +676,17 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
 
         public HttpStatusCode StatusCode { get; }
+    }
+
+    private sealed class RetryableHttpException : Exception
+    {
+        public RetryableHttpException(HttpStatusCode statusCode, TimeSpan? retryAfter, string message) : base(message)
+        {
+            StatusCode = statusCode;
+            RetryAfter = retryAfter;
+        }
+
+        public HttpStatusCode StatusCode { get; }
+        public TimeSpan? RetryAfter { get; }
     }
 }

@@ -22,6 +22,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly INativeMessagingInstaller? _nativeMessagingInstaller;
     private readonly IRemoteWebHostService? _remoteWebHost;
     private readonly ILocalizationService _localization;
+    private readonly IWindowNavigator? _windowNavigator;
+    private readonly IEcoPowerService? _ecoPowerService;
     private bool _isLoading;
     private bool _syncingPercent;
     private int _disposed;
@@ -39,6 +41,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private long _globalSpeedLimitKbps;
 
     [ObservableProperty]
+    private int _readTimeoutSeconds = 20;
+
+    [ObservableProperty]
+    private bool _autoReconnectOnNetworkDrop = true;
+
+    [ObservableProperty]
+    private bool _lowImpactPerformanceMode;
+
+    [ObservableProperty]
     private string _selectedLanguage = "system";
 
     [ObservableProperty]
@@ -52,6 +63,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _selectedBackdrop = "None";
+
+    [ObservableProperty]
+    private int _backdropBlurStrength = 60;
 
     [ObservableProperty]
     private string _selectedDensity = "Comfortable";
@@ -112,6 +126,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _enableClipboardMonitor = true;
 
     [ObservableProperty]
+    private bool _promptOnBrowserDownload = true;
+
+    [ObservableProperty]
     private bool _enableToastNotifications = true;
 
     [ObservableProperty]
@@ -156,7 +173,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IClipboardMonitorService clipboardMonitor,
         INativeMessagingInstaller? nativeMessagingInstaller = null,
         IRemoteWebHostService? remoteWebHost = null,
-        ILocalizationService? localizationService = null)
+        ILocalizationService? localizationService = null,
+        IWindowNavigator? windowNavigator = null,
+        IEcoPowerService? ecoPowerService = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -167,6 +186,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _nativeMessagingInstaller = nativeMessagingInstaller;
         _remoteWebHost = remoteWebHost;
         _localization = localizationService ?? LocalizationManager.Instance;
+        _windowNavigator = windowNavigator;
+        _ecoPowerService = ecoPowerService;
 
         LanguageOptions =
         [
@@ -231,12 +252,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             DefaultDownloadDirectory = _settings.DefaultDownloadDirectory;
             DefaultMaxConnections = _settings.DefaultMaxConnections;
             GlobalSpeedLimitKbps = _settings.GlobalSpeedLimitBps / 1024L;
+            ReadTimeoutSeconds = _settings.ReadTimeoutSeconds;
+            AutoReconnectOnNetworkDrop = _settings.AutoReconnectOnNetworkDrop;
+            LowImpactPerformanceMode = _settings.LowImpactPerformanceMode;
 
             SelectedLanguage = LocalizationManager.NormalizeCode(_settings.Language);
             SelectedTheme = normalized.Theme;
             AccentColorHex = normalized.AccentColorHex;
             UseSystemAccent = normalized.UseSystemAccent;
             SelectedBackdrop = normalized.WindowBackdrop;
+            BackdropBlurStrength = normalized.BackdropBlurStrength;
             SelectedDensity = normalized.UiDensity;
             SelectedTextSize = normalized.TextSize;
 
@@ -258,6 +283,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             EnableMiniWidget = _settings.EnableMiniWidget;
             EnableDropZone = _settings.EnableDropZone;
             EnableClipboardMonitor = _settings.EnableClipboardMonitor;
+            PromptOnBrowserDownload = _settings.PromptOnBrowserDownload;
             EnableToastNotifications = _settings.EnableToastNotifications;
             MinimizeToTrayOnClose = _settings.MinimizeToTrayOnClose;
             StartWithWindows = _settings.StartWithWindows;
@@ -294,6 +320,37 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnSelectedThemeChanged(string value) => PreviewAppearanceIfReady();
     partial void OnUseSystemAccentChanged(bool value) => PreviewAppearanceIfReady();
     partial void OnSelectedBackdropChanged(string value) => PreviewAppearanceIfReady();
+    partial void OnBackdropBlurStrengthChanged(int value)
+    {
+        if (_syncingPercent)
+        {
+            return;
+        }
+
+        var clamped = Math.Clamp(value, 0, 100);
+        if (clamped != value)
+        {
+            _syncingPercent = true;
+            BackdropBlurStrength = clamped;
+            _syncingPercent = false;
+        }
+
+        if (!_isLoading && clamped > 0)
+        {
+            if (string.Equals(SelectedBackdrop, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedBackdrop = "Acrylic";
+            }
+
+            if (WindowTransparencyPercent == 0)
+            {
+                WindowTransparencyPercent = 20;
+            }
+        }
+
+        PreviewAppearanceIfReady();
+    }
+
     partial void OnSelectedDensityChanged(string value) => PreviewAppearanceIfReady();
     partial void OnSelectedTextSizeChanged(string value) => PreviewAppearanceIfReady();
     partial void OnBaseFontSizeChanged(double value) => PreviewAppearanceIfReady();
@@ -382,6 +439,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AccentColorHex = string.IsNullOrWhiteSpace(AccentColorHex) ? "#2563EB" : AccentColorHex.Trim(),
             UseSystemAccent = UseSystemAccent,
             WindowBackdrop = SelectedBackdrop,
+            BackdropBlurStrength = BackdropBlurStrength,
             UiDensity = SelectedDensity,
             TextSize = SelectedTextSize,
             BaseFontSize = BaseFontSize,
@@ -429,6 +487,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void SetBackdropBlurPreset(string? percentText)
+    {
+        if (int.TryParse(percentText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+        {
+            BackdropBlurStrength = Math.Clamp(pct, 0, 100);
+        }
+    }
+
+    [RelayCommand]
     private void SetWindowTransparencyPreset(string? percentText)
     {
         if (int.TryParse(percentText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
@@ -461,6 +528,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AccentColorHex = "#2563EB";
             UseSystemAccent = false;
             SelectedBackdrop = "None";
+            BackdropBlurStrength = 60;
             SelectedDensity = "Comfortable";
             SelectedTextSize = "Normal";
             BaseFontSize = 13.5;
@@ -496,6 +564,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             : DefaultDownloadDirectory.Trim();
         _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 32);
         _settings.GlobalSpeedLimitBps = Math.Max(0, GlobalSpeedLimitKbps) * 1024L;
+        _settings.ReadTimeoutSeconds = Math.Clamp(ReadTimeoutSeconds, 5, 120);
+        _settings.AutoReconnectOnNetworkDrop = AutoReconnectOnNetworkDrop;
+        _settings.LowImpactPerformanceMode = LowImpactPerformanceMode;
 
         var normalized = ThemeManagerService.NormalizeAppearance(new PortableSettings
         {
@@ -504,6 +575,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AccentColorHex = AccentColorHex,
             UseSystemAccent = UseSystemAccent,
             WindowBackdrop = SelectedBackdrop,
+            BackdropBlurStrength = BackdropBlurStrength,
             UiDensity = SelectedDensity,
             TextSize = SelectedTextSize,
             BaseFontSize = BaseFontSize,
@@ -523,6 +595,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.AccentColorHex = normalized.AccentColorHex;
         _settings.UseSystemAccent = normalized.UseSystemAccent;
         _settings.WindowBackdrop = normalized.WindowBackdrop;
+        _settings.BackdropBlurStrength = normalized.BackdropBlurStrength;
         _settings.UiDensity = normalized.UiDensity;
         _settings.TextSize = normalized.TextSize;
         _settings.BaseFontSize = normalized.BaseFontSize;
@@ -539,6 +612,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.EnableMiniWidget = EnableMiniWidget;
         _settings.EnableDropZone = EnableDropZone;
         _settings.EnableClipboardMonitor = EnableClipboardMonitor;
+        _settings.PromptOnBrowserDownload = PromptOnBrowserDownload;
         _settings.EnableToastNotifications = EnableToastNotifications;
         _settings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _settings.StartWithWindows = StartWithWindows;
@@ -552,6 +626,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.RemoteWebApiKey = string.IsNullOrWhiteSpace(RemoteWebApiKey)
             ? (_remoteWebHost?.GenerateApiKey() ?? string.Empty)
             : RemoteWebApiKey.Trim();
+
+        ApplyOverlayVisibility();
+        _ecoPowerService?.RefreshPowerStatus();
 
         if (_remoteWebHost is not null)
         {
@@ -594,6 +671,30 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         await _settingsStore.SaveAsync(_settings).ConfigureAwait(false);
         CloseRequested?.Invoke(this, true);
+    }
+
+    private void ApplyOverlayVisibility()
+    {
+        if (_windowNavigator is null)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            _windowNavigator.SetMiniWidgetVisible(_settings.EnableMiniWidget);
+            _windowNavigator.SetDropZoneVisible(_settings.EnableDropZone);
+        }
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            _ = dispatcher.InvokeAsync(Apply);
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     [RelayCommand]

@@ -77,6 +77,7 @@ public partial class App : Application, IDisposable
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
         services.AddTransient<DropZoneViewModel>();
+        services.AddTransient<BrowserDownloadPopupViewModel>();
 
         // Views
         services.AddSingleton<MainWindow>();
@@ -113,6 +114,10 @@ public partial class App : Application, IDisposable
         queueManager.QueueCompleted += (_, args) =>
         {
             Dispatcher.InvokeAsync(() => navigator.ShowPowerCountdownDialog(args.Action));
+        };
+        ipcServer.DownloadIntercepted += (_, args) =>
+        {
+            Dispatcher.InvokeAsync(() => navigator.ShowBrowserDownloadPopup(args));
         };
         scheduler.Start();
         ipcServer.Start();

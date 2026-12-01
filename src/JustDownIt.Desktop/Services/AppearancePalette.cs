@@ -26,10 +26,15 @@ public static class AppearancePaletteBuilder
         string? backdropType,
         double cardOpacity,
         double cardTintStrength,
-        bool useSystemAccent = false)
+        bool useSystemAccent = false,
+        int backdropBlurStrength = 60)
     {
         var solid = IsSolid(windowOpacity);
-        _ = backdropType;
+        var hasBackdrop = !string.IsNullOrWhiteSpace(backdropType) &&
+                          !string.Equals(backdropType, "None", StringComparison.OrdinalIgnoreCase);
+        var blurFactor = hasBackdrop && !solid
+            ? Math.Clamp(backdropBlurStrength, 0, 100) / 100.0
+            : 0.0;
 
         var o = Math.Clamp(windowOpacity, 0.30, 1.0);
         var cardAlpha = Math.Clamp(cardOpacity, 0.40, 1.0);
@@ -43,10 +48,17 @@ public static class AppearancePaletteBuilder
         var baseCard = isDark ? Color.FromRgb(0x2A, 0x2D, 0x35) : Color.FromRgb(0xFF, 0xFF, 0xFF);
         var baseInner = isDark ? Color.FromRgb(0x33, 0x37, 0x3F) : Color.FromRgb(0xF2, 0xF4, 0xF8);
 
+        var frostColor = isDark ? Color.FromRgb(0x2D, 0x34, 0x42) : Color.FromRgb(0xFF, 0xFF, 0xFF);
+        var surfaceRgb = Mix(baseSurface, accent, 0.04);
+        if (blurFactor > 0)
+        {
+            surfaceRgb = Mix(surfaceRgb, frostColor, blurFactor * 0.16);
+        }
+
         var surfaceAlpha = solid ? 1.0 : o;
         var panelAlpha = solid ? 1.0 : Math.Clamp(o * 0.30, 0.08, 0.45);
 
-        var windowSurface = WithAlpha(Mix(baseSurface, accent, 0.04), surfaceAlpha);
+        var windowSurface = WithAlpha(surfaceRgb, surfaceAlpha);
         var panel = WithAlpha(Mix(basePanel, accent, tint * 0.5), panelAlpha);
         var card = WithAlpha(Mix(baseCard, accent, tint), cardAlpha);
         var cardInner = WithAlpha(Mix(baseInner, accent, Math.Min(0.5, tint * 1.5)), Math.Max(0.45, cardAlpha));

@@ -124,6 +124,7 @@ public sealed class DesktopViewModelTests : IDisposable
         public void ShowPowerCountdownDialog(PostCompletionAction action) { }
         public void ShowSettingsWindow() { }
         public void ShowTaskDetailsWindow(string downloadId) { }
+        public void ShowBrowserDownloadPopup(BrowserDownloadInterceptedEventArgs args) { }
         public void SetMiniWidgetVisible(bool visible) { }
         public void SetDropZoneVisible(bool visible) { }
         public void CloseAuxiliaryWindows() { }

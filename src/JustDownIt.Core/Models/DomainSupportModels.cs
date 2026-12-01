@@ -80,6 +80,9 @@ public sealed class PortableSettings
     public int MaxRetries { get; set; } = 5;
     public int BaseRetryDelayMs { get; set; } = 400;
     public int ChunkCheckpointIntervalMs { get; set; } = 1500;
+    public int ReadTimeoutSeconds { get; set; } = 20;
+    public bool AutoReconnectOnNetworkDrop { get; set; } = true;
+    public bool LowImpactPerformanceMode { get; set; }
 
     // UI, Appearance & Localization preferences
     public string Language { get; set; } = "system";
@@ -87,6 +90,7 @@ public sealed class PortableSettings
     public string AccentColorHex { get; set; } = "#2563EB";
     public bool UseSystemAccent { get; set; }
     public string WindowBackdrop { get; set; } = "None";
+    public int BackdropBlurStrength { get; set; } = 60;
     public string UiDensity { get; set; } = "Comfortable";
     public string TextSize { get; set; } = "Normal";
     public double BaseFontSize { get; set; } = 13.5;
@@ -102,6 +106,7 @@ public sealed class PortableSettings
     public bool EnableMiniWidget { get; set; } = true;
     public bool EnableDropZone { get; set; }
     public bool EnableClipboardMonitor { get; set; } = true;
+    public bool PromptOnBrowserDownload { get; set; } = true;
     public bool EnableToastNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartWithWindows { get; set; }

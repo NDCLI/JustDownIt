@@ -10,10 +10,43 @@ using Microsoft.Extensions.Logging;
 
 namespace JustDownIt.Desktop.Services;
 
+public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
+{
+    public BrowserDownloadInterceptedEventArgs(
+        string url,
+        string filename,
+        string saveDirectory,
+        string category,
+        long reportedFileSize,
+        IReadOnlyDictionary<string, string>? headers,
+        string? cookies,
+        string? mimeType)
+    {
+        Url = url;
+        Filename = filename;
+        SaveDirectory = saveDirectory;
+        Category = category;
+        ReportedFileSize = reportedFileSize;
+        Headers = headers;
+        Cookies = cookies;
+        MimeType = mimeType;
+    }
+
+    public string Url { get; }
+    public string Filename { get; }
+    public string SaveDirectory { get; }
+    public string Category { get; }
+    public long ReportedFileSize { get; }
+    public IReadOnlyDictionary<string, string>? Headers { get; }
+    public string? Cookies { get; }
+    public string? MimeType { get; }
+}
+
 public interface INamedPipeIpcServer : IAsyncDisposable
 {
     bool IsRunning { get; }
     event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
+    event EventHandler<BrowserDownloadInterceptedEventArgs>? DownloadIntercepted;
     void Start();
     Task StopAsync();
 }
@@ -53,6 +86,7 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
     }
 
     public event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
+    public event EventHandler<BrowserDownloadInterceptedEventArgs>? DownloadIntercepted;
 
     public bool IsRunning
     {
@@ -251,6 +285,27 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
 
                 var cat = await _categorizer.ResolveAsync(fileName, uri, _settings.DefaultDownloadDirectory, ct)
                     .ConfigureAwait(false);
+
+                if (_settings.PromptOnBrowserDownload && DownloadIntercepted is not null)
+                {
+                    DownloadIntercepted.Invoke(
+                        this,
+                        new BrowserDownloadInterceptedEventArgs(
+                            url: uri.AbsoluteUri,
+                            filename: fileName,
+                            saveDirectory: cat.TargetDirectory,
+                            category: cat.CategoryName,
+                            reportedFileSize: envelope.FileSize ?? -1,
+                            headers: headers.Count > 0 ? headers : null,
+                            cookies: envelope.Cookies,
+                            mimeType: envelope.MimeType));
+
+                    return JsonSerializer.Serialize(new IpcAckPayload(
+                        "ack",
+                        envelope.RequestId,
+                        true,
+                        Message: "Prompting user confirmation."));
+                }
 
                 var item = await _engine.EnqueueAsync(new DownloadRequest
                 {

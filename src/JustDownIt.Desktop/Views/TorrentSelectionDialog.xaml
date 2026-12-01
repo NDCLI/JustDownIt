@@ -74,9 +74,16 @@
                   CanUserAddRows="False"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
-                <DataGridCheckBoxColumn Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="55">
-                    <DataGridCheckBoxColumn.Header><TextBlock Text="{loc:Loc Torrent_ColGet}" /></DataGridCheckBoxColumn.Header>
-                </DataGridCheckBoxColumn>
+                <DataGridTemplateColumn Width="64">
+                    <DataGridTemplateColumn.Header><TextBlock Text="{loc:Loc Torrent_ColGet}" /></DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Binding="{Binding RelativePath}" IsReadOnly="True" Width="*">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Torrent_ColFile}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>

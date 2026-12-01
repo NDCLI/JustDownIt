@@ -110,13 +110,15 @@ public static partial class WindowTransparencyHelper
         AppearancePalette palette,
         string? backdropType,
         bool isDarkMode,
-        bool forceOpaque = false)
+        bool forceOpaque = false,
+        int backdropBlurStrength = 60)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(palette);
 
+        var blurPct = Math.Clamp(backdropBlurStrength, 0, 100);
         var requested = NormalizeBackdropName(backdropType);
-        var normalizedBackdrop = forceOpaque ? "None" : requested;
+        var normalizedBackdrop = forceOpaque || blurPct == 0 ? "None" : requested;
         var s = palette.WindowSurface;
         var solidSurface = Color.FromRgb(s.R, s.G, s.B);
         var transparencyPct = forceOpaque
@@ -130,7 +132,7 @@ public static partial class WindowTransparencyHelper
 
         var isPerPixel = window.AllowsTransparency;
         var winTransparencyOn = IsWindowsTransparencyEffectsEnabled();
-        var description = DescribeEffectiveMaterial(requested, normalizedBackdrop, forceOpaque, transparencyPct, winTransparencyOn);
+        var description = DescribeEffectiveMaterial(requested, normalizedBackdrop, forceOpaque, transparencyPct, blurPct, winTransparencyOn);
 
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == nint.Zero)
@@ -141,7 +143,7 @@ public static partial class WindowTransparencyHelper
                 var readyHwnd = new WindowInteropHelper(window).Handle;
                 if (readyHwnd != nint.Zero)
                 {
-                    ApplyNative(readyHwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel);
+                    ApplyNative(readyHwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel, blurPct);
                 }
             }
 
@@ -149,7 +151,7 @@ public static partial class WindowTransparencyHelper
             return description;
         }
 
-        ApplyNative(hwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel);
+        ApplyNative(hwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel, blurPct);
         return description;
     }
 
@@ -230,7 +232,8 @@ public static partial class WindowTransparencyHelper
         bool isDarkMode,
         bool forceOpaque,
         Color solidSurface,
-        bool isPerPixel)
+        bool isPerPixel,
+        int blurStrength)
     {
         if (isPerPixel)
         {
@@ -253,7 +256,7 @@ public static partial class WindowTransparencyHelper
                 SetDwmIntAttribute(hwnd, DwmwaWindowCornerPreference, DwmwcpRound);
             }
 
-            ApplyPerPixelAccent(hwnd, palette, forceOpaque ? "None" : normalizedBackdrop);
+            ApplyPerPixelAccent(hwnd, palette, forceOpaque || blurStrength <= 0 ? "None" : normalizedBackdrop, blurStrength);
             return;
         }
 
@@ -293,26 +296,40 @@ public static partial class WindowTransparencyHelper
             SetDwmIntAttribute(hwnd, DwmwaWindowCornerPreference, DwmwcpRound);
         }
 
-        ApplyMaterial(hwnd, palette, forceOpaque ? "None" : normalizedBackdrop);
+        ApplyMaterial(hwnd, palette, forceOpaque || blurStrength <= 0 ? "None" : normalizedBackdrop, blurStrength);
     }
 
-    private static void ApplyPerPixelAccent(nint hwnd, AppearancePalette palette, string normalizedBackdrop)
+    private static uint ComputeAcrylicAbgrTint(AppearancePalette palette, int blurStrength, uint maxAlpha = 210)
+    {
+        var clamped = Math.Clamp(blurStrength, 1, 100);
+        var tintAlpha = (uint)Math.Clamp((int)Math.Round(6 + ((clamped / 100.0) * (maxAlpha - 6))), 6, (int)maxAlpha);
+        var surface = palette.WindowSurface;
+        return (tintAlpha << 24)
+            | ((uint)surface.B << 16)
+            | ((uint)surface.G << 8)
+            | surface.R;
+    }
+
+    private static void ApplyPerPixelAccent(
+        nint hwnd,
+        AppearancePalette palette,
+        string normalizedBackdrop,
+        int blurStrength)
     {
         if (string.Equals(normalizedBackdrop, "None", StringComparison.OrdinalIgnoreCase) ||
+            blurStrength <= 0 ||
             !IsWindowsTransparencyEffectsEnabled())
         {
             SetAccentPolicy(hwnd, AccentDisabled, 0);
             return;
         }
 
-        if (string.Equals(normalizedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase) && SupportsAcrylicAccent)
+        if (SupportsAcrylicAccent &&
+            (string.Equals(normalizedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase) ||
+             (string.Equals(normalizedBackdrop, "Blur", StringComparison.OrdinalIgnoreCase) && blurStrength >= 25)))
         {
-            var surface = palette.WindowSurface;
-            var abgr = (0x01u << 24)
-                | ((uint)surface.B << 16)
-                | ((uint)surface.G << 8)
-                | surface.R;
-            SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, abgr);
+            var maxAlpha = string.Equals(normalizedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase) ? 210u : 150u;
+            SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, ComputeAcrylicAbgrTint(palette, blurStrength, maxAlpha));
             return;
         }
 
@@ -346,9 +363,13 @@ public static partial class WindowTransparencyHelper
         SetDwmIntAttribute(hwnd, attr, isDarkMode ? 1 : 0);
     }
 
-    private static void ApplyMaterial(nint hwnd, AppearancePalette palette, string normalizedBackdrop)
+    private static void ApplyMaterial(
+        nint hwnd,
+        AppearancePalette palette,
+        string normalizedBackdrop,
+        int blurStrength)
     {
-        if (string.Equals(normalizedBackdrop, "None", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(normalizedBackdrop, "None", StringComparison.OrdinalIgnoreCase) || blurStrength <= 0)
         {
             SetAccentPolicy(hwnd, AccentDisabled, 0);
             if (SupportsSystemBackdropAttribute)
@@ -381,7 +402,14 @@ public static partial class WindowTransparencyHelper
                     break;
                 default:
                     SetDwmIntAttribute(hwnd, DwmwaSystemBackdropType, DwmsbtNone);
-                    SetAccentPolicy(hwnd, AccentEnableBlurBehind, 0);
+                    if (SupportsAcrylicAccent && blurStrength >= 25)
+                    {
+                        SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, ComputeAcrylicAbgrTint(palette, blurStrength, 150u));
+                    }
+                    else
+                    {
+                        SetAccentPolicy(hwnd, AccentEnableBlurBehind, 0);
+                    }
                     break;
             }
 
@@ -402,12 +430,7 @@ public static partial class WindowTransparencyHelper
 
         if (string.Equals(normalizedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase) && SupportsAcrylicAccent)
         {
-            var surface = palette.WindowSurface;
-            var abgr = (0x10u << 24)
-                | ((uint)surface.B << 16)
-                | ((uint)surface.G << 8)
-                | surface.R;
-            SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, abgr);
+            SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, ComputeAcrylicAbgrTint(palette, blurStrength, 210u));
             return;
         }
 
@@ -458,6 +481,7 @@ public static partial class WindowTransparencyHelper
         string normalizedBackdrop,
         bool forceOpaque,
         int transparencyPct,
+        int blurPct,
         bool winTransparencyOn)
     {
         var loc = LocalizationManager.Instance;
@@ -483,10 +507,10 @@ public static partial class WindowTransparencyHelper
 
         var label = normalizedBackdrop switch
         {
-            "Acrylic" when SupportsAcrylicAccent => "Acrylic",
-            "Mica" => IsWindows11OrGreater ? "Mica / Blur" : "Mica → Blur",
-            "Tabbed" => IsWindows11OrGreater ? "Mica Alt / Blur" : "Mica Alt → Blur",
-            _ => "Blur"
+            "Acrylic" when SupportsAcrylicAccent => $"Acrylic ({blurPct}%)",
+            "Mica" => IsWindows11OrGreater ? $"Mica / Blur ({blurPct}%)" : $"Mica → Blur ({blurPct}%)",
+            "Tabbed" => IsWindows11OrGreater ? $"Mica Alt / Blur ({blurPct}%)" : $"Mica Alt → Blur ({blurPct}%)",
+            _ => $"Blur ({blurPct}%)"
         };
 
         return loc.Format("Material_Combined", label, transparencyPct, buildText);

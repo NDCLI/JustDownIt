@@ -145,6 +145,25 @@ public sealed class WindowNavigator : IWindowNavigator
         window.Show();
     }
 
+    public void ShowBrowserDownloadPopup(BrowserDownloadInterceptedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        var vm = _services.GetRequiredService<BrowserDownloadPopupViewModel>();
+        var window = new BrowserDownloadPopupWindow(vm, _services.GetRequiredService<ThemeManagerService>());
+        vm.CloseRequested += (_, confirmed) =>
+        {
+            if (confirmed)
+            {
+                _ = _services.GetRequiredService<MainViewModel>().LoadAsync();
+            }
+        };
+
+        window.Show();
+        window.Activate();
+        _ = vm.InitializeAsync(args);
+    }
+
     public void SetMiniWidgetVisible(bool visible)
     {
         if (visible)

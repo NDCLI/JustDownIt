@@ -74,12 +74,28 @@ function shouldInterceptDownload(downloadItem) {
     return false;
   }
 
-  if (typeof downloadItem.fileSize === "number" && downloadItem.fileSize >= config.minFileSizeBytes) {
+  const mime = (downloadItem.mime || "").toLowerCase();
+  if (mime === "text/html" || mime === "application/xhtml+xml") {
+    return false;
+  }
+
+  const reportedSize = typeof downloadItem.fileSize === "number" && downloadItem.fileSize > 0
+    ? downloadItem.fileSize
+    : (typeof downloadItem.totalBytes === "number" && downloadItem.totalBytes > 0
+      ? downloadItem.totalBytes
+      : -1);
+
+  if (reportedSize >= config.minFileSizeBytes) {
     return true;
   }
 
   const candidateName = (downloadItem.filename || url.split("?")[0] || "").toLowerCase();
-  return config.monitoredExtensions.some((ext) => candidateName.endsWith(ext.toLowerCase()));
+  if (config.monitoredExtensions.some((ext) => candidateName.endsWith(ext.toLowerCase()))) {
+    return true;
+  }
+
+  // Intercept dynamic download links where file size is unknown (-1) at creation time.
+  return reportedSize < 0;
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -103,6 +119,12 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     // Ignore if already completed/canceled.
   }
 
+  const reportedSize = typeof downloadItem.fileSize === "number" && downloadItem.fileSize > 0
+    ? downloadItem.fileSize
+    : (typeof downloadItem.totalBytes === "number" && downloadItem.totalBytes > 0
+      ? downloadItem.totalBytes
+      : -1);
+
   const cookies = await getCookieHeaderForUrl(targetUrl);
   await sendNative({
     type: "add_download",
@@ -113,7 +135,7 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     userAgent: navigator.userAgent,
     referer: downloadItem.referrer || "",
     mimeType: downloadItem.mime || "",
-    fileSize: downloadItem.fileSize || -1
+    fileSize: reportedSize
   });
 });
 

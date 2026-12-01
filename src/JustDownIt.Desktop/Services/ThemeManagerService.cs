@@ -161,6 +161,7 @@ public sealed class ThemeManagerService : IDisposable
             AccentColorHex = NormalizeHex(source.AccentColorHex),
             UseSystemAccent = source.UseSystemAccent,
             WindowBackdrop = WindowTransparencyHelper.NormalizeBackdropName(source.WindowBackdrop),
+            BackdropBlurStrength = Math.Clamp(source.BackdropBlurStrength, 0, 100),
             UiDensity = string.IsNullOrWhiteSpace(source.UiDensity) ? "Comfortable" : source.UiDensity,
             TextSize = string.IsNullOrWhiteSpace(source.TextSize) ? "Normal" : source.TextSize,
             BaseFontSize = Math.Round(Math.Clamp(source.BaseFontSize, 11.0, 20.0), 1),
@@ -185,6 +186,7 @@ public sealed class ThemeManagerService : IDisposable
             AccentColorHex = string.IsNullOrWhiteSpace(accentHex) ? "#2563EB" : accentHex,
             UseSystemAccent = _currentSettings.UseSystemAccent,
             WindowBackdrop = _currentSettings.WindowBackdrop,
+            BackdropBlurStrength = _currentSettings.BackdropBlurStrength,
             UiDensity = _currentSettings.UiDensity,
             TextSize = _currentSettings.TextSize,
             BaseFontSize = _currentSettings.BaseFontSize,
@@ -227,7 +229,8 @@ public sealed class ThemeManagerService : IDisposable
                 palette,
                 _currentSettings.WindowBackdrop,
                 isDark,
-                forceOpaque: AppearancePaletteBuilder.IsSolid(_currentSettings.WindowOpacity));
+                forceOpaque: AppearancePaletteBuilder.IsSolid(_currentSettings.WindowOpacity),
+                backdropBlurStrength: _currentSettings.BackdropBlurStrength);
         }
         else if (window is FluentWindow)
         {
@@ -243,7 +246,8 @@ public sealed class ThemeManagerService : IDisposable
             _currentSettings.WindowBackdrop,
             _currentSettings.CardOpacity,
             _currentSettings.CardTintStrength,
-            _currentSettings.UseSystemAccent);
+            _currentSettings.UseSystemAccent,
+            _currentSettings.BackdropBlurStrength);
 
     private void ApplyCore()
     {

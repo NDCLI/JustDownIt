@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text.Json;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
@@ -24,6 +26,7 @@ public sealed class DownloadEngine : IDownloadEngine
 
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _completedWorkStealCounts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _networkInterruptedDownloadIds = new(StringComparer.Ordinal);
     private readonly object _timerLock = new();
     private CancellationTokenSource? _idleLoopCts;
     private Task? _idleLoopTask;
@@ -49,6 +52,7 @@ public sealed class DownloadEngine : IDownloadEngine
         _postProcessor = postProcessor;
 
         _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     public event EventHandler<EngineSnapshot>? SnapshotUpdated;
@@ -188,6 +192,7 @@ public sealed class DownloadEngine : IDownloadEngine
 
         if (item.Status is DownloadStatus.Paused or DownloadStatus.Failed)
         {
+            _networkInterruptedDownloadIds.TryRemove(downloadId, out _);
             item.Status = DownloadStatus.Queued;
             item.ErrorMessage = null;
             item.UpdatedAt = DateTimeOffset.UtcNow;
@@ -231,6 +236,7 @@ public sealed class DownloadEngine : IDownloadEngine
     public async Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        _networkInterruptedDownloadIds.TryRemove(downloadId, out _);
 
         if (_activeSessions.TryGetValue(downloadId, out var session))
         {
@@ -382,22 +388,25 @@ public sealed class DownloadEngine : IDownloadEngine
 
             await using (var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes))
             {
-                var context = new DownloadTaskContext(
-                    item: item,
-                    coordinator: session.Coordinator,
-                    fileWriter: writer,
-                    bandwidthLimiter: _bandwidthLimiter,
-                    effectiveMaxConnections: effectiveMaxConnections,
-                    bufferFlushSizeBytes: bufferFlushBytes,
-                    maxRetries: _settings.MaxRetries,
-                    baseRetryDelayMs: _settings.BaseRetryDelayMs,
-                    urlProvider: session.GetUrl,
-                    headersProvider: session.GetHeaders,
-                    cookiesProvider: session.GetCookies,
-                    authProvider: () => DeserializeAuth(item.AuthPayload),
-                    proxyProvider: () => DeserializeProxy(item.ProxyJson),
-                    liveBytesCallback: session.AddSpeedSampleBytes,
-                    logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None));
+            var context = new DownloadTaskContext(
+                item: item,
+                coordinator: session.Coordinator,
+                fileWriter: writer,
+                bandwidthLimiter: _bandwidthLimiter,
+                effectiveMaxConnections: effectiveMaxConnections,
+                bufferFlushSizeBytes: bufferFlushBytes,
+                maxRetries: _settings.MaxRetries,
+                baseRetryDelayMs: _settings.BaseRetryDelayMs,
+                urlProvider: session.GetUrl,
+                headersProvider: session.GetHeaders,
+                cookiesProvider: session.GetCookies,
+                authProvider: () => DeserializeAuth(item.AuthPayload),
+                proxyProvider: () => DeserializeProxy(item.ProxyJson),
+                liveBytesCallback: session.AddSpeedSampleBytes,
+                logCallback: (lvl, msg) => _repository.AppendLogAsync(item.Id, lvl, msg, CancellationToken.None),
+                readTimeoutSeconds: _settings.ReadTimeoutSeconds,
+                autoReconnectOnNetworkDrop: _settings.AutoReconnectOnNetworkDrop,
+                lowImpactMode: _settings.LowImpactPerformanceMode);
 
                 await handler.DownloadAsync(context, ct).ConfigureAwait(false);
             }
@@ -489,6 +498,7 @@ public sealed class DownloadEngine : IDownloadEngine
             }
 
             DetachActiveSession(session);
+            _networkInterruptedDownloadIds.TryRemove(item.Id, out _);
             item.Status = DownloadStatus.Completed;
             item.CompletedAt = DateTimeOffset.UtcNow;
             item.UpdatedAt = item.CompletedAt.Value;
@@ -519,6 +529,11 @@ public sealed class DownloadEngine : IDownloadEngine
             item.RetryCount++;
             item.UpdatedAt = DateTimeOffset.UtcNow;
 
+            if (_settings.AutoReconnectOnNetworkDrop && IsTransientNetworkException(ex))
+            {
+                _networkInterruptedDownloadIds.TryAdd(item.Id, 0);
+            }
+
             await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
             await _repository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
             await _repository.AppendLogAsync(item.Id, "Error", ex.Message, CancellationToken.None).ConfigureAwait(false);
@@ -531,6 +546,56 @@ public sealed class DownloadEngine : IDownloadEngine
             EmitSnapshot();
             StopMonitorLoopIfIdle();
         }
+    }
+
+    private static bool IsTransientNetworkException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is HttpRequestException or IOException or SocketException or TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        if (!e.IsAvailable || !_settings.AutoReconnectOnNetworkDrop || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (_networkInterruptedDownloadIds.IsEmpty)
+        {
+            return;
+        }
+
+        var ids = _networkInterruptedDownloadIds.Keys.ToList();
+        _ = Task.Run(async () =>
+        {
+            foreach (var id in ids)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    break;
+                }
+
+                if (_networkInterruptedDownloadIds.TryRemove(id, out _))
+                {
+                    try
+                    {
+                        await ResumeAsync(id, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Auto-resume on network reconnect failed for {DownloadId}", id);
+                    }
+                }
+            }
+        });
     }
 
     private void DetachActiveSession(ActiveSession session)
@@ -600,7 +665,10 @@ public sealed class DownloadEngine : IDownloadEngine
 
                 EmitSnapshot();
 
-                if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= _settings.ChunkCheckpointIntervalMs)
+                var checkpointIntervalMs = _settings.LowImpactPerformanceMode
+                    ? Math.Max(_settings.ChunkCheckpointIntervalMs, 2500)
+                    : _settings.ChunkCheckpointIntervalMs;
+                if (Stopwatch.GetElapsedTime(lastCheckpoint).TotalMilliseconds >= checkpointIntervalMs)
                 {
                     lastCheckpoint = Stopwatch.GetTimestamp();
                     foreach (var session in _activeSessions.Values)
@@ -718,6 +786,9 @@ public sealed class DownloadEngine : IDownloadEngine
         {
             return;
         }
+
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+        _networkInterruptedDownloadIds.Clear();
 
         foreach (var session in _activeSessions.Values)
         {

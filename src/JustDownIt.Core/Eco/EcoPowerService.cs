@@ -174,7 +174,10 @@ public sealed class EcoPowerService : IEcoPowerService
     }
 
     private bool ShouldEnableEcoQoS_NoLock() =>
-        _activeDownloadCount == 0 || _isBackgroundMode || _currentProfile != PowerProfile.AcPower;
+        _settings.LowImpactPerformanceMode ||
+        _activeDownloadCount == 0 ||
+        _isBackgroundMode ||
+        _currentProfile != PowerProfile.AcPower;
 
     private EcoPolicy BuildPolicy(PowerProfile profile, int requestedConnections, bool preferEcoQoS)
     {
@@ -195,6 +198,14 @@ public sealed class EcoPowerService : IEcoPowerService
                 UiRefreshIntervalMs: DcUiRefreshIntervalMs,
                 AnimationsEnabled: false,
                 PreferEcoQoS: preferEcoQoS),
+
+            _ when _settings.LowImpactPerformanceMode => new EcoPolicy(
+                Profile: PowerProfile.AcPower,
+                MaxConnectionsPerFile: Math.Clamp(requestedConnections, 1, 8),
+                FlushBufferSizeBytes: Math.Clamp(Math.Max(_settings.BufferFlushSizeAcBytes, 2_097_152), 65_536, 4_194_304),
+                UiRefreshIntervalMs: 600,
+                AnimationsEnabled: true,
+                PreferEcoQoS: true),
 
             _ => new EcoPolicy(
                 Profile: PowerProfile.AcPower,
