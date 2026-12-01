@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
@@ -25,27 +24,34 @@ public sealed class YtDlpMediaEngine : IMediaEngine
     public bool IsYtDlpAvailable => File.Exists(_ytDlpPath);
     public bool IsFfmpegAvailable => File.Exists(_ffmpegPath);
 
+    private static readonly HashSet<string> AllowedAudioFormats = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp3", "flac", "m4a", "wav", "ogg", "opus", "aac"
+    };
+
     public async Task<MediaInfo> ProbeFormatsAsync(string url, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        var validatedUrl = ValidateHttpUrl(url);
         if (!IsYtDlpAvailable)
         {
             throw new FileNotFoundException($"yt-dlp.exe not found at '{_ytDlpPath}'.", _ytDlpPath);
         }
 
-        using var process = new Process
+        var startInfo = new ProcessStartInfo
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = _ytDlpPath,
-                Arguments = $"-J --no-playlist \"{url}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8
-            }
+            FileName = _ytDlpPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8
         };
+        startInfo.ArgumentList.Add("-J");
+        startInfo.ArgumentList.Add("--no-playlist");
+        startInfo.ArgumentList.Add("--");
+        startInfo.ArgumentList.Add(validatedUrl);
+
+        using var process = new Process { StartInfo = startInfo };
 
         process.Start();
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
@@ -60,44 +66,132 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             throw new InvalidOperationException($"yt-dlp probe failed (exit {process.ExitCode}): {stderr}".Trim());
         }
 
-        return YtDlpParser.ParseInfoJson(stdout, url);
+        return YtDlpParser.ParseInfoJson(stdout, validatedUrl);
     }
 
     public string BuildDownloadArguments(MediaDownloadRequest request, string? ffmpegDirectory = null)
     {
+        var list = BuildDownloadArgumentList(request, ffmpegDirectory);
+        var sb = new StringBuilder();
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(' ');
+            }
+
+            var arg = list[i];
+            if (arg.Contains(' ', StringComparison.Ordinal) ||
+                arg.Contains('+', StringComparison.Ordinal) ||
+                arg.Contains('%', StringComparison.Ordinal) ||
+                arg.Contains("://", StringComparison.Ordinal) ||
+                arg.Contains('\\', StringComparison.Ordinal) ||
+                arg.Contains(',', StringComparison.Ordinal))
+            {
+                sb.Append('"').Append(arg.Replace("\"", string.Empty, StringComparison.Ordinal)).Append('"');
+            }
+            else
+            {
+                sb.Append(arg);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static List<string> BuildDownloadArgumentList(MediaDownloadRequest request, string? ffmpegDirectory)
+    {
         ArgumentNullException.ThrowIfNull(request);
+        var validatedUrl = ValidateHttpUrl(request.Url);
 
         var outputTemplate = Path.Combine(Path.GetFullPath(request.SaveDirectory), "%(title)s.%(ext)s");
-        var args = new StringBuilder();
-        args.Append("--newline --no-playlist ");
+        var args = new List<string>
+        {
+            "--newline",
+            "--no-playlist"
+        };
 
         if (!string.IsNullOrWhiteSpace(ffmpegDirectory))
         {
-            args.Append(CultureInfo.InvariantCulture, $"--ffmpeg-location \"{ffmpegDirectory}\" ");
+            args.Add("--ffmpeg-location");
+            args.Add(Path.GetFullPath(ffmpegDirectory));
         }
 
         if (!string.IsNullOrWhiteSpace(request.AudioExtractFormat))
         {
-            var fmt = request.AudioExtractFormat.Trim().ToLowerInvariant();
-            args.Append(CultureInfo.InvariantCulture, $"-x --audio-format {fmt} ");
+            var fmt = request.AudioExtractFormat.Trim().ToUpperInvariant();
+            if (!AllowedAudioFormats.Contains(fmt))
+            {
+                throw new ArgumentException($"Unsupported audio extract format '{request.AudioExtractFormat}'.", nameof(request));
+            }
+
+            args.Add("-x");
+            args.Add("--audio-format");
+            args.Add(fmt.ToLowerInvariant());
         }
         else if (!string.IsNullOrWhiteSpace(request.FormatId))
         {
-            args.Append(CultureInfo.InvariantCulture, $"-f \"{request.FormatId}+bestaudio/best\" --merge-output-format mkv ");
+            var sanitizedFormat = SanitizeToken(request.FormatId);
+            if (string.IsNullOrWhiteSpace(sanitizedFormat))
+            {
+                throw new ArgumentException("Invalid media format ID.", nameof(request));
+            }
+
+            args.Add("-f");
+            args.Add($"{sanitizedFormat}+bestaudio/best");
+            args.Add("--merge-output-format");
+            args.Add("mkv");
         }
         else
         {
-            args.Append("-f \"bestvideo+bestaudio/best\" --merge-output-format mkv ");
+            args.Add("-f");
+            args.Add("bestvideo+bestaudio/best");
+            args.Add("--merge-output-format");
+            args.Add("mkv");
         }
 
         if (request.EmbedSubtitles)
         {
-            var langs = string.IsNullOrWhiteSpace(request.SubtitleLanguages) ? "en" : request.SubtitleLanguages.Trim();
-            args.Append(CultureInfo.InvariantCulture, $"--write-subs --sub-langs \"{langs}\" --embed-subs ");
+            var langs = string.IsNullOrWhiteSpace(request.SubtitleLanguages)
+                ? "en"
+                : SanitizeToken(request.SubtitleLanguages);
+            if (string.IsNullOrWhiteSpace(langs))
+            {
+                langs = "en";
+            }
+
+            args.Add("--write-subs");
+            args.Add("--sub-langs");
+            args.Add(langs);
+            args.Add("--embed-subs");
         }
 
-        args.Append(CultureInfo.InvariantCulture, $"-o \"{outputTemplate}\" \"{request.Url}\"");
-        return args.ToString();
+        args.Add("-o");
+        args.Add(outputTemplate);
+        args.Add("--");
+        args.Add(validatedUrl);
+        return args;
+    }
+
+    private static string ValidateHttpUrl(string url)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        var trimmed = url.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException("Only absolute http/https media URLs are supported.", nameof(url));
+        }
+
+        return uri.AbsoluteUri;
+    }
+
+    private static string SanitizeToken(string value)
+    {
+        var cleaned = new string(value.Trim().Where(static c =>
+            char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or ',' or '+').ToArray());
+        return cleaned;
     }
 
     public async Task<DownloadItem> DownloadMediaAsync(
@@ -106,6 +200,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var validatedUrl = ValidateHttpUrl(request.Url);
         if (!IsYtDlpAvailable)
         {
             throw new FileNotFoundException($"yt-dlp.exe not found at '{_ytDlpPath}'.", _ytDlpPath);
@@ -117,8 +212,8 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         var item = new DownloadItem
         {
             Id = Guid.NewGuid().ToString("N"),
-            Url = request.Url,
-            OriginalUrl = request.Url,
+            Url = validatedUrl,
+            OriginalUrl = validatedUrl,
             Filename = "Media Stream",
             SaveDirectory = Path.GetFullPath(request.SaveDirectory),
             FinalPath = Path.GetFullPath(request.SaveDirectory),
@@ -136,29 +231,39 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         await _downloadRepository.UpsertAsync(item, ct).ConfigureAwait(false);
 
         var ffmpegDir = IsFfmpegAvailable ? Path.GetDirectoryName(_ffmpegPath) : null;
-        var arguments = BuildDownloadArguments(request, ffmpegDir);
+        var argList = BuildDownloadArgumentList(request, ffmpegDir);
 
-        using var process = new Process
+        var startInfo = new ProcessStartInfo
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = _ytDlpPath,
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8
-            }
+            FileName = _ytDlpPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8
         };
+        foreach (var arg in argList)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process { StartInfo = startInfo };
 
         try
         {
             process.Start();
+            // Drain stderr concurrently to prevent pipe buffer deadlocks on verbose warnings.
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
 
             while (await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
             {
                 ct.ThrowIfCancellationRequested();
+
+                if (TryExtractDestinationPath(line, out var outputPath))
+                {
+                    item.FinalPath = outputPath;
+                    item.Filename = Path.GetFileName(outputPath);
+                }
 
                 if (YtDlpParser.TryParseProgressLine(line, out var update) && update is not null)
                 {
@@ -172,9 +277,9 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             }
 
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            var err = await stderrTask.ConfigureAwait(false);
             if (process.ExitCode != 0)
             {
-                var err = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
                 item.Status = DownloadStatus.Failed;
                 item.ErrorMessage = string.IsNullOrWhiteSpace(err) ? $"yt-dlp exited with code {process.ExitCode}." : err.Trim();
             }
@@ -200,5 +305,38 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         }
 
         return item;
+    }
+
+    private static bool TryExtractDestinationPath(string line, out string path)
+    {
+        path = string.Empty;
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return false;
+        }
+
+        const string destPrefix = "[download] Destination:";
+        if (line.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var candidate = line[destPrefix.Length..].Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                path = candidate;
+                return true;
+            }
+        }
+
+        const string mergePrefix = "[Merger] Merging formats into ";
+        if (line.StartsWith(mergePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var candidate = line[mergePrefix.Length..].Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                path = candidate;
+                return true;
+            }
+        }
+
+        return false;
     }
 }

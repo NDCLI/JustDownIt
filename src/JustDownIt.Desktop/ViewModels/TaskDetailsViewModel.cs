@@ -52,7 +52,7 @@ public sealed partial class TaskDetailsViewModel : ObservableObject
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
         DownloadId = downloadId;
 
-        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        var item = await _repository.GetByIdAsync(downloadId, ct);
         if (item is null)
         {
             return;
@@ -74,7 +74,7 @@ public sealed partial class TaskDetailsViewModel : ObservableObject
             _ => "None"
         };
 
-        var chunks = await _repository.GetChunksAsync(downloadId, ct).ConfigureAwait(false);
+        var chunks = await _repository.GetChunksAsync(downloadId, ct);
         Chunks.Clear();
         foreach (var c in chunks)
         {
@@ -83,7 +83,7 @@ public sealed partial class TaskDetailsViewModel : ObservableObject
             Chunks.Add(bar);
         }
 
-        var logs = await _repository.GetLogsAsync(downloadId, 200, ct).ConfigureAwait(false);
+        var logs = await _repository.GetLogsAsync(downloadId, 200, ct);
         Logs.Clear();
         foreach (var log in logs)
         {
@@ -99,8 +99,8 @@ public sealed partial class TaskDetailsViewModel : ObservableObject
             return;
         }
 
-        await _engine.RefreshDownloadUrlAsync(DownloadId, RefreshedUrlInput.Trim()).ConfigureAwait(false);
+        await _engine.RefreshDownloadUrlAsync(DownloadId, RefreshedUrlInput.Trim());
         StatusFeedback = "Download URL refreshed and resumed.";
-        await LoadAsync(DownloadId).ConfigureAwait(false);
+        await LoadAsync(DownloadId);
     }
 }

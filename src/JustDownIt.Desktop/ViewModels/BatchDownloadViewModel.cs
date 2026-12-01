@@ -62,8 +62,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
                 name = "download.bin";
             }
 
-            var resolved = await _categorizer.ResolveAsync(name, uri, _settings.DefaultDownloadDirectory)
-                .ConfigureAwait(false);
+            var resolved = await _categorizer.ResolveAsync(name, uri, _settings.DefaultDownloadDirectory);
             PreviewItems.Add(new BatchPreviewItem(url, name, resolved.CategoryName, resolved.TargetDirectory));
         }
 
@@ -78,8 +77,8 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             return;
         }
 
-        RawInput = await File.ReadAllTextAsync(filePath).ConfigureAwait(false);
-        await PreviewAsync().ConfigureAwait(false);
+        RawInput = await File.ReadAllTextAsync(filePath);
+        await PreviewAsync();
     }
 
     [RelayCommand]
@@ -88,7 +87,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         if (Clipboard.ContainsText())
         {
             RawInput = Clipboard.GetText();
-            await PreviewAsync().ConfigureAwait(false);
+            await PreviewAsync();
         }
     }
 
@@ -97,7 +96,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     {
         if (PreviewItems.Count == 0)
         {
-            await PreviewAsync().ConfigureAwait(false);
+            await PreviewAsync();
         }
 
         foreach (var item in PreviewItems)
@@ -111,7 +110,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
                 QueueId = SelectedQueueId,
                 MaxConnections = _settings.DefaultMaxConnections,
                 AutoStart = AutoStart
-            }).ConfigureAwait(false);
+            });
         }
 
         CloseRequested?.Invoke(this, true);

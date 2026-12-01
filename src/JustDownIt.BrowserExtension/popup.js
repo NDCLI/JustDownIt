@@ -53,8 +53,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const label = document.createElement("span");
       label.className = "stream-url";
-      label.title = s.url;
-      label.textContent = `[${(s.type || "stream").toUpperCase()}] ${s.url}`;
+      label.title = s.filename ? `${s.filename} — ${s.url}` : s.url;
+      label.textContent = `[${(s.type || "stream").toUpperCase()}] ${s.filename || s.url}`;
 
       const btn = document.createElement("button");
       btn.className = "dl-btn";
@@ -65,7 +65,9 @@ document.addEventListener("DOMContentLoaded", () => {
         chrome.runtime.sendMessage({
           action: "DOWNLOAD_STREAM",
           url: s.url,
-          mimeType: s.mime || ""
+          filename: s.filename || "",
+          mimeType: s.mime || "",
+          fileSize: s.fileSize || -1
         });
       });
 

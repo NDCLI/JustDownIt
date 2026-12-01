@@ -55,7 +55,8 @@ public sealed class PostProcessor : IPostProcessor
             if (!string.IsNullOrWhiteSpace(mpCmdRun))
             {
                 virusScanExecuted = true;
-                var args = $"-Scan -ScanType 3 -File \"{currentPath}\"";
+                var safePath = Path.GetFullPath(currentPath).Replace("\"", string.Empty, StringComparison.Ordinal);
+                var args = $"-Scan -ScanType 3 -File \"{safePath}\"";
                 var exitCode = await _processRunner(mpCmdRun, args, ct).ConfigureAwait(false);
                 virusScanClean = exitCode == 0;
 
@@ -180,7 +181,11 @@ public sealed class PostProcessor : IPostProcessor
         };
 
         process.Start();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = process.StandardError.ReadToEndAsync(ct);
         await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        _ = await stdoutTask.ConfigureAwait(false);
+        _ = await stderrTask.ConfigureAwait(false);
         return process.ExitCode;
     }
 

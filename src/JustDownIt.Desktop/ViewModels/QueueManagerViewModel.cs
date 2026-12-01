@@ -44,7 +44,7 @@ public sealed partial class QueueManagerViewModel : ObservableObject
 
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        var all = await _queueManager.GetQueuesAsync(ct).ConfigureAwait(false);
+        var all = await _queueManager.GetQueuesAsync(ct);
         Queues.Clear();
         foreach (var q in all)
         {

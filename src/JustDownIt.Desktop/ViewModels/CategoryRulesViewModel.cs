@@ -54,7 +54,7 @@ public sealed partial class CategoryRulesViewModel : ObservableObject
 
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        var items = await _ruleRepository.GetAllAsync(ct).ConfigureAwait(false);
+        var items = await _ruleRepository.GetAllAsync(ct);
         Rules.Clear();
         foreach (var rule in items)
         {

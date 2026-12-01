@@ -108,16 +108,13 @@ public sealed class DownloadEngine : IDownloadEngine
         Directory.CreateDirectory(saveDir);
 
         var now = DateTimeOffset.UtcNow;
-        var initialFilename = !string.IsNullOrWhiteSpace(request.Filename)
+        var rawInitialName = !string.IsNullOrWhiteSpace(request.Filename)
             ? request.Filename
             : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
-        if (string.IsNullOrWhiteSpace(initialFilename))
-        {
-            initialFilename = "download.bin";
-        }
+        var initialFilename = SanitizeLeafFilename(rawInitialName);
 
         var id = Guid.NewGuid().ToString("N");
-        var finalPath = GetUniqueFinalPath(Path.Combine(saveDir, initialFilename));
+        var finalPath = EnsurePathInsideDirectory(saveDir, GetUniqueFinalPath(Path.Combine(saveDir, initialFilename)));
         var actualFilename = Path.GetFileName(finalPath);
 
         var item = new DownloadItem
@@ -360,7 +357,10 @@ public sealed class DownloadEngine : IDownloadEngine
                 if (!string.IsNullOrWhiteSpace(probe.SuggestedFilename) &&
                     string.Equals(item.Filename, Path.GetFileName(item.FinalPath), StringComparison.Ordinal))
                 {
-                    var resolved = GetUniqueFinalPath(Path.Combine(item.SaveDirectory, probe.SuggestedFilename));
+                    var safeSuggested = SanitizeLeafFilename(probe.SuggestedFilename);
+                    var resolved = EnsurePathInsideDirectory(
+                        item.SaveDirectory,
+                        GetUniqueFinalPath(Path.Combine(item.SaveDirectory, safeSuggested)));
                     item.Filename = Path.GetFileName(resolved);
                     item.FinalPath = resolved;
                     item.TempPath = resolved + ".jdi.part";
@@ -743,6 +743,34 @@ public sealed class DownloadEngine : IDownloadEngine
 
     private static ProxyConfig? DeserializeProxy(string? json) =>
         string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ProxyConfig>(json);
+
+    private static string SanitizeLeafFilename(string? candidate)
+    {
+        var leaf = string.IsNullOrWhiteSpace(candidate)
+            ? string.Empty
+            : Path.GetFileName(candidate.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar));
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(leaf.Where(c => !invalid.Contains(c)).ToArray()).Trim().Trim('.');
+        return string.IsNullOrWhiteSpace(cleaned) ? "download.bin" : cleaned;
+    }
+
+    private static string EnsurePathInsideDirectory(string baseDir, string candidatePath)
+    {
+        var fullBase = Path.GetFullPath(baseDir);
+        var prefix = fullBase.EndsWith(Path.DirectorySeparatorChar)
+            ? fullBase
+            : fullBase + Path.DirectorySeparatorChar;
+        var fullCandidate = Path.GetFullPath(candidatePath);
+
+        if (!fullCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var safeLeaf = SanitizeLeafFilename(Path.GetFileName(fullCandidate));
+            return Path.Combine(fullBase, safeLeaf);
+        }
+
+        return fullCandidate;
+    }
 
     private static string GetUniqueFinalPath(string desiredPath, bool checkPartFile = true)
     {

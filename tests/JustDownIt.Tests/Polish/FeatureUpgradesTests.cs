@@ -690,9 +690,9 @@ public sealed class FeatureUpgradesTests : IDisposable
         using var handler = new HttpProtocolHandler(NullLogger<HttpProtocolHandler>.Instance);
         var url = $"http://127.0.0.1:{port}/download?id=12345&export=download";
 
-        // Case 1: explicitFilename = "download" (generic without extension) still resolves "Demo Video.mp4" from GET Range
+        // Case 1: explicitFilename = "download" or "download.mp4" (generic stem) STILL resolves "Demo Video.mp4" from GET Range
         var probeWithCd = await handler.ProbeAsync(
-            new DownloadRequest { Url = url, SaveDirectory = _tempDir, Filename = "download" },
+            new DownloadRequest { Url = url, SaveDirectory = _tempDir, Filename = "download.mp4" },
             CancellationToken.None);
         Assert.Equal("Demo Video.mp4", probeWithCd.SuggestedFilename);
         Assert.Equal(97_630_528, probeWithCd.TotalBytes);
@@ -706,6 +706,54 @@ public sealed class FeatureUpgradesTests : IDisposable
 
         listener.Stop();
         await Task.WhenAny(serverTask, Task.Delay(500));
+    }
+
+    [Fact]
+    public async Task SecurityHardening_BlocksPathTraversalAndXssInWebUiAndYtDlpArguments()
+    {
+        // 1. Generic stem detection covers download.mp4, videoplayback.mp4, etc.
+        Assert.True(HttpProtocolHandler.IsGenericOrExtensionlessName("download.mp4"));
+        Assert.True(HttpProtocolHandler.IsGenericOrExtensionlessName("videoplayback.webm"));
+        Assert.False(HttpProtocolHandler.IsGenericOrExtensionlessName("My_Original_Movie.mp4"));
+
+        // 2. DownloadEngine.EnqueueAsync blocks path traversal filenames
+        var repo = new InMemoryListRepo();
+        await using var engine = new DownloadEngine(
+            repo,
+            [new FakeProbeHandler(1024, "safe.bin")],
+            new TokenBucketBandwidthLimiter(),
+            new HashVerifier(),
+            new PortableSettings { DefaultDownloadDirectory = _tempDir },
+            NullLogger<DownloadEngine>.Instance);
+
+        var item = await engine.EnqueueAsync(new DownloadRequest
+        {
+            Url = "https://example.org/files/test.bin",
+            SaveDirectory = _tempDir,
+            Filename = "..\\..\\Windows\\System32\\evil.exe",
+            AutoStart = false
+        });
+
+        var fullSaveDir = Path.GetFullPath(_tempDir);
+        Assert.StartsWith(fullSaveDir, Path.GetFullPath(item.FinalPath), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("evil.exe", item.Filename);
+
+        // 3. WebUiHtml does not interpolate untrusted filename into innerHTML
+        var repoRoot = FindRepoRoot();
+        var webUiPath = Path.Combine(repoRoot, "src", "JustDownIt.WebApi", "WebUiHtml.cs");
+        var webUiCode = await File.ReadAllTextAsync(webUiPath);
+        Assert.DoesNotContain("list.innerHTML =", webUiCode, StringComparison.Ordinal);
+        Assert.Contains("titleEl.textContent", webUiCode, StringComparison.Ordinal);
+
+        // 4. YtDlpMediaEngine rejects non-HTTP schemes and unsupported audio format injection
+        var mediaEngine = new JustDownIt.Core.Media.YtDlpMediaEngine(repo);
+        Assert.Throws<ArgumentException>(() => mediaEngine.BuildDownloadArguments(new MediaDownloadRequest(
+            Url: "file:///C:/Windows/win.ini",
+            SaveDirectory: _tempDir)));
+        Assert.Throws<ArgumentException>(() => mediaEngine.BuildDownloadArguments(new MediaDownloadRequest(
+            Url: "https://example.com/watch?v=1",
+            SaveDirectory: _tempDir,
+            AudioExtractFormat: "mp3 --exec calc.exe")));
     }
 
     private static string FindRepoRoot()

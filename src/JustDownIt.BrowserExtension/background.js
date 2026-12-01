@@ -16,7 +16,84 @@ let configLoaded = false;
 let bypassUntilMs = 0;
 let desktopConnected = false;
 let lastTransport = "offline";
-const tabStreams = new Map(); // tabId -> Map<streamUrl, { url, type, mime, pageUrl, title }>
+const tabStreams = new Map(); // tabId -> Map<streamUrl, { url, type, mime, filename, pageUrl, title }>
+const headerMetadataCache = new Map(); // url -> { filename, mime, size, ts }
+const handledDownloadIds = new Set();
+
+function parseContentDispositionFilename(headerValue) {
+  if (!headerValue) {
+    return "";
+  }
+
+  // RFC 5987 filename*=UTF-8''...
+  const starMatch = headerValue.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i);
+  if (starMatch && starMatch[1]) {
+    let raw = starMatch[1].trim().replace(/^["']|["']$/g, "");
+    const parts = raw.split("''");
+    if (parts.length === 2) {
+      raw = parts[1];
+    }
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      // Keep raw if malformed.
+    }
+    const leaf = raw.split(/[\\/]/).pop()?.trim();
+    if (leaf) {
+      return leaf;
+    }
+  }
+
+  // Standard filename="..."
+  const basicMatch = headerValue.match(/filename\s*=\s*"([^"]+)"/i) ||
+                     headerValue.match(/filename\s*=\s*([^;\r\n]+)/i);
+  if (basicMatch && basicMatch[1]) {
+    const leaf = basicMatch[1].trim().replace(/^["']|["']$/g, "").split(/[\\/]/).pop()?.trim();
+    if (leaf) {
+      return leaf;
+    }
+  }
+
+  return "";
+}
+
+function cacheHeaderMetadata(url, filename, mime, size) {
+  if (!url) {
+    return;
+  }
+
+  headerMetadataCache.set(url, {
+    filename: filename || "",
+    mime: mime || "",
+    size: typeof size === "number" && size > 0 ? size : -1,
+    ts: Date.now()
+  });
+
+  if (headerMetadataCache.size > 200) {
+    const oldestKey = headerMetadataCache.keys().next().value;
+    if (oldestKey) {
+      headerMetadataCache.delete(oldestKey);
+    }
+  }
+}
+
+function getCachedHeaderMetadata(url) {
+  if (!url) {
+    return null;
+  }
+
+  const entry = headerMetadataCache.get(url);
+  if (!entry) {
+    return null;
+  }
+
+  if (Date.now() - entry.ts > 120_000) {
+    headerMetadataCache.delete(url);
+    return null;
+  }
+
+  return entry;
+}
 
 async function ensureConfigLoaded() {
   if (configLoaded) {
@@ -170,10 +247,22 @@ chrome.runtime.onStartup.addListener(() => {
   syncConfigWithDesktop();
 });
 
-chrome.downloads.onCreated.addListener(async (downloadItem) => {
+async function interceptBrowserDownload(downloadItem, explicitFilename) {
+  if (!downloadItem || handledDownloadIds.has(downloadItem.id)) {
+    return;
+  }
+
   await ensureConfigLoaded();
   if (!shouldInterceptDownload(downloadItem)) {
     return;
+  }
+
+  handledDownloadIds.add(downloadItem.id);
+  if (handledDownloadIds.size > 200) {
+    const oldest = handledDownloadIds.values().next().value;
+    if (oldest !== undefined) {
+      handledDownloadIds.delete(oldest);
+    }
   }
 
   const targetUrl = downloadItem.finalUrl || downloadItem.url;
@@ -183,22 +272,31 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     // Ignore if pause not applicable.
   }
 
+  const cached = getCachedHeaderMetadata(targetUrl) || getCachedHeaderMetadata(downloadItem.url);
+  const resolvedFilename =
+    (explicitFilename && explicitFilename.trim()) ||
+    (downloadItem.filename && downloadItem.filename.split(/[\\/]/).pop()?.trim()) ||
+    (cached && cached.filename) ||
+    "";
+
   const reportedSize = typeof downloadItem.fileSize === "number" && downloadItem.fileSize > 0
     ? downloadItem.fileSize
     : (typeof downloadItem.totalBytes === "number" && downloadItem.totalBytes > 0
       ? downloadItem.totalBytes
-      : -1);
+      : (cached && cached.size > 0 ? cached.size : -1));
 
+  const resolvedMime = downloadItem.mime || (cached && cached.mime) || "";
   const cookies = await getCookieHeaderForUrl(targetUrl);
+
   const ack = await sendToDesktop({
     type: "add_download",
     requestId: crypto.randomUUID(),
     url: targetUrl,
-    filename: downloadItem.filename || "",
+    filename: resolvedFilename,
     cookies,
     userAgent: navigator.userAgent,
     referer: downloadItem.referrer || "",
-    mimeType: downloadItem.mime || "",
+    mimeType: resolvedMime,
     fileSize: reportedSize
   });
 
@@ -217,7 +315,24 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
       // Ignore if resume not supported.
     }
   }
-});
+}
+
+// On Chromium (Chrome, Edge, Brave, Cốc Cốc, Vivaldi, Opera), onDeterminingFilename fires
+// with the exact server-resolved filename & size BEFORE writing to disk.
+if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
+  chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
+    const leafName = downloadItem.filename
+      ? downloadItem.filename.split(/[\\/]/).pop()?.trim() || ""
+      : "";
+    interceptBrowserDownload(downloadItem, leafName);
+    suggest();
+  });
+} else {
+  // Firefox fallback (onDeterminingFilename is Chromium-only)
+  chrome.downloads.onCreated.addListener((downloadItem) => {
+    interceptBrowserDownload(downloadItem, "");
+  });
+}
 
 function detectStreamType(url, contentType) {
   const lowerUrl = (url || "").toLowerCase();
@@ -240,13 +355,22 @@ function detectStreamType(url, contentType) {
 
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
+    const headers = details.responseHeaders || [];
+    const ctHeader = headers.find((h) => h.name && h.name.toLowerCase() === "content-type");
+    const cdHeader = headers.find((h) => h.name && h.name.toLowerCase() === "content-disposition");
+    const clHeader = headers.find((h) => h.name && h.name.toLowerCase() === "content-length");
+
+    const cdFilename = parseContentDispositionFilename(cdHeader?.value || "");
+    const contentLength = clHeader?.value ? parseInt(clHeader.value, 10) : -1;
+
+    if (cdFilename || (ctHeader?.value && details.url)) {
+      cacheHeaderMetadata(details.url, cdFilename, ctHeader?.value || "", contentLength);
+    }
+
     if (details.tabId < 0) {
       return;
     }
 
-    const ctHeader = (details.responseHeaders || []).find(
-      (h) => h.name && h.name.toLowerCase() === "content-type"
-    );
     const streamType = detectStreamType(details.url, ctHeader?.value);
     if (!streamType) {
       return;
@@ -262,6 +386,8 @@ chrome.webRequest.onHeadersReceived.addListener(
         url: details.url,
         type: streamType,
         mime: ctHeader?.value || "",
+        filename: cdFilename || "",
+        fileSize: contentLength > 0 ? contentLength : -1,
         detectedAt: Date.now()
       });
 
@@ -322,15 +448,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === "DOWNLOAD_STREAM") {
     (async () => {
+      const cached = getCachedHeaderMetadata(msg.url);
       const cookies = await getCookieHeaderForUrl(msg.url);
       const ack = await sendToDesktop({
         type: "add_download",
         requestId: crypto.randomUUID(),
         url: msg.url,
+        filename: msg.filename || (cached && cached.filename) || "",
         cookies,
         userAgent: navigator.userAgent,
         referer: msg.referer || "",
-        mimeType: msg.mimeType || ""
+        mimeType: msg.mimeType || (cached && cached.mime) || "",
+        fileSize: typeof msg.fileSize === "number" && msg.fileSize > 0
+          ? msg.fileSize
+          : (cached && cached.size > 0 ? cached.size : -1)
       });
       sendResponse(ack);
     })();

@@ -63,7 +63,7 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
         StatusMessage = "Probing formats via yt-dlp...";
         try
         {
-            var info = await _mediaEngine.ProbeFormatsAsync(Url.Trim()).ConfigureAwait(false);
+            var info = await _mediaEngine.ProbeFormatsAsync(Url.Trim());
             MediaTitle = info.Title;
             Formats.Clear();
             foreach (var f in info.Formats)
@@ -107,7 +107,7 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
                 FormatId: SelectedFormat?.FormatId,
                 AudioExtractFormat: audioFmt,
                 EmbedSubtitles: EmbedSubtitles,
-                SubtitleLanguages: SubtitleLanguages)).ConfigureAwait(false);
+                SubtitleLanguages: SubtitleLanguages));
 
             CloseRequested?.Invoke(this, true);
         }

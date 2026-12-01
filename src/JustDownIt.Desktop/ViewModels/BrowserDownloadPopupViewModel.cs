@@ -134,24 +134,28 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
                 {
                     Url = args.Url,
                     SaveDirectory = SaveDirectory,
-                    Filename = HttpProtocolHandler.IsGenericOrExtensionlessName(args.Filename)
-                        ? null
-                        : args.Filename,
+                    Filename = args.HasAuthoritativeFilename && !HttpProtocolHandler.IsGenericOrExtensionlessName(args.Filename)
+                        ? args.Filename
+                        : null,
                     Headers = _headers,
                     Cookies = _cookies
                 },
-                probeCts.Token).ConfigureAwait(false);
+                probeCts.Token);
 
             if (!_userEditedFilename && !string.IsNullOrWhiteSpace(probe.SuggestedFilename))
             {
-                Filename = HttpProtocolHandler.EnsureExtensionFromMimeType(
+                var probedName = HttpProtocolHandler.EnsureExtensionFromMimeType(
                     probe.SuggestedFilename,
                     probe.MimeType ?? args.MimeType);
-                _userEditedFilename = false;
+
+                if (!args.HasAuthoritativeFilename || !HttpProtocolHandler.IsGenericOrExtensionlessName(probedName))
+                {
+                    Filename = probedName;
+                    _userEditedFilename = false;
+                }
 
                 var resolvedCat = await _categorizer
-                    .ResolveAsync(Filename, uri, _settings.DefaultDownloadDirectory, probeCts.Token)
-                    .ConfigureAwait(false);
+                    .ResolveAsync(Filename, uri, _settings.DefaultDownloadDirectory, probeCts.Token);
                 Category = resolvedCat.CategoryName;
                 if (!_userEditedSaveDir)
                 {

@@ -24,7 +24,8 @@ public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
         long reportedFileSize,
         IReadOnlyDictionary<string, string>? headers,
         string? cookies,
-        string? mimeType)
+        string? mimeType,
+        bool hasAuthoritativeFilename = false)
     {
         Url = url;
         Filename = filename;
@@ -34,6 +35,7 @@ public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
         Headers = headers;
         Cookies = cookies;
         MimeType = mimeType;
+        HasAuthoritativeFilename = hasAuthoritativeFilename;
     }
 
     public string Url { get; }
@@ -44,6 +46,7 @@ public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
     public IReadOnlyDictionary<string, string>? Headers { get; }
     public string? Cookies { get; }
     public string? MimeType { get; }
+    public bool HasAuthoritativeFilename { get; }
 }
 
 public interface INamedPipeIpcServer : IAsyncDisposable
@@ -586,8 +589,14 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                     headers["Referer"] = envelope.Referer;
                 }
 
-                var rawName = !string.IsNullOrWhiteSpace(envelope.Filename)
+                var browserProvidedName = !string.IsNullOrWhiteSpace(envelope.Filename)
                     ? Path.GetFileName(envelope.Filename.Trim())
+                    : null;
+                var hasAuthoritativeFilename = !string.IsNullOrWhiteSpace(browserProvidedName) &&
+                    !JustDownIt.Core.Protocols.HttpProtocolHandler.IsGenericOrExtensionlessName(browserProvidedName);
+
+                var rawName = !string.IsNullOrWhiteSpace(browserProvidedName)
+                    ? browserProvidedName
                     : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
                 var fileName = string.IsNullOrWhiteSpace(rawName)
                     ? "download.bin"
@@ -609,7 +618,8 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                             reportedFileSize: envelope.FileSize ?? -1,
                             headers: headers.Count > 0 ? headers : null,
                             cookies: envelope.Cookies,
-                            mimeType: envelope.MimeType));
+                            mimeType: envelope.MimeType,
+                            hasAuthoritativeFilename: hasAuthoritativeFilename));
 
                     return JsonSerializer.Serialize(new IpcAckPayload(
                         "ack",

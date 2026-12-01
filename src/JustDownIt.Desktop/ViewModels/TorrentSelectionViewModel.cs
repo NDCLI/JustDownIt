@@ -73,7 +73,7 @@ public sealed partial class TorrentSelectionViewModel : ObservableObject
 
         try
         {
-            var meta = await _torrentEngine.InspectAsync(SourceInput.Trim()).ConfigureAwait(false);
+            var meta = await _torrentEngine.InspectAsync(SourceInput.Trim());
             TorrentName = meta.Name;
             InfoHash = meta.InfoHash;
             Files.Clear();

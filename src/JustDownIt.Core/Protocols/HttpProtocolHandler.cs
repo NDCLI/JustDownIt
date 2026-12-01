@@ -664,6 +664,12 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         return request;
     }
 
+    private static readonly HashSet<string> GenericFilenameStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "download", "file", "get", "uc", "index", "media",
+        "videoplayback", "stream", "attachment", "blob", "untitled", "object"
+    };
+
     public static bool IsGenericOrExtensionlessName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -677,9 +683,14 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             return true;
         }
 
-        return string.IsNullOrEmpty(Path.GetExtension(trimmed)) ||
-               string.Equals(trimmed, "download.bin", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(trimmed, "download", StringComparison.OrdinalIgnoreCase);
+        var ext = Path.GetExtension(trimmed);
+        if (string.IsNullOrEmpty(ext))
+        {
+            return true;
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(trimmed);
+        return string.IsNullOrWhiteSpace(stem) || GenericFilenameStems.Contains(stem);
     }
 
     public static string? GetExtensionForMimeType(string? mimeType)

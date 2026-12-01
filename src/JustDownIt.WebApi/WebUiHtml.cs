@@ -90,20 +90,62 @@ internal static class WebUiHtml
         const [stats, items] = await Promise.all([api("/api/stats"), api("/api/downloads")]);
         document.getElementById("stats").textContent = `Active: ${stats.activeCount} · ${Math.round(stats.aggregateSpeedBps / 1024)} KB/s · ${stats.powerProfile}`;
         const list = document.getElementById("list");
+        list.textContent = "";
         if (!items.length) { list.textContent = "Queue is empty."; return; }
-        list.innerHTML = items.map(d => {
+        for (const d of items) {
           const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.downloadedBytes / d.totalBytes) * 100)) : 0;
-          return `<div class="item">
-            <div><strong>${d.filename}</strong></div>
-            <div class="meta"><span>${d.status}</span><span>${pct}% (${d.downloadedBytes} / ${d.totalBytes})</span></div>
-            <div class="bar"><div class="fill" style="width:${pct}%"></div></div>
-            <div class="row">
-              <button class="sec" onclick="action('${d.id}','pause')">Pause</button>
-              <button onclick="action('${d.id}','resume')">Resume</button>
-              <button class="danger" onclick="action('${d.id}','delete')">Delete</button>
-            </div>
-          </div>`;
-        }).join("");
+
+          const itemEl = document.createElement("div");
+          itemEl.className = "item";
+
+          const titleWrap = document.createElement("div");
+          const titleEl = document.createElement("strong");
+          titleEl.textContent = String(d.filename ?? "");
+          titleWrap.appendChild(titleEl);
+          itemEl.appendChild(titleWrap);
+
+          const metaEl = document.createElement("div");
+          metaEl.className = "meta";
+          const statusSpan = document.createElement("span");
+          statusSpan.textContent = String(d.status ?? "");
+          const sizeSpan = document.createElement("span");
+          sizeSpan.textContent = `${pct}% (${d.downloadedBytes} / ${d.totalBytes})`;
+          metaEl.appendChild(statusSpan);
+          metaEl.appendChild(sizeSpan);
+          itemEl.appendChild(metaEl);
+
+          const barEl = document.createElement("div");
+          barEl.className = "bar";
+          const fillEl = document.createElement("div");
+          fillEl.className = "fill";
+          fillEl.style.width = `${pct}%`;
+          barEl.appendChild(fillEl);
+          itemEl.appendChild(barEl);
+
+          const rowEl = document.createElement("div");
+          rowEl.className = "row";
+
+          const pauseBtn = document.createElement("button");
+          pauseBtn.className = "sec";
+          pauseBtn.textContent = "Pause";
+          pauseBtn.addEventListener("click", () => action(d.id, "pause"));
+
+          const resumeBtn = document.createElement("button");
+          resumeBtn.textContent = "Resume";
+          resumeBtn.addEventListener("click", () => action(d.id, "resume"));
+
+          const delBtn = document.createElement("button");
+          delBtn.className = "danger";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", () => action(d.id, "delete"));
+
+          rowEl.appendChild(pauseBtn);
+          rowEl.appendChild(resumeBtn);
+          rowEl.appendChild(delBtn);
+          itemEl.appendChild(rowEl);
+
+          list.appendChild(itemEl);
+        }
       } catch (e) {
         document.getElementById("stats").textContent = e.message;
       }
