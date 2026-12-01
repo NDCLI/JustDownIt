@@ -6,6 +6,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 using JustDownIt.Data;
+using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using JustDownIt.Desktop.Views;
@@ -55,6 +56,7 @@ public partial class App : Application, IDisposable
         services.AddJustDownItWebApi();
 
         // Desktop services
+        services.AddSingleton<ILocalizationService>(_ => LocalizationManager.Instance);
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
         services.AddSingleton<INamedPipeIpcServer, NamedPipeIpcServer>();
         services.AddSingleton<INativeMessagingInstaller, NativeMessagingInstaller>();
@@ -90,8 +92,11 @@ public partial class App : Application, IDisposable
         var engine = _serviceProvider.GetRequiredService<IDownloadEngine>();
         await engine.InitializeAsync();
 
+        var localization = _serviceProvider.GetRequiredService<ILocalizationService>();
+        localization.SetLanguage(settings.Language);
+
         var themeManager = _serviceProvider.GetRequiredService<ThemeManagerService>();
-        themeManager.ApplyTheme(settings.Theme, settings.AccentColorHex);
+        themeManager.ApplyAppearance(settings);
 
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
@@ -122,7 +127,7 @@ public partial class App : Application, IDisposable
             clipboard.Start();
         }
 
-        SetupSystemTray(navigator, mainVm);
+        SetupSystemTray(navigator, mainVm, localization);
 
         if (settings.EnableMiniWidget)
         {
@@ -145,27 +150,40 @@ public partial class App : Application, IDisposable
         }
     }
 
-    private void SetupSystemTray(IWindowNavigator navigator, MainViewModel mainVm)
+    private void SetupSystemTray(IWindowNavigator navigator, MainViewModel mainVm, ILocalizationService localization)
     {
         var menu = new ContextMenu();
 
-        var openItem = new System.Windows.Controls.MenuItem { Header = "Open JustDownIt" };
+        var openItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_Open") };
         openItem.Click += (_, _) => navigator.ShowMainWindow();
 
-        var addItem = new System.Windows.Controls.MenuItem { Header = "Add Download..." };
+        var addItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_AddDownload") };
         addItem.Click += (_, _) => navigator.ShowAddDownloadDialog();
 
-        var pauseAllItem = new System.Windows.Controls.MenuItem { Header = "Pause All" };
+        var pauseAllItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_PauseAll") };
         pauseAllItem.Click += (_, _) => mainVm.StopAllCommand.Execute(null);
 
-        var widgetItem = new System.Windows.Controls.MenuItem { Header = "Toggle Mini-Widget" };
+        var widgetItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_ToggleWidget") };
         widgetItem.Click += (_, _) => mainVm.ToggleMiniWidgetCommand.Execute(null);
 
-        var dropZoneItem = new System.Windows.Controls.MenuItem { Header = "Toggle Drop Zone" };
+        var dropZoneItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_ToggleDropZone") };
         dropZoneItem.Click += (_, _) => mainVm.ToggleDropZoneCommand.Execute(null);
 
-        var exitItem = new System.Windows.Controls.MenuItem { Header = "Exit" };
+        var exitItem = new System.Windows.Controls.MenuItem { Header = localization.Get("Tray_Exit") };
         exitItem.Click += (_, _) => ShutdownApplication();
+
+        localization.LanguageChanged += (_, _) =>
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                openItem.Header = localization.Get("Tray_Open");
+                addItem.Header = localization.Get("Tray_AddDownload");
+                pauseAllItem.Header = localization.Get("Tray_PauseAll");
+                widgetItem.Header = localization.Get("Tray_ToggleWidget");
+                dropZoneItem.Header = localization.Get("Tray_ToggleDropZone");
+                exitItem.Header = localization.Get("Tray_Exit");
+            });
+        };
 
         menu.Items.Add(openItem);
         menu.Items.Add(addItem);

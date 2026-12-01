@@ -2,11 +2,13 @@
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="Task Details"
-                 Width="680"
-                 Height="520"
+                 xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                 Title="{loc:Loc Details_Title}"
+                 Width="700"
+                 Height="540"
                  WindowStartupLocation="CenterOwner"
-                 ExtendsContentIntoTitleBar="True">
+                 ExtendsContentIntoTitleBar="True"
+                 Background="{DynamicResource App.WindowBg}">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -16,26 +18,28 @@
 
         <ui:TitleBar Title="{Binding Filename}" Grid.Row="0" ShowMaximize="False" />
 
-        <StackPanel Grid.Row="1" Margin="0,8,0,12">
-            <TextBlock Text="{Binding SizeDisplay, StringFormat='Size: {0}'}" Margin="0,0,0,4" />
-            <TextBlock Text="{Binding FinalPath, StringFormat='Path: {0}'}" Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding HashDisplay, StringFormat='Checksum: {0}'}" Margin="0,0,0,8" />
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,12">
+            <StackPanel>
+                <TextBlock Text="{Binding SizeDisplay}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,4" />
+                <TextBlock Text="{Binding FinalPath}" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding HashDisplay}" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,10" />
 
-            <TextBlock Text="Refresh Download URL (keeps downloaded bytes)" FontWeight="SemiBold" Margin="0,0,0,4" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <ui:TextBox Grid.Column="0" Text="{Binding RefreshedUrlInput, UpdateSourceTrigger=PropertyChanged}" />
-                <ui:Button Grid.Column="2" Content="Refresh Link" Appearance="Primary" Command="{Binding RefreshLinkCommand}" />
-            </Grid>
-            <TextBlock Text="{Binding StatusFeedback}" Foreground="#22C55E" Margin="0,4,0,0" Visibility="{Binding StatusFeedback, Converter={StaticResource NullToVisibilityConverter}}" />
-        </StackPanel>
+                <TextBlock Text="{loc:Loc Details_RefreshLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox Grid.Column="0" Text="{Binding RefreshedUrlInput, UpdateSourceTrigger=PropertyChanged}" />
+                    <ui:Button Grid.Column="2" Content="{loc:Loc Details_RefreshBtn}" Appearance="Primary" Command="{Binding RefreshLinkCommand}" />
+                </Grid>
+                <TextBlock Text="{Binding StatusFeedback}" Foreground="#22C55E" Margin="0,4,0,0" Visibility="{Binding StatusFeedback, Converter={StaticResource NullToVisibilityConverter}}" />
+            </StackPanel>
+        </Border>
 
         <TabControl Grid.Row="2">
-            <TabItem Header="Chunk Map">
+            <TabItem Header="{loc:Loc Details_TabChunks}">
                 <ItemsControl ItemsSource="{Binding Chunks}" Margin="8">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -44,9 +48,9 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="3" Padding="6" CornerRadius="4" Background="#1F242D">
+                            <Border Margin="3" Padding="6" CornerRadius="6" Background="{DynamicResource App.BadgeBg}">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding ChunkIndex, StringFormat='#{0}'}" FontSize="11" />
+                                    <TextBlock Text="{Binding ChunkIndex, StringFormat='#{0}'}" FontSize="11" Foreground="{DynamicResource App.TextSecondary}" />
                                     <ProgressBar Minimum="0" Maximum="1" Value="{Binding ProgressRatio, Mode=OneWay}" Height="6" Margin="0,4,0,0"
                                                  Foreground="{Binding State, Converter={StaticResource ChunkStateToBrushConverter}}" />
                                 </StackPanel>
@@ -55,11 +59,11 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </TabItem>
-            <TabItem Header="Connection Logs">
+            <TabItem Header="{loc:Loc Details_TabLogs}">
                 <ListBox ItemsSource="{Binding Logs}" Margin="4">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <TextBlock FontFamily="Consolas" FontSize="11" TextWrapping="Wrap">
+                            <TextBlock FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource App.TextPrimary}">
                                 <Run Text="{Binding Timestamp, StringFormat='[{0:HH:mm:ss}] '}" />
                                 <Run Text="{Binding Level}" FontWeight="Bold" />
                                 <Run Text=": " />

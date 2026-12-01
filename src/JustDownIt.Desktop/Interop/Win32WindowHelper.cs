@@ -23,23 +23,43 @@ public static partial class Win32WindowHelper
 
     public static bool IsWindows11 => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
 
-    public static void ApplyAdaptiveChrome(Window window, bool isDark)
+    public static WindowBackdropType ResolveBackdropType(string? backdropMode)
+    {
+        if (!IsWindows11)
+        {
+            return WindowBackdropType.None;
+        }
+
+        return backdropMode?.Trim() switch
+        {
+            var m when string.Equals(m, "Acrylic", StringComparison.OrdinalIgnoreCase) => WindowBackdropType.Acrylic,
+            var m when string.Equals(m, "None", StringComparison.OrdinalIgnoreCase) => WindowBackdropType.None,
+            _ => WindowBackdropType.Mica
+        };
+    }
+
+    public static void ApplyAdaptiveChrome(Window window, bool isDark) =>
+        ApplyAdaptiveChrome(window, isDark, "Auto");
+
+    public static void ApplyAdaptiveChrome(Window window, bool isDark, string? backdropMode)
     {
         ArgumentNullException.ThrowIfNull(window);
 
         if (window is FluentWindow fluentWindow)
         {
-            if (IsWindows11)
+            var resolvedBackdrop = ResolveBackdropType(backdropMode);
+            fluentWindow.WindowBackdropType = resolvedBackdrop;
+
+            if (!IsWindows11 || resolvedBackdrop == WindowBackdropType.None)
             {
-                fluentWindow.WindowBackdropType = WindowBackdropType.Mica;
-            }
-            else
-            {
-                fluentWindow.WindowBackdropType = WindowBackdropType.None;
                 fluentWindow.BorderThickness = new Thickness(1);
                 fluentWindow.BorderBrush = new SolidColorBrush(isDark
                     ? Color.FromRgb(48, 54, 66)
                     : Color.FromRgb(209, 213, 219));
+            }
+            else
+            {
+                fluentWindow.BorderThickness = new Thickness(0);
             }
         }
 

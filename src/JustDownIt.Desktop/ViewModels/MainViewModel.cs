@@ -7,7 +7,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
+using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
+using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.ViewModels;
 
@@ -26,8 +28,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly MiniWidgetViewModel _miniWidgetViewModel;
     private readonly Action<Action> _uiDispatcher;
     private readonly ITorrentEngine? _torrentEngine;
+    private readonly ILocalizationService _localization;
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
     private readonly List<double> _rawSpeedSamples = [];
+    private bool _syncingFilters;
     private int _disposed;
 
     [ObservableProperty]
@@ -40,6 +44,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _selectedCategoryFilter = "All";
 
     [ObservableProperty]
+    private SidebarFilterOption? _selectedStatusOption;
+
+    [ObservableProperty]
+    private SidebarFilterOption? _selectedCategoryOption;
+
+    [ObservableProperty]
     private string _selectedQueueFilter = "All";
 
     [ObservableProperty]
@@ -47,6 +57,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isInspectorExpanded = true;
+
+    [ObservableProperty]
+    private bool _showSpeedGraph = true;
 
     [ObservableProperty]
     private TaskbarItemProgressState _taskbarProgressState = TaskbarItemProgressState.None;
@@ -61,6 +74,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _powerProfileBadge = "AC Power";
 
     [ObservableProperty]
+    private int _activeDownloadCount;
+
+    [ObservableProperty]
+    private int _totalDownloadCount;
+
+    [ObservableProperty]
     private bool _isMiniWidgetVisible;
 
     [ObservableProperty]
@@ -68,6 +87,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private PointCollection _speedGraphPoints = [];
+
+    [ObservableProperty]
+    private PointCollection _speedGraphAreaPoints = [];
 
     public MainViewModel(
         IDownloadEngine engine,
@@ -80,7 +102,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         INotificationService notifications,
         MiniWidgetViewModel miniWidgetViewModel,
         Action<Action>? uiDispatcher = null,
-        ITorrentEngine? torrentEngine = null)
+        ITorrentEngine? torrentEngine = null,
+        ILocalizationService? localizationService = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
@@ -93,6 +116,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _miniWidgetViewModel = miniWidgetViewModel ?? throw new ArgumentNullException(nameof(miniWidgetViewModel));
         _uiDispatcher = uiDispatcher ?? DefaultWpfDispatch;
         _torrentEngine = torrentEngine;
+        _localization = localizationService ?? LocalizationManager.Instance;
 
         _snapshotThrottler = new UiThrottleDispatcher<EngineSnapshot>(
             () => _ecoPowerService.CurrentPolicy.UiRefreshIntervalMs,
@@ -100,11 +124,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _isMiniWidgetVisible = _settings.EnableMiniWidget;
         _isDropZoneVisible = _settings.EnableDropZone;
+        _showSpeedGraph = _settings.ShowSpeedGraphInInspector;
+
+        StatusFilterOptions =
+        [
+            new("All", "Filter_Status_All", _localization.Get("Filter_Status_All"), SymbolRegular.List24),
+            new("Downloading", "Filter_Status_Downloading", _localization.Get("Filter_Status_Downloading"), SymbolRegular.ArrowDownload24),
+            new("Paused", "Filter_Status_Paused", _localization.Get("Filter_Status_Paused"), SymbolRegular.Pause24),
+            new("Completed", "Filter_Status_Completed", _localization.Get("Filter_Status_Completed"), SymbolRegular.CheckmarkCircle24),
+            new("Failed", "Filter_Status_Failed", _localization.Get("Filter_Status_Failed"), SymbolRegular.ErrorCircle24),
+            new("Queued", "Filter_Status_Queued", _localization.Get("Filter_Status_Queued"), SymbolRegular.Clock24)
+        ];
+
+        CategoryFilterOptions =
+        [
+            new("All", "Filter_Category_All", _localization.Get("Filter_Category_All"), SymbolRegular.Grid24),
+            new("General", "Filter_Category_General", _localization.Get("Filter_Category_General"), SymbolRegular.Box24),
+            new("Video", "Filter_Category_Video", _localization.Get("Filter_Category_Video"), SymbolRegular.Video24),
+            new("Audio", "Filter_Category_Audio", _localization.Get("Filter_Category_Audio"), SymbolRegular.MusicNote224),
+            new("Documents", "Filter_Category_Documents", _localization.Get("Filter_Category_Documents"), SymbolRegular.Document24),
+            new("Archives", "Filter_Category_Archives", _localization.Get("Filter_Category_Archives"), SymbolRegular.Archive24),
+            new("Programs", "Filter_Category_Programs", _localization.Get("Filter_Category_Programs"), SymbolRegular.Apps24),
+            new("Torrents", "Filter_Category_Torrents", _localization.Get("Filter_Category_Torrents"), SymbolRegular.Globe24)
+        ];
+
+        _selectedStatusOption = StatusFilterOptions[0];
+        _selectedCategoryOption = CategoryFilterOptions[0];
+
         UpdatePowerBadge(_ecoPowerService.CurrentPolicy);
 
         _engine.SnapshotUpdated += OnEngineSnapshotUpdated;
         _ecoPowerService.PolicyChanged += OnEcoPolicyChanged;
         _clipboardMonitor.UrlsDetected += OnClipboardUrlsDetected;
+        _localization.LanguageChanged += OnLanguageChanged;
         if (_torrentEngine is not null)
         {
             _torrentEngine.TorrentProgressUpdated += OnTorrentProgressUpdated;
@@ -115,6 +167,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<DownloadRowViewModel> FilteredDownloads { get; } = [];
     public ObservableCollection<DownloadQueue> Queues { get; } = [];
     public ObservableCollection<DownloadLogEntry> SelectedItemLogs { get; } = [];
+    public ObservableCollection<SidebarFilterOption> StatusFilterOptions { get; }
+    public ObservableCollection<SidebarFilterOption> CategoryFilterOptions { get; }
 
     public IReadOnlyList<string> StatusFilters { get; } =
         ["All", "Downloading", "Paused", "Completed", "Failed", "Queued"];
@@ -136,7 +190,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             Queues.Clear();
-            Queues.Add(new DownloadQueue { Id = "All", Name = "All Queues" });
+            Queues.Add(new DownloadQueue { Id = "All", Name = _localization.Get("Main_AllQueues") });
             foreach (var q in queues)
             {
                 Queues.Add(q);
@@ -146,8 +200,78 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         });
     }
 
-    partial void OnSelectedStatusFilterChanged(string value) => ApplyFilters();
-    partial void OnSelectedCategoryFilterChanged(string value) => ApplyFilters();
+    partial void OnSelectedStatusOptionChanged(SidebarFilterOption? value)
+    {
+        if (_syncingFilters || value is null)
+        {
+            return;
+        }
+
+        _syncingFilters = true;
+        try
+        {
+            SelectedStatusFilter = value.Key;
+        }
+        finally
+        {
+            _syncingFilters = false;
+        }
+    }
+
+    partial void OnSelectedCategoryOptionChanged(SidebarFilterOption? value)
+    {
+        if (_syncingFilters || value is null)
+        {
+            return;
+        }
+
+        _syncingFilters = true;
+        try
+        {
+            SelectedCategoryFilter = value.Key;
+        }
+        finally
+        {
+            _syncingFilters = false;
+        }
+    }
+
+    partial void OnSelectedStatusFilterChanged(string value)
+    {
+        if (!_syncingFilters)
+        {
+            _syncingFilters = true;
+            try
+            {
+                SelectedStatusOption = StatusFilterOptions.FirstOrDefault(o => string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                _syncingFilters = false;
+            }
+        }
+
+        ApplyFilters();
+    }
+
+    partial void OnSelectedCategoryFilterChanged(string value)
+    {
+        if (!_syncingFilters)
+        {
+            _syncingFilters = true;
+            try
+            {
+                SelectedCategoryOption = CategoryFilterOptions.FirstOrDefault(o => string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                _syncingFilters = false;
+            }
+        }
+
+        ApplyFilters();
+    }
+
     partial void OnSelectedQueueFilterChanged(string value) => ApplyFilters();
     partial void OnSearchQueryChanged(string value) => ApplyFilters();
 
@@ -174,6 +298,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             FilteredDownloads.Add(row);
         }
+
+        UpdateFilterCounts();
     }
 
     public void HandleWindowHiddenToTray()
@@ -181,6 +307,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ecoPowerService.SetBackgroundMode(true);
         _rawSpeedSamples.Clear();
         SpeedGraphPoints = [];
+        SpeedGraphAreaPoints = [];
         SelectedItemLogs.Clear();
     }
 
@@ -245,6 +372,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             UpdateSpeedGraph(snapshot.AggregateSpeedBytesPerSecond);
         }
+
+        UpdateFilterCounts();
     }
 
     private async Task SyncNonActiveRowsFromRepositoryAsync(HashSet<string> activeIds)
@@ -331,16 +460,57 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         const double height = 72.0;
 
         var points = new PointCollection(_rawSpeedSamples.Count);
+        var areaPoints = new PointCollection(_rawSpeedSamples.Count + 2)
+        {
+            new(0, height)
+        };
         var stepX = _rawSpeedSamples.Count > 1 ? width / (_rawSpeedSamples.Count - 1) : width;
 
         for (var i = 0; i < _rawSpeedSamples.Count; i++)
         {
             var x = i * stepX;
             var y = height - Math.Clamp((_rawSpeedSamples[i] / maxSpeed) * (height - 6.0), 0.0, height - 6.0) - 3.0;
-            points.Add(new Point(x, y));
+            var pt = new Point(x, y);
+            points.Add(pt);
+            areaPoints.Add(pt);
+        }
+
+        if (points.Count > 0)
+        {
+            areaPoints.Add(new Point(points[^1].X, height));
         }
 
         SpeedGraphPoints = points;
+        SpeedGraphAreaPoints = areaPoints;
+    }
+
+    private void UpdateFilterCounts()
+    {
+        TotalDownloadCount = AllDownloads.Count;
+        ActiveDownloadCount = AllDownloads.Count(static r => r.Status == DownloadStatus.Downloading);
+
+        foreach (var opt in StatusFilterOptions)
+        {
+            opt.Count = string.Equals(opt.Key, "All", StringComparison.OrdinalIgnoreCase)
+                ? AllDownloads.Count
+                : AllDownloads.Count(r => string.Equals(r.Status.ToString(), opt.Key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        foreach (var opt in CategoryFilterOptions)
+        {
+            if (string.Equals(opt.Key, "All", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.Count = AllDownloads.Count;
+            }
+            else if (string.Equals(opt.Key, "Torrents", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.Count = AllDownloads.Count(static r => r.Protocol == DownloadProtocol.Torrent);
+            }
+            else
+            {
+                opt.Count = AllDownloads.Count(r => string.Equals(r.Category, opt.Key, StringComparison.OrdinalIgnoreCase));
+            }
+        }
     }
 
     private bool MatchesFilters(DownloadRowViewModel row)
@@ -419,13 +589,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _uiDispatcher(() => _navigator.ShowAddDownloadDialog(e.Urls[0]));
     }
 
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        _uiDispatcher(() =>
+        {
+            foreach (var opt in StatusFilterOptions)
+            {
+                opt.Label = _localization.Get(opt.LabelKey);
+            }
+
+            foreach (var opt in CategoryFilterOptions)
+            {
+                opt.Label = _localization.Get(opt.LabelKey);
+            }
+
+            var allQueue = Queues.FirstOrDefault(static q => string.Equals(q.Id, "All", StringComparison.OrdinalIgnoreCase));
+            if (allQueue is not null)
+            {
+                allQueue.Name = _localization.Get("Main_AllQueues");
+            }
+
+            UpdatePowerBadge(_ecoPowerService.CurrentPolicy);
+        });
+    }
+
     private void UpdatePowerBadge(EcoPolicy policy)
     {
         PowerProfileBadge = policy.Profile switch
         {
-            PowerProfile.BatterySaver => "Battery Saver (Eco)",
-            PowerProfile.Battery => "On Battery (Eco)",
-            _ => "AC Power"
+            PowerProfile.BatterySaver => _localization.Get("Power_BatterySaver"),
+            PowerProfile.Battery => _localization.Get("Power_Battery"),
+            _ => _localization.Get("Power_Ac")
         };
     }
 
@@ -570,6 +764,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void OpenSettings()
     {
         _navigator.ShowSettingsWindow();
+        ShowSpeedGraph = _settings.ShowSpeedGraphInInspector;
     }
 
     [RelayCommand]
@@ -653,6 +848,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _engine.SnapshotUpdated -= OnEngineSnapshotUpdated;
         _ecoPowerService.PolicyChanged -= OnEcoPolicyChanged;
         _clipboardMonitor.UrlsDetected -= OnClipboardUrlsDetected;
+        _localization.LanguageChanged -= OnLanguageChanged;
         if (_torrentEngine is not null)
         {
             _torrentEngine.TorrentProgressUpdated -= OnTorrentProgressUpdated;

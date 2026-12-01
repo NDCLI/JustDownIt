@@ -6,6 +6,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 using JustDownIt.Data;
+using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using JustDownIt.WebApi;
@@ -54,6 +55,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         services.AddJustDownItData(_dbPath);
         services.AddJustDownItWebApi();
 
+        services.AddSingleton<ILocalizationService>(_ => LocalizationManager.Instance);
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
         services.AddSingleton<INamedPipeIpcServer, NamedPipeIpcServer>();
         services.AddSingleton<INativeMessagingInstaller, NativeMessagingInstaller>();
@@ -81,6 +83,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         var engine = provider.GetRequiredService<IDownloadEngine>();
         await engine.InitializeAsync();
 
+        Assert.NotNull(provider.GetRequiredService<ILocalizationService>());
         Assert.NotNull(provider.GetRequiredService<IPostProcessor>());
         Assert.NotNull(provider.GetRequiredService<ICategorizationService>());
         Assert.NotNull(provider.GetRequiredService<IBatchUrlExpander>());

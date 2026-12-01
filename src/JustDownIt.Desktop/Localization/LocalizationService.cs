@@ -1,0 +1,582 @@
+using System.ComponentModel;
+using System.Globalization;
+
+namespace JustDownIt.Desktop.Localization;
+
+public interface ILocalizationService : INotifyPropertyChanged
+{
+    string CurrentLanguageCode { get; }
+    string EffectiveLanguage { get; }
+    CultureInfo Culture { get; }
+    event EventHandler? LanguageChanged;
+    string this[string key] { get; }
+    string Get(string key);
+    string Format(string key, params object[] args);
+    void SetLanguage(string? languageCode);
+}
+
+/// <summary>
+/// Runtime-switchable bilingual string provider (English / Tiếng Việt).
+/// XAML binds via <see cref="LocExtension"/> to <c>Instance[Key]</c> so language changes
+/// update every open window immediately without requiring an application restart.
+/// </summary>
+public sealed class LocalizationManager : ILocalizationService
+{
+    private CultureInfo _culture;
+    private string _currentLanguageCode = "system";
+    private string _effectiveLanguage;
+
+    private LocalizationManager()
+    {
+        _effectiveLanguage = ResolveEffectiveLanguage("system", SystemCulture);
+        _culture = CultureInfo.GetCultureInfo(_effectiveLanguage == "vi" ? "vi-VN" : "en-US");
+    }
+
+    public static CultureInfo SystemCulture { get; } = CultureInfo.CurrentUICulture;
+    public static LocalizationManager Instance { get; } = new();
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler? LanguageChanged;
+
+    public string CurrentLanguageCode => _currentLanguageCode;
+    public string EffectiveLanguage => _effectiveLanguage;
+    public CultureInfo Culture => _culture;
+
+    public string this[string key] => Get(key);
+
+    public string Get(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            return string.Empty;
+        }
+
+        var map = _effectiveLanguage == "vi" ? VietnameseStrings : EnglishStrings;
+        if (map.TryGetValue(key, out var localized))
+        {
+            return localized;
+        }
+
+        return EnglishStrings.TryGetValue(key, out var fallback) ? fallback : $"[{key}]";
+    }
+
+    public string Format(string key, params object[] args) =>
+        string.Format(_culture, Get(key), args);
+
+    public void SetLanguage(string? languageCode)
+    {
+        var normalizedCode = NormalizeCode(languageCode);
+        var effective = ResolveEffectiveLanguage(normalizedCode, SystemCulture);
+        var nextCulture = CultureInfo.GetCultureInfo(effective == "vi" ? "vi-VN" : "en-US");
+
+        if (string.Equals(_currentLanguageCode, normalizedCode, StringComparison.Ordinal) &&
+            string.Equals(_effectiveLanguage, effective, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _currentLanguageCode = normalizedCode;
+        _effectiveLanguage = effective;
+        _culture = nextCulture;
+        CultureInfo.CurrentUICulture = nextCulture;
+        CultureInfo.DefaultThreadCurrentUICulture = nextCulture;
+
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentLanguageCode)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EffectiveLanguage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Culture)));
+        LanguageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public static string NormalizeCode(string? languageCode)
+    {
+        if (string.Equals(languageCode, "vi", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(languageCode, "vi-VN", StringComparison.OrdinalIgnoreCase))
+        {
+            return "vi";
+        }
+
+        if (string.Equals(languageCode, "en", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(languageCode, "en-US", StringComparison.OrdinalIgnoreCase))
+        {
+            return "en";
+        }
+
+        return "system";
+    }
+
+    public static string ResolveEffectiveLanguage(string? code, CultureInfo? systemCulture = null)
+    {
+        var normalized = NormalizeCode(code);
+        if (normalized == "vi")
+        {
+            return "vi";
+        }
+
+        if (normalized == "en")
+        {
+            return "en";
+        }
+
+        var sys = systemCulture ?? SystemCulture;
+        return string.Equals(sys.TwoLetterISOLanguageName, "vi", StringComparison.OrdinalIgnoreCase)
+            ? "vi"
+            : "en";
+    }
+
+    internal static IReadOnlyDictionary<string, string> EnglishStrings { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        // Common
+        ["App_Name"] = "JustDownIt",
+        ["Common_Cancel"] = "Cancel",
+        ["Common_Save"] = "Save",
+        ["Common_Close"] = "Close",
+        ["Common_Browse"] = "Browse",
+        ["Common_Download"] = "Download",
+        ["Common_Delete"] = "Delete",
+        ["Common_New"] = "New",
+        ["Common_Add"] = "Add",
+        ["Common_Reset"] = "Reset to Defaults",
+        ["Common_Install"] = "Install",
+        ["Common_Uninstall"] = "Uninstall",
+        ["Common_Preview"] = "Preview",
+        ["Common_NewKey"] = "New Key",
+
+        // Main Window Toolbar
+        ["Nav_AddUrl"] = "Add URL",
+        ["Nav_Media"] = "Media",
+        ["Nav_Torrent"] = "Torrent",
+        ["Nav_Batch"] = "Batch",
+        ["Nav_Queues"] = "Queues",
+        ["Nav_Rules"] = "Rules",
+        ["Nav_Start"] = "Start",
+        ["Nav_Pause"] = "Pause",
+        ["Nav_StopAll"] = "Stop All",
+        ["Nav_MiniWidget"] = "Widget",
+        ["Nav_DropZone"] = "Drop Zone",
+        ["Nav_Settings"] = "Settings",
+        ["Main_SearchPlaceholder"] = "Search filename or URL...",
+
+        // Sidebar & Filters
+        ["Sidebar_Status"] = "STATUS",
+        ["Sidebar_Categories"] = "CATEGORIES",
+        ["Sidebar_Queues"] = "QUEUES",
+        ["Main_AllQueues"] = "All Queues",
+        ["Filter_Status_All"] = "All Tasks",
+        ["Filter_Status_Downloading"] = "Downloading",
+        ["Filter_Status_Paused"] = "Paused",
+        ["Filter_Status_Completed"] = "Completed",
+        ["Filter_Status_Failed"] = "Failed",
+        ["Filter_Status_Queued"] = "Queued",
+        ["Filter_Category_All"] = "All Categories",
+        ["Filter_Category_General"] = "General",
+        ["Filter_Category_Video"] = "Video",
+        ["Filter_Category_Audio"] = "Audio",
+        ["Filter_Category_Documents"] = "Documents",
+        ["Filter_Category_Archives"] = "Archives",
+        ["Filter_Category_Programs"] = "Programs",
+        ["Filter_Category_Torrents"] = "Torrents",
+
+        // DataGrid Columns & Context Menu
+        ["Col_Filename"] = "Filename",
+        ["Col_Size"] = "Size",
+        ["Col_Progress"] = "Progress",
+        ["Col_Speed"] = "Speed",
+        ["Col_Eta"] = "ETA",
+        ["Col_Connections"] = "Conn",
+        ["Col_Status"] = "Status",
+        ["Col_Category"] = "Category",
+        ["Col_Directory"] = "Target Directory",
+        ["Col_Url"] = "URL",
+        ["Ctx_StartResume"] = "Start / Resume",
+        ["Ctx_Pause"] = "Pause",
+        ["Ctx_OpenFile"] = "Open File",
+        ["Ctx_OpenFolder"] = "Open Containing Folder",
+        ["Ctx_TaskDetails"] = "Task Details / Refresh Link",
+        ["Ctx_RemoveList"] = "Remove from List",
+        ["Ctx_DeleteWithFile"] = "Delete with File",
+
+        // Empty state & Inspector & Status bar
+        ["Main_EmptyTitle"] = "Ready for high-speed downloads",
+        ["Main_EmptySubtitle"] = "Paste a link, capture streaming media with yt-dlp, add a torrent, or drop URLs into the floating Drop Zone.",
+        ["Main_EmptyCta"] = "Add Your First Download",
+        ["Inspector_Header"] = "Live Inspector · Speed Graph · Segment Map · Connection Logs",
+        ["Inspector_TabSpeedChunks"] = "Speed & Chunk Map",
+        ["Inspector_TabLogs"] = "Connection Logs",
+        ["Inspector_SpeedTitle"] = "Live Throughput",
+        ["Inspector_ChunksTitle"] = "Dynamic Segments (Work-Stealing)",
+        ["Status_TotalSpeed"] = "Total Speed",
+        ["Status_TasksLabel"] = "Tasks",
+        ["Power_Ac"] = "AC Power · Full Speed",
+        ["Power_Battery"] = "On Battery · Eco",
+        ["Power_BatterySaver"] = "Battery Saver · EcoQoS",
+
+        // Tray Menu
+        ["Tray_Open"] = "Open JustDownIt",
+        ["Tray_AddDownload"] = "Add Download...",
+        ["Tray_PauseAll"] = "Pause All",
+        ["Tray_ToggleWidget"] = "Toggle Mini-Widget",
+        ["Tray_ToggleDropZone"] = "Toggle Drop Zone",
+        ["Tray_Exit"] = "Exit",
+
+        // Settings Hub
+        ["Settings_Title"] = "JustDownIt Settings",
+        ["Settings_Tab_General"] = "General",
+        ["Settings_Tab_Appearance"] = "Appearance & Language",
+        ["Settings_Tab_Downloads"] = "Engine & Limits",
+        ["Settings_Tab_PostProcessing"] = "Post-Processing",
+        ["Settings_Tab_Integrations"] = "Integrations & Web UI",
+        ["Settings_Section_Behavior"] = "Application Behavior",
+        ["Settings_Section_Storage"] = "Default Storage & Connections",
+        ["Settings_Section_Language"] = "Display Language",
+        ["Settings_Section_Theme"] = "Color Theme",
+        ["Settings_Section_Accent"] = "Accent Color",
+        ["Settings_Section_Backdrop"] = "Window Material & Corners",
+        ["Settings_Section_Density"] = "Layout Density & Typography",
+        ["Settings_Section_Preview"] = "Live Visual Preview",
+        ["Settings_DefaultDir"] = "Default Download Directory",
+        ["Settings_MaxConnections"] = "Default Connections (1–32)",
+        ["Settings_SpeedLimit"] = "Global Speed Cap (KB/s, 0 = Unlimited)",
+        ["Settings_EnableWidget"] = "Enable Taskbar Mini-Widget",
+        ["Settings_EnableDropZone"] = "Enable Floating Drop Zone",
+        ["Settings_ClipboardMonitor"] = "Monitor Clipboard for URLs (WM_CLIPBOARDUPDATE)",
+        ["Settings_ToastNotifications"] = "Enable Windows Toast Notifications",
+        ["Settings_MinimizeTray"] = "Minimize to System Tray on Close",
+        ["Settings_StartWithWindows"] = "Start with Windows (HKCU Run Registry)",
+        ["Settings_LanguageLabel"] = "Interface Language (instant switch)",
+        ["Settings_Lang_System"] = "Follow Windows OS Language",
+        ["Settings_Lang_En"] = "English (US)",
+        ["Settings_Lang_Vi"] = "Tiếng Việt (Vietnamese)",
+        ["Settings_ThemeLabel"] = "Theme Mode",
+        ["Settings_Theme_System"] = "System (Follow Windows)",
+        ["Settings_Theme_Dark"] = "Dark",
+        ["Settings_Theme_Light"] = "Light",
+        ["Settings_UseSystemAccent"] = "Use Windows System Accent Color",
+        ["Settings_AccentPresets"] = "Curated Palette Presets",
+        ["Settings_CustomAccentHex"] = "Custom Accent Hex (#RRGGBB)",
+        ["Settings_BackdropLabel"] = "Window Backdrop Surface",
+        ["Settings_Backdrop_Auto"] = "Auto (Mica on Win11 / Solid on Win10)",
+        ["Settings_Backdrop_Mica"] = "Mica (Windows 11)",
+        ["Settings_Backdrop_Acrylic"] = "Acrylic (Windows 11)",
+        ["Settings_Backdrop_None"] = "Solid Crisp Surface",
+        ["Settings_Win10BackdropHint"] = "Windows 10 detected: backdrop materials automatically degrade cleanly to crisp solid Fluent surfaces with 1 px borders.",
+        ["Settings_DensityLabel"] = "Row & Card Density",
+        ["Settings_Density_Compact"] = "Compact",
+        ["Settings_Density_Comfortable"] = "Comfortable",
+        ["Settings_Density_Spacious"] = "Spacious",
+        ["Settings_TextSizeLabel"] = "Typography Scale",
+        ["Settings_TextSize_Small"] = "Small",
+        ["Settings_TextSize_Normal"] = "Normal",
+        ["Settings_TextSize_Large"] = "Large",
+        ["Settings_EnableAnimations"] = "Enable smooth UI transitions & animations",
+        ["Settings_ShowSpeedGraph"] = "Show live speed telemetry graph in Inspector",
+        ["Settings_PreviewSampleTitle"] = "ubuntu-24.04-desktop-amd64.iso",
+        ["Settings_PreviewSampleMeta"] = "12.4 MB/s · 8 active segments · ETA 01:18",
+        ["Settings_AutoExtract"] = "Auto-extract archives (.zip, .rar, .7z) on completion",
+        ["Settings_DefenderScan"] = "Scan completed files with Windows Defender (MpCmdRun.exe)",
+        ["Settings_AutoMoveDir"] = "Auto-Move Completed Files Directory (optional)",
+        ["Settings_AutoMovePlaceholder"] = "Leave empty to keep inside category folder",
+        ["Settings_BrowserTitle"] = "Browser Native Messaging (Chrome / Edge / Brave / Firefox)",
+        ["Settings_BrowserExtPlaceholder"] = "Unpacked Chromium Extension ID",
+        ["Settings_WebApiEnable"] = "Enable LAN Remote Web UI & REST API (Disabled by default)",
+        ["Settings_WebApiKeyPlaceholder"] = "API Key",
+
+        // Secondary Dialogs & Overlays
+        ["Add_Title"] = "Add New Download",
+        ["Add_UrlLabel"] = "Download URL",
+        ["Add_SaveDir"] = "Save Directory",
+        ["Add_FilenameOpt"] = "Filename (optional)",
+        ["Add_Connections"] = "Connections (1–32)",
+        ["Add_SpeedLimit"] = "Speed Limit (KB/s)",
+        ["Add_Category"] = "Category",
+        ["Add_Advanced"] = "Advanced (Headers, Cookies, Auth, Proxy, Checksum)",
+        ["Add_Cookies"] = "Cookies",
+        ["Add_CustomHeaders"] = "Custom Headers (Key: Value per line)",
+        ["Add_AutoStart"] = "Start download immediately",
+
+        ["Batch_Title"] = "Batch Download & Wildcard Expander",
+        ["Batch_Hint"] = "URLs or wildcard patterns (e.g. https://example.com/part_[01-50].zip)",
+        ["Batch_PasteClipboard"] = "Paste Clipboard",
+        ["Batch_ImportTxt"] = "Import .txt",
+        ["Batch_AutoStart"] = "Auto Start",
+        ["Batch_QueueAll"] = "Queue All",
+
+        ["Media_Title"] = "Media Extractor (yt-dlp + FFmpeg)",
+        ["Media_StreamUrl"] = "Video / Stream URL",
+        ["Media_ProbeFormats"] = "Probe Formats",
+        ["Media_ExtractAudio"] = "Extract Audio",
+        ["Media_EmbedSubtitles"] = "Embed Subtitles",
+        ["Media_ColFormat"] = "Quality / Codec",
+        ["Media_ColExt"] = "Ext",
+
+        ["Torrent_Title"] = "BitTorrent & Magnet",
+        ["Torrent_SourceLabel"] = ".torrent File Path or Magnet URI",
+        ["Torrent_Inspect"] = "Inspect",
+        ["Torrent_UploadCap"] = "Upload Cap (KB/s)",
+        ["Torrent_StopRatio"] = "Stop Ratio",
+        ["Torrent_SelectAll"] = "Select All",
+        ["Torrent_SelectNone"] = "Select None",
+        ["Torrent_ColGet"] = "Get",
+        ["Torrent_ColFile"] = "File",
+        ["Torrent_Start"] = "Start Torrent",
+
+        ["Queues_Title"] = "Queues & Scheduler",
+        ["Queues_Name"] = "Queue Name",
+        ["Queues_MaxConcurrent"] = "Max Concurrent Downloads (1–16)",
+        ["Queues_EnableSchedule"] = "Enable Time Window Schedule",
+        ["Queues_StartTime"] = "Start Time (HH:mm)",
+        ["Queues_StopTime"] = "Stop Time (HH:mm)",
+        ["Queues_PostAction"] = "Action on Queue Completion",
+        ["Queues_Save"] = "Save Queue",
+
+        ["Rules_Title"] = "Auto-Categorization Rules",
+        ["Rules_CategoryName"] = "Category Name",
+        ["Rules_RuleType"] = "Rule Type (RegexFilename > RegexDomain > Extension)",
+        ["Rules_Priority"] = "Priority",
+        ["Rules_Pattern"] = "Pattern (e.g. .iso, .tar.gz or ^ubuntu.*\\.iso$)",
+        ["Rules_TargetDir"] = "Target Directory",
+        ["Rules_EnableRule"] = "Enable this categorization rule",
+        ["Rules_SaveRule"] = "Save Rule",
+
+        ["Details_Title"] = "Task Details",
+        ["Details_RefreshLabel"] = "Refresh Download URL (keeps downloaded bytes)",
+        ["Details_RefreshBtn"] = "Refresh Link",
+        ["Details_TabChunks"] = "Chunk Map",
+        ["Details_TabLogs"] = "Connection Logs",
+
+        ["Power_Title"] = "Scheduled Power Action",
+        ["Power_RunNow"] = "Run Now",
+
+        ["Widget_OpenApp"] = "Open App",
+        ["Widget_ActiveDownloads"] = "Active Downloads",
+        ["DropZone_DefaultText"] = "Drop URL"
+    };
+
+    internal static IReadOnlyDictionary<string, string> VietnameseStrings { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        // Common
+        ["App_Name"] = "JustDownIt",
+        ["Common_Cancel"] = "Hủy",
+        ["Common_Save"] = "Lưu",
+        ["Common_Close"] = "Đóng",
+        ["Common_Browse"] = "Chọn tệp...",
+        ["Common_Download"] = "Tải xuống",
+        ["Common_Delete"] = "Xóa",
+        ["Common_New"] = "Tạo mới",
+        ["Common_Add"] = "Thêm",
+        ["Common_Reset"] = "Khôi phục mặc định",
+        ["Common_Install"] = "Cài đặt",
+        ["Common_Uninstall"] = "Gỡ cài đặt",
+        ["Common_Preview"] = "Xem trước",
+        ["Common_NewKey"] = "Tạo khóa mới",
+
+        // Main Window Toolbar
+        ["Nav_AddUrl"] = "Thêm URL",
+        ["Nav_Media"] = "Media",
+        ["Nav_Torrent"] = "Torrent",
+        ["Nav_Batch"] = "Hàng loạt",
+        ["Nav_Queues"] = "Hàng đợi",
+        ["Nav_Rules"] = "Quy tắc",
+        ["Nav_Start"] = "Tiếp tục",
+        ["Nav_Pause"] = "Tạm dừng",
+        ["Nav_StopAll"] = "Dừng tất cả",
+        ["Nav_MiniWidget"] = "Widget",
+        ["Nav_DropZone"] = "Vùng thả",
+        ["Nav_Settings"] = "Cài đặt",
+        ["Main_SearchPlaceholder"] = "Tìm tên tệp hoặc đường dẫn URL...",
+
+        // Sidebar & Filters
+        ["Sidebar_Status"] = "TRẠNG THÁI",
+        ["Sidebar_Categories"] = "DANH MỤC",
+        ["Sidebar_Queues"] = "HÀNG ĐỢI",
+        ["Main_AllQueues"] = "Tất cả hàng đợi",
+        ["Filter_Status_All"] = "Tất cả tác vụ",
+        ["Filter_Status_Downloading"] = "Đang tải",
+        ["Filter_Status_Paused"] = "Tạm dừng",
+        ["Filter_Status_Completed"] = "Hoàn tất",
+        ["Filter_Status_Failed"] = "Thất bại",
+        ["Filter_Status_Queued"] = "Đang chờ",
+        ["Filter_Category_All"] = "Tất cả danh mục",
+        ["Filter_Category_General"] = "Chung",
+        ["Filter_Category_Video"] = "Video",
+        ["Filter_Category_Audio"] = "Âm thanh",
+        ["Filter_Category_Documents"] = "Tài liệu",
+        ["Filter_Category_Archives"] = "Tệp nén",
+        ["Filter_Category_Programs"] = "Phần mềm",
+        ["Filter_Category_Torrents"] = "Torrents",
+
+        // DataGrid Columns & Context Menu
+        ["Col_Filename"] = "Tên tệp",
+        ["Col_Size"] = "Dung lượng",
+        ["Col_Progress"] = "Tiến độ",
+        ["Col_Speed"] = "Tốc độ",
+        ["Col_Eta"] = "Còn lại",
+        ["Col_Connections"] = "Luồng",
+        ["Col_Status"] = "Trạng thái",
+        ["Col_Category"] = "Danh mục",
+        ["Col_Directory"] = "Thư mục lưu",
+        ["Col_Url"] = "URL",
+        ["Ctx_StartResume"] = "Bắt đầu / Tiếp tục",
+        ["Ctx_Pause"] = "Tạm dừng",
+        ["Ctx_OpenFile"] = "Mở tệp",
+        ["Ctx_OpenFolder"] = "Mở thư mục chứa tệp",
+        ["Ctx_TaskDetails"] = "Chi tiết tác vụ / Làm mới liên kết",
+        ["Ctx_RemoveList"] = "Xóa khỏi danh sách",
+        ["Ctx_DeleteWithFile"] = "Xóa kèm tệp trên ổ đĩa",
+
+        // Empty state & Inspector & Status bar
+        ["Main_EmptyTitle"] = "Sẵn sàng tăng tốc tải xuống",
+        ["Main_EmptySubtitle"] = "Dán liên kết HTTP/FTP/SFTP, bắt video với yt-dlp, tải Torrent hoặc kéo thả URL vào Vùng thả nổi.",
+        ["Main_EmptyCta"] = "Thêm lượt tải đầu tiên",
+        ["Inspector_Header"] = "Giám sát trực tiếp · Biểu đồ tốc độ · Bản đồ phân đoạn · Nhật ký kết nối",
+        ["Inspector_TabSpeedChunks"] = "Tốc độ & Phân đoạn",
+        ["Inspector_TabLogs"] = "Nhật ký kết nối",
+        ["Inspector_SpeedTitle"] = "Thông lượng trực tiếp",
+        ["Inspector_ChunksTitle"] = "Phân đoạn động (Work-Stealing)",
+        ["Status_TotalSpeed"] = "Tổng tốc độ",
+        ["Status_TasksLabel"] = "Tác vụ",
+        ["Power_Ac"] = "Nguồn AC · Hiệu năng tối đa",
+        ["Power_Battery"] = "Dùng pin · Chế độ Eco",
+        ["Power_BatterySaver"] = "Tiết kiệm pin · EcoQoS",
+
+        // Tray Menu
+        ["Tray_Open"] = "Mở JustDownIt",
+        ["Tray_AddDownload"] = "Thêm lượt tải...",
+        ["Tray_PauseAll"] = "Tạm dừng tất cả",
+        ["Tray_ToggleWidget"] = "Bật/Tắt Mini-Widget",
+        ["Tray_ToggleDropZone"] = "Bật/Tắt Vùng thả nổi",
+        ["Tray_Exit"] = "Thoát",
+
+        // Settings Hub
+        ["Settings_Title"] = "Cài đặt JustDownIt",
+        ["Settings_Tab_General"] = "Chung",
+        ["Settings_Tab_Appearance"] = "Giao diện & Ngôn ngữ",
+        ["Settings_Tab_Downloads"] = "Động cơ & Giới hạn",
+        ["Settings_Tab_PostProcessing"] = "Hậu kỳ tự động",
+        ["Settings_Tab_Integrations"] = "Trình duyệt & Web UI",
+        ["Settings_Section_Behavior"] = "Hành vi ứng dụng",
+        ["Settings_Section_Storage"] = "Thư mục lưu & Kết nối mặc định",
+        ["Settings_Section_Language"] = "Ngôn ngữ hiển thị",
+        ["Settings_Section_Theme"] = "Chủ đề màu sắc",
+        ["Settings_Section_Accent"] = "Màu nhấn (Accent)",
+        ["Settings_Section_Backdrop"] = "Vật liệu cửa sổ & Bo góc",
+        ["Settings_Section_Density"] = "Mật độ bố cục & Cỡ chữ",
+        ["Settings_Section_Preview"] = "Xem trước trực quan",
+        ["Settings_DefaultDir"] = "Thư mục tải về mặc định",
+        ["Settings_MaxConnections"] = "Số kết nối mặc định (1–32)",
+        ["Settings_SpeedLimit"] = "Giới hạn tốc độ tổng (KB/s, 0 = Không giới hạn)",
+        ["Settings_EnableWidget"] = "Hiển thị Mini-Widget trên thanh Taskbar",
+        ["Settings_EnableDropZone"] = "Hiển thị Vùng thả nổi (Drop Zone)",
+        ["Settings_ClipboardMonitor"] = "Theo dõi Clipboard để bắt URL tự động (WM_CLIPBOARDUPDATE)",
+        ["Settings_ToastNotifications"] = "Bật thông báo Windows Toast",
+        ["Settings_MinimizeTray"] = "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
+        ["Settings_StartWithWindows"] = "Khởi động cùng Windows (HKCU Run Registry)",
+        ["Settings_LanguageLabel"] = "Ngôn ngữ giao diện (áp dụng tức thì)",
+        ["Settings_Lang_System"] = "Theo ngôn ngữ Windows",
+        ["Settings_Lang_En"] = "English (Tiếng Anh)",
+        ["Settings_Lang_Vi"] = "Tiếng Việt",
+        ["Settings_ThemeLabel"] = "Chế độ nền",
+        ["Settings_Theme_System"] = "Hệ thống (Theo Windows)",
+        ["Settings_Theme_Dark"] = "Tối (Dark)",
+        ["Settings_Theme_Light"] = "Sáng (Light)",
+        ["Settings_UseSystemAccent"] = "Dùng màu nhấn hệ thống của Windows",
+        ["Settings_AccentPresets"] = "Bảng màu gợi ý",
+        ["Settings_CustomAccentHex"] = "Mã màu nhấn tùy chỉnh (#RRGGBB)",
+        ["Settings_BackdropLabel"] = "Hiệu ứng nền cửa sổ",
+        ["Settings_Backdrop_Auto"] = "Tự động (Mica trên Win11 / Phẳng trên Win10)",
+        ["Settings_Backdrop_Mica"] = "Mica (Windows 11)",
+        ["Settings_Backdrop_Acrylic"] = "Acrylic (Windows 11)",
+        ["Settings_Backdrop_None"] = "Nền phẳng sắc nét",
+        ["Settings_Win10BackdropHint"] = "Đang chạy trên Windows 10: hiệu ứng cửa sổ tự động chuyển sang bề mặt Fluent phẳng kèm viền 1 px sắc nét.",
+        ["Settings_DensityLabel"] = "Mật độ hàng và thẻ",
+        ["Settings_Density_Compact"] = "Gọn (Compact)",
+        ["Settings_Density_Comfortable"] = "Cân đối (Comfortable)",
+        ["Settings_Density_Spacious"] = "Thoáng (Spacious)",
+        ["Settings_TextSizeLabel"] = "Tỷ lệ kích thước chữ",
+        ["Settings_TextSize_Small"] = "Nhỏ",
+        ["Settings_TextSize_Normal"] = "Tiêu chuẩn",
+        ["Settings_TextSize_Large"] = "Lớn",
+        ["Settings_EnableAnimations"] = "Bật hiệu ứng chuyển cảnh mượt mà",
+        ["Settings_ShowSpeedGraph"] = "Hiển thị biểu đồ tốc độ trực tiếp ở thanh Giám sát",
+        ["Settings_PreviewSampleTitle"] = "ubuntu-24.04-desktop-amd64.iso",
+        ["Settings_PreviewSampleMeta"] = "12.4 MB/s · 8 phân đoạn hoạt động · Còn lại 01:18",
+        ["Settings_AutoExtract"] = "Tự động giải nén tệp lưu trữ (.zip, .rar, .7z) khi tải xong",
+        ["Settings_DefenderScan"] = "Quét tệp sau khi tải bằng Windows Defender (MpCmdRun.exe)",
+        ["Settings_AutoMoveDir"] = "Thư mục tự động di chuyển tệp hoàn tất (tùy chọn)",
+        ["Settings_AutoMovePlaceholder"] = "Để trống nếu giữ trong thư mục theo danh mục",
+        ["Settings_BrowserTitle"] = "Tích hợp trình duyệt Native Messaging (Chrome / Edge / Brave / Firefox)",
+        ["Settings_BrowserExtPlaceholder"] = "Chromium Extension ID đã tải",
+        ["Settings_WebApiEnable"] = "Bật giao diện Web LAN & REST API (Tắt mặc định)",
+        ["Settings_WebApiKeyPlaceholder"] = "Khóa API",
+
+        // Secondary Dialogs & Overlays
+        ["Add_Title"] = "Thêm lượt tải mới",
+        ["Add_UrlLabel"] = "Địa chỉ tải xuống (URL)",
+        ["Add_SaveDir"] = "Thư mục lưu",
+        ["Add_FilenameOpt"] = "Tên tệp (tùy chọn)",
+        ["Add_Connections"] = "Số luồng (1–32)",
+        ["Add_SpeedLimit"] = "Giới hạn tốc độ (KB/s)",
+        ["Add_Category"] = "Danh mục",
+        ["Add_Advanced"] = "Nâng cao (Headers, Cookies, Xác thực, Proxy, Checksum)",
+        ["Add_Cookies"] = "Cookies",
+        ["Add_CustomHeaders"] = "Headers tùy chỉnh (Key: Value mỗi dòng)",
+        ["Add_AutoStart"] = "Bắt đầu tải xuống ngay",
+
+        ["Batch_Title"] = "Tải hàng loạt & Mở rộng ký tự đại diện",
+        ["Batch_Hint"] = "Danh sách URL hoặc mẫu đại diện (VD: https://example.com/part_[01-50].zip)",
+        ["Batch_PasteClipboard"] = "Dán Clipboard",
+        ["Batch_ImportTxt"] = "Nhập tệp .txt",
+        ["Batch_AutoStart"] = "Tự động tải",
+        ["Batch_QueueAll"] = "Đưa tất cả vào hàng đợi",
+
+        ["Media_Title"] = "Trình trích xuất Media (yt-dlp + FFmpeg)",
+        ["Media_StreamUrl"] = "Liên kết Video / Stream",
+        ["Media_ProbeFormats"] = "Quét định dạng",
+        ["Media_ExtractAudio"] = "Tách âm thanh",
+        ["Media_EmbedSubtitles"] = "Nhúng phụ đề",
+        ["Media_ColFormat"] = "Chất lượng / Codec",
+        ["Media_ColExt"] = "Đuôi",
+
+        ["Torrent_Title"] = "BitTorrent & Magnet",
+        ["Torrent_SourceLabel"] = "Đường dẫn .torrent hoặc liên kết Magnet",
+        ["Torrent_Inspect"] = "Phân tích",
+        ["Torrent_UploadCap"] = "Giới hạn Upload (KB/s)",
+        ["Torrent_StopRatio"] = "Tỷ lệ dừng Seed",
+        ["Torrent_SelectAll"] = "Chọn hết",
+        ["Torrent_SelectNone"] = "Bỏ chọn",
+        ["Torrent_ColGet"] = "Tải",
+        ["Torrent_ColFile"] = "Tệp",
+        ["Torrent_Start"] = "Bắt đầu Torrent",
+
+        ["Queues_Title"] = "Quản lý Hàng đợi & Lịch trình",
+        ["Queues_Name"] = "Tên hàng đợi",
+        ["Queues_MaxConcurrent"] = "Số lượt tải đồng thời (1–16)",
+        ["Queues_EnableSchedule"] = "Bật khung giờ chạy tự động",
+        ["Queues_StartTime"] = "Giờ bắt đầu (HH:mm)",
+        ["Queues_StopTime"] = "Giờ kết thúc (HH:mm)",
+        ["Queues_PostAction"] = "Hành động khi hoàn tất hàng đợi",
+        ["Queues_Save"] = "Lưu hàng đợi",
+
+        ["Rules_Title"] = "Quy tắc tự động phân loại",
+        ["Rules_CategoryName"] = "Tên danh mục",
+        ["Rules_RuleType"] = "Loại quy tắc (RegexFilename > RegexDomain > Extension)",
+        ["Rules_Priority"] = "Độ ưu tiên",
+        ["Rules_Pattern"] = "Mẫu khớp (VD: .iso, .tar.gz hoặc ^ubuntu.*\\.iso$)",
+        ["Rules_TargetDir"] = "Thư mục đích",
+        ["Rules_EnableRule"] = "Kích hoạt quy tắc phân loại này",
+        ["Rules_SaveRule"] = "Lưu quy tắc",
+
+        ["Details_Title"] = "Chi tiết tác vụ",
+        ["Details_RefreshLabel"] = "Làm mới đường dẫn tải (giữ nguyên dữ liệu đã tải)",
+        ["Details_RefreshBtn"] = "Làm mới link",
+        ["Details_TabChunks"] = "Bản đồ phân đoạn",
+        ["Details_TabLogs"] = "Nhật ký kết nối",
+
+        ["Power_Title"] = "Hành động nguồn theo lịch",
+        ["Power_RunNow"] = "Thực thi ngay",
+
+        ["Widget_OpenApp"] = "Mở ứng dụng",
+        ["Widget_ActiveDownloads"] = "Đang tải xuống",
+        ["DropZone_DefaultText"] = "Thả URL"
+    };
+}

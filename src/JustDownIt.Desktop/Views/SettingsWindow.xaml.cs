@@ -9,6 +9,7 @@ public partial class SettingsWindow : FluentWindow
 {
     private readonly SettingsViewModel _viewModel;
     private readonly ThemeManagerService _themeManager;
+    private bool _saved;
 
     public SettingsWindow(SettingsViewModel viewModel, ThemeManagerService themeManager)
     {
@@ -18,14 +19,24 @@ public partial class SettingsWindow : FluentWindow
         DataContext = _viewModel;
 
         _viewModel.CloseRequested += OnCloseRequested;
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme);
-        Closed += (_, _) => _viewModel.CloseRequested -= OnCloseRequested;
+        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme, _themeManager.CurrentBackdrop);
+        Closed += (_, _) =>
+        {
+            _viewModel.CloseRequested -= OnCloseRequested;
+            if (!_saved)
+            {
+                _viewModel.RevertPreview();
+            }
+
+            _viewModel.Dispose();
+        };
     }
 
     private void OnCloseRequested(object? sender, bool saved)
     {
         Dispatcher.Invoke(() =>
         {
+            _saved = saved;
             DialogResult = saved;
             Close();
         });

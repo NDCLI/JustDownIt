@@ -81,9 +81,16 @@ public sealed class PortableSettings
     public int BaseRetryDelayMs { get; set; } = 400;
     public int ChunkCheckpointIntervalMs { get; set; } = 1500;
 
-    // UI & System preferences
+    // UI, Appearance & Localization preferences
+    public string Language { get; set; } = "system";
     public string Theme { get; set; } = "Dark";
     public string AccentColorHex { get; set; } = "#2563EB";
+    public bool UseSystemAccent { get; set; }
+    public string WindowBackdrop { get; set; } = "Auto";
+    public string UiDensity { get; set; } = "Comfortable";
+    public string TextSize { get; set; } = "Normal";
+    public bool EnableAnimations { get; set; } = true;
+    public bool ShowSpeedGraphInInspector { get; set; } = true;
     public bool EnableMiniWidget { get; set; } = true;
     public bool EnableDropZone { get; set; }
     public bool EnableClipboardMonitor { get; set; } = true;

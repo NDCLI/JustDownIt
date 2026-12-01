@@ -2,11 +2,13 @@
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="Media Extractor (yt-dlp + FFmpeg)"
-                 Width="620"
-                 Height="520"
+                 xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                 Title="{loc:Loc Media_Title}"
+                 Width="640"
+                 Height="540"
                  WindowStartupLocation="CenterOwner"
-                 ExtendsContentIntoTitleBar="True">
+                 ExtendsContentIntoTitleBar="True"
+                 Background="{DynamicResource App.WindowBg}">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -15,61 +17,67 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="Media Download (yt-dlp + FFmpeg)" Grid.Row="0" ShowMaximize="False" />
+        <ui:TitleBar Title="{loc:Loc Media_Title}" Grid.Row="0" ShowMaximize="False" />
 
-        <StackPanel Grid.Row="1" Margin="0,8,0,10">
-            <TextBlock Text="Video / Stream URL" FontWeight="SemiBold" Margin="0,0,0,4" />
-            <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <ui:TextBox Grid.Column="0" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="https://..." />
-                <ui:Button Grid.Column="2" Content="Probe Formats" Appearance="Primary" Command="{Binding ProbeCommand}" />
-            </Grid>
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,10">
+            <StackPanel>
+                <TextBlock Text="{loc:Loc Media_StreamUrl}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox Grid.Column="0" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="https://..." />
+                    <ui:Button Grid.Column="2" Content="{loc:Loc Media_ProbeFormats}" Appearance="Primary" Command="{Binding ProbeCommand}" />
+                </Grid>
 
-            <TextBlock Text="{Binding MediaTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2*" />
-                    <ColumnDefinition Width="12" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="Save Directory" FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <ui:TextBox Text="{Binding SaveDirectory, UpdateSourceTrigger=PropertyChanged}" />
-                </StackPanel>
-                <StackPanel Grid.Column="2">
-                    <TextBlock Text="Extract Audio" FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <ComboBox ItemsSource="{Binding AudioExtractOptions}" SelectedItem="{Binding SelectedAudioExtract}" />
-                </StackPanel>
-            </Grid>
-        </StackPanel>
+                <TextBlock Text="{Binding MediaTitle}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="{loc:Loc Add_SaveDir}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:TextBox Text="{Binding SaveDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="{loc:Loc Media_ExtractAudio}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding AudioExtractOptions}" SelectedItem="{Binding SelectedAudioExtract}" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
 
         <DataGrid Grid.Row="2"
                   ItemsSource="{Binding Formats}"
                   SelectedItem="{Binding SelectedFormat}"
+                  Style="{StaticResource ModernDataGridStyle}"
                   AutoGenerateColumns="False"
                   IsReadOnly="True"
                   CanUserAddRows="False"
                   SelectionMode="Single"
-                  HeadersVisibility="Column"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="75" />
-                <DataGridTextColumn Header="Quality / Codec" Binding="{Binding DisplayLabel}" Width="*" />
-                <DataGridTextColumn Header="Ext" Binding="{Binding Extension}" Width="70" />
+                <DataGridTextColumn Binding="{Binding DisplayLabel}" Width="*">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColFormat}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding Extension}" Width="70">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColExt}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 
         <DockPanel Grid.Row="3">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <CheckBox Content="Embed Subtitles" IsChecked="{Binding EmbedSubtitles}" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <ui:Button Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="Download" Appearance="Primary" Command="{Binding DownloadCommand}" />
+                <CheckBox Content="{loc:Loc Media_EmbedSubtitles}" IsChecked="{Binding EmbedSubtitles}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="{loc:Loc Common_Download}" Appearance="Primary" Command="{Binding DownloadCommand}" />
             </StackPanel>
-            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" TextTrimming="CharacterEllipsis" />
         </DockPanel>
     </Grid>
 </ui:FluentWindow>

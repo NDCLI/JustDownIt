@@ -26,7 +26,7 @@ public partial class MainWindow : FluentWindow
         _themeManager = themeManager;
         DataContext = _viewModel;
 
-        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme);
+        SourceInitialized += (_, _) => Win32WindowHelper.ApplyAdaptiveChrome(this, _themeManager.IsDarkTheme, _themeManager.CurrentBackdrop);
         Loaded += async (_, _) => await _viewModel.LoadAsync();
         IsVisibleChanged += (_, _) =>
         {

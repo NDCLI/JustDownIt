@@ -9,11 +9,16 @@
             <ResourceDictionary.MergedDictionaries>
                 <ui:ThemesDictionary Theme="Dark" />
                 <ui:ControlsDictionary />
+                <ResourceDictionary Source="Themes/AppStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <res:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
             <res:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter" />
+            <res:InverseBoolConverter x:Key="InverseBoolConverter" />
             <res:NullToVisibilityConverter x:Key="NullToVisibilityConverter" />
             <res:ChunkStateToBrushConverter x:Key="ChunkStateToBrushConverter" />
+            <res:StatusToBrushConverter x:Key="StatusToBrushConverter" />
+            <res:ZeroToVisibilityConverter x:Key="ZeroToVisibilityConverter" />
+            <res:HexToBrushConverter x:Key="HexToBrushConverter" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

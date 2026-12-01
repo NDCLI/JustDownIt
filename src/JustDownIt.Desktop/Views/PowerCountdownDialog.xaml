@@ -2,13 +2,15 @@
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="Scheduled Power Action"
-                 Width="420"
-                 Height="190"
+                 xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                 Title="{loc:Loc Power_Title}"
+                 Width="430"
+                 Height="200"
                  ResizeMode="NoResize"
                  Topmost="True"
                  WindowStartupLocation="CenterScreen"
-                 ExtendsContentIntoTitleBar="True">
+                 ExtendsContentIntoTitleBar="True"
+                 Background="{DynamicResource App.WindowBg}">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -16,16 +18,24 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="Scheduled Action" Grid.Row="0" ShowMaximize="False" ShowMinimize="False" />
+        <ui:TitleBar Title="{loc:Loc Power_Title}" Grid.Row="0" ShowMaximize="False" ShowMinimize="False" />
 
         <StackPanel Grid.Row="1" VerticalAlignment="Center">
-            <TextBlock Text="{Binding PromptText}" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,10" />
-            <ProgressBar Minimum="0" Maximum="30" Value="{Binding SecondsRemaining, Mode=OneWay}" Height="6" />
+            <TextBlock Text="{Binding PromptText}"
+                       FontSize="14"
+                       Foreground="{DynamicResource App.TextPrimary}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,10" />
+            <ProgressBar Minimum="0"
+                         Maximum="30"
+                         Value="{Binding SecondsRemaining, Mode=OneWay}"
+                         Height="6"
+                         Foreground="{DynamicResource App.AccentBrush}" />
         </StackPanel>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
-            <ui:Button Content="Cancel" Appearance="Primary" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-            <ui:Button Content="Run Now" Command="{Binding ExecuteNowCommand}" />
+            <ui:Button Content="{loc:Loc Common_Cancel}" Appearance="Primary" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+            <ui:Button Content="{loc:Loc Power_RunNow}" Command="{Binding ExecuteNowCommand}" />
         </StackPanel>
     </Grid>
 </ui:FluentWindow>

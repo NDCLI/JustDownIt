@@ -2,11 +2,13 @@
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="Batch Download"
-                 Width="720"
-                 Height="560"
+                 xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                 Title="{loc:Loc Batch_Title}"
+                 Width="740"
+                 Height="580"
                  WindowStartupLocation="CenterOwner"
-                 ExtendsContentIntoTitleBar="True">
+                 ExtendsContentIntoTitleBar="True"
+                 Background="{DynamicResource App.WindowBg}">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -15,45 +17,55 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="Batch Download &amp; Wildcard Expander" Grid.Row="0" ShowMaximize="False" />
+        <ui:TitleBar Title="{loc:Loc Batch_Title}" Grid.Row="0" ShowMaximize="False" />
 
-        <StackPanel Grid.Row="1" Margin="0,8,0,10">
-            <DockPanel Margin="0,0,0,4">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <ui:Button Content="Paste Clipboard" Command="{Binding PasteClipboardCommand}" Margin="0,0,6,0" />
-                    <ui:Button Content="Import .txt" Click="OnImportTxtClicked" Margin="0,0,6,0" />
-                    <ui:Button Content="Preview" Appearance="Primary" Command="{Binding PreviewCommand}" />
-                </StackPanel>
-                <TextBlock Text="URLs or wildcard patterns (e.g. https://example.com/part_[01-50].zip)" VerticalAlignment="Center" FontWeight="SemiBold" />
-            </DockPanel>
-            <ui:TextBox Text="{Binding RawInput, UpdateSourceTrigger=PropertyChanged}"
-                        AcceptsReturn="True"
-                        Height="110"
-                        VerticalScrollBarVisibility="Auto" />
-        </StackPanel>
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,10">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <ui:Button Content="{loc:Loc Batch_PasteClipboard}" Command="{Binding PasteClipboardCommand}" Margin="0,0,6,0" />
+                        <ui:Button Content="{loc:Loc Batch_ImportTxt}" Click="OnImportTxtClicked" Margin="0,0,6,0" />
+                        <ui:Button Content="{loc:Loc Common_Preview}" Appearance="Primary" Command="{Binding PreviewCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{loc:Loc Batch_Hint}" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <ui:TextBox Text="{Binding RawInput, UpdateSourceTrigger=PropertyChanged}"
+                            AcceptsReturn="True"
+                            Height="110"
+                            VerticalScrollBarVisibility="Auto" />
+            </StackPanel>
+        </Border>
 
         <DataGrid Grid.Row="2"
                   ItemsSource="{Binding PreviewItems}"
+                  Style="{StaticResource ModernDataGridStyle}"
                   AutoGenerateColumns="False"
                   IsReadOnly="True"
                   CanUserAddRows="False"
-                  HeadersVisibility="Column"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Filename" Binding="{Binding SuggestedFilename}" Width="160" />
-                <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="100" />
-                <DataGridTextColumn Header="Target Directory" Binding="{Binding TargetDirectory}" Width="180" />
-                <DataGridTextColumn Header="URL" Binding="{Binding Url}" Width="*" />
+                <DataGridTextColumn Binding="{Binding SuggestedFilename}" Width="160">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Filename}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding Category}" Width="105">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Category}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding TargetDirectory}" Width="180">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Directory}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding Url}" Width="*">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Url}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 
         <DockPanel Grid.Row="3">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <CheckBox Content="Auto Start" IsChecked="{Binding AutoStart}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <ui:Button Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="Queue All" Appearance="Primary" Command="{Binding QueueAllCommand}" />
+                <CheckBox Content="{loc:Loc Batch_AutoStart}" IsChecked="{Binding AutoStart}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="{loc:Loc Batch_QueueAll}" Appearance="Primary" Command="{Binding QueueAllCommand}" />
             </StackPanel>
-            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Opacity="0.8" />
+            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" />
         </DockPanel>
     </Grid>
 </ui:FluentWindow>
