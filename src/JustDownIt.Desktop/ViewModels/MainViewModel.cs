@@ -118,12 +118,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _isCompactSegmentView;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SegmentTrayToggleTooltip))]
+    private bool _isSegmentTrayExpanded = true;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CopyUrlButtonLabel))]
     private bool _urlJustCopied;
 
     public string SegmentViewToggleLabel => IsCompactSegmentView
         ? _localization.Get("Inspector_SegmentView_Compact")
         : _localization.Get("Inspector_SegmentView_Cards");
+
+    public string SegmentTrayToggleTooltip => IsSegmentTrayExpanded
+        ? _localization.Get("Inspector_SegmentTray_Collapse")
+        : _localization.Get("Inspector_SegmentTray_Expand");
 
     public string CopyUrlButtonLabel => UrlJustCopied
         ? _localization.Get("Inspector_UrlCopied")
@@ -978,6 +986,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             UpdatePowerBadge(_ecoPowerService.CurrentPolicy);
             OnPropertyChanged(nameof(SegmentViewToggleLabel));
+            OnPropertyChanged(nameof(SegmentTrayToggleTooltip));
             OnPropertyChanged(nameof(CopyUrlButtonLabel));
         });
     }
@@ -1234,6 +1243,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void ToggleInspector()
     {
         IsInspectorExpanded = !IsInspectorExpanded;
+    }
+
+    [RelayCommand]
+    private void ToggleSegmentTray()
+    {
+        IsSegmentTrayExpanded = !IsSegmentTrayExpanded;
     }
 
     [RelayCommand]

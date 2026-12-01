@@ -328,150 +328,196 @@
                 </Grid.RowDefinitions>
 
                 <Grid Grid.Row="0">
-                    <DataGrid ItemsSource="{Binding FilteredDownloads}"
+                    <DataGrid x:Name="DownloadsGrid"
+                              ItemsSource="{Binding FilteredDownloads}"
                               SelectedItem="{Binding SelectedDownload}"
                               Style="{StaticResource ModernDataGridStyle}"
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
                               CanUserAddRows="False"
                               SelectionMode="Single"
+                              AreRowDetailsFrozen="True"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                               RowDetailsVisibilityMode="VisibleWhenSelected">
                         <DataGrid.RowDetailsTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource App.GraphBg}"
                                         BorderBrush="{DynamicResource App.CardBorder}"
                                         BorderThickness="0,1,0,1"
-                                        Padding="14,10">
+                                        Padding="14,6,22,4"
+                                        HorizontalAlignment="Left"
+                                        Width="{Binding ActualWidth, ElementName=DownloadsGrid}"
+                                        ClipToBounds="True">
                                     <StackPanel>
-                                        <DockPanel Margin="0,0,0,8">
-                                            <ui:Button DockPanel.Dock="Right"
-                                                       Padding="10,4"
-                                                       Appearance="Secondary"
-                                                       Command="{Binding DataContext.ToggleSegmentViewCommand, ElementName=MainRoot}"
-                                                       ToolTip="{loc:Loc Inspector_SegmentSwitchTooltip}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="Grid24" FontSize="13" Margin="0,0,6,0" />
-                                                    <TextBlock Text="{Binding DataContext.SegmentViewToggleLabel, ElementName=MainRoot}"
-                                                               FontSize="11.5"
+                                        <!-- Expanded Tray Content -->
+                                        <StackPanel Visibility="{Binding DataContext.IsSegmentTrayExpanded, ElementName=MainRoot, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <!-- Locked 2-Column Header (prevents toggle button from ever clipping) -->
+                                            <Grid Margin="0,2,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <ui:SymbolIcon Symbol="Pulse24"
+                                                                   FontSize="14"
+                                                                   Foreground="{DynamicResource App.AccentVividBrush}"
+                                                                   Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc Inspector_ChunksTitle}"
+                                                               FontSize="12"
                                                                FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource App.TextPrimary}"
                                                                VerticalAlignment="Center" />
+                                                    <Border Background="{DynamicResource App.BadgeBg}"
+                                                            CornerRadius="8"
+                                                            Padding="7,1.5"
+                                                            Margin="8,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ChunksSummary}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource App.AccentVividBrush}" />
+                                                    </Border>
                                                 </StackPanel>
-                                            </ui:Button>
 
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <ui:SymbolIcon Symbol="Pulse24"
-                                                               FontSize="14"
-                                                               Foreground="{DynamicResource App.AccentVividBrush}"
-                                                               Margin="0,0,6,0" />
-                                                <TextBlock Text="{loc:Loc Inspector_ChunksTitle}"
-                                                           FontSize="12"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource App.TextPrimary}"
-                                                           VerticalAlignment="Center" />
-                                                <Border Background="{DynamicResource App.BadgeBg}"
-                                                        CornerRadius="8"
-                                                        Padding="7,1.5"
-                                                        Margin="8,0,0,0"
-                                                        VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding ChunksSummary}"
-                                                               FontSize="10.5"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource App.AccentVividBrush}" />
-                                                </Border>
-                                            </StackPanel>
-                                        </DockPanel>
+                                                <ui:Button Grid.Column="1"
+                                                           Padding="10,4"
+                                                           Margin="8,0,0,0"
+                                                           Appearance="Secondary"
+                                                           Command="{Binding DataContext.ToggleSegmentViewCommand, ElementName=MainRoot}"
+                                                           ToolTip="{loc:Loc Inspector_SegmentSwitchTooltip}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <ui:SymbolIcon Symbol="Grid24" FontSize="13" Margin="0,0,6,0" />
+                                                        <TextBlock Text="{Binding DataContext.SegmentViewToggleLabel, ElementName=MainRoot}"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="SemiBold"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </ui:Button>
+                                            </Grid>
 
-                                        <!-- Empty segment hint -->
-                                        <TextBlock Text="{loc:Loc Inspector_NoSegmentsYet}"
-                                                   FontSize="11.5"
-                                                   Foreground="{DynamicResource App.TextSecondary}"
-                                                   Visibility="{Binding HasChunks, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                            <!-- Empty segment hint -->
+                                            <TextBlock Text="{loc:Loc Inspector_NoSegmentsYet}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource App.TextSecondary}"
+                                                       Margin="0,0,0,4"
+                                                       Visibility="{Binding HasChunks, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
 
-                                        <!-- View Mode 1: Detailed Segment Cards -->
-                                        <Grid Visibility="{Binding HasChunks, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <ScrollViewer MaxHeight="110"
-                                                          VerticalScrollBarVisibility="Auto"
-                                                          Visibility="{Binding DataContext.IsCompactSegmentView, ElementName=MainRoot, Converter={StaticResource InverseBoolToVisibilityConverter}}">
-                                                <ItemsControl ItemsSource="{Binding Chunks}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <UniformGrid Columns="8" />
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <Border Margin="2.5"
-                                                                    Padding="6,4"
-                                                                    CornerRadius="5"
-                                                                    Background="{DynamicResource App.BadgeBg}"
-                                                                    BorderBrush="{DynamicResource App.CardBorder}"
-                                                                    BorderThickness="1">
-                                                                <StackPanel>
-                                                                    <DockPanel Margin="0,0,0,3">
-                                                                        <TextBlock DockPanel.Dock="Right"
-                                                                                   Text="{Binding PercentDisplay}"
-                                                                                   FontSize="9.5"
-                                                                                   Foreground="{DynamicResource App.TextSecondary}" />
-                                                                        <TextBlock Text="{Binding ChunkLabel}"
-                                                                                   FontSize="9.5"
-                                                                                   FontWeight="SemiBold"
-                                                                                   Foreground="{DynamicResource App.TextPrimary}" />
-                                                                    </DockPanel>
-                                                                    <ProgressBar Minimum="0"
-                                                                                 Maximum="1"
-                                                                                 Value="{Binding ProgressRatio, Mode=OneWay}"
-                                                                                 Height="7"
-                                                                                 Background="{DynamicResource App.GraphBg}"
-                                                                                 Foreground="{Binding State, Converter={StaticResource ChunkStateToBrushConverter}}" />
-                                                                </StackPanel>
-                                                            </Border>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                            </ScrollViewer>
-
-                                            <!-- View Mode 2: Compact Unified Horizontal Segmented Bar (fills solid green) -->
-                                            <Border Height="24"
-                                                    CornerRadius="6"
-                                                    ClipToBounds="True"
-                                                    Background="{DynamicResource App.BadgeBg}"
-                                                    BorderBrush="{DynamicResource App.CardBorder}"
-                                                    BorderThickness="1"
-                                                    Visibility="{Binding DataContext.IsCompactSegmentView, ElementName=MainRoot, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                <Grid>
+                                            <!-- Segment Visualization Area -->
+                                            <Grid Margin="0,0,0,4"
+                                                  Visibility="{Binding HasChunks, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <!-- View Mode 1: Detailed Segment Cards (fixed MaxHeight, zero horizontal blowout) -->
+                                                <ScrollViewer MaxHeight="104"
+                                                              HorizontalScrollBarVisibility="Disabled"
+                                                              VerticalScrollBarVisibility="Auto"
+                                                              Visibility="{Binding DataContext.IsCompactSegmentView, ElementName=MainRoot, Converter={StaticResource InverseBoolToVisibilityConverter}}">
                                                     <ItemsControl ItemsSource="{Binding Chunks}">
                                                         <ItemsControl.ItemsPanel>
                                                             <ItemsPanelTemplate>
-                                                                <UniformGrid Rows="1" />
+                                                                <UniformGrid Columns="8" />
                                                             </ItemsPanelTemplate>
                                                         </ItemsControl.ItemsPanel>
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
-                                                                <Border BorderBrush="#550F172A"
-                                                                        BorderThickness="0,0,1,0"
-                                                                        Background="Transparent"
-                                                                        ToolTip="{Binding PercentDisplay}">
-                                                                    <ProgressBar Style="{StaticResource CompactSegmentProgressBarStyle}"
-                                                                                 Value="{Binding ProgressRatio, Mode=OneWay}"
-                                                                                 Height="22" />
+                                                                <Border Margin="2"
+                                                                        Padding="5,4"
+                                                                        CornerRadius="5"
+                                                                        Background="{DynamicResource App.BadgeBg}"
+                                                                        BorderBrush="{DynamicResource App.CardBorder}"
+                                                                        BorderThickness="1">
+                                                                    <StackPanel>
+                                                                        <Grid Margin="0,0,0,3">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Grid.Column="0"
+                                                                                       Text="{Binding ChunkLabel}"
+                                                                                       FontSize="9.5"
+                                                                                       FontWeight="SemiBold"
+                                                                                       Foreground="{DynamicResource App.TextPrimary}"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding PercentDisplay}"
+                                                                                       FontSize="9.5"
+                                                                                       Foreground="{DynamicResource App.TextSecondary}" />
+                                                                        </Grid>
+                                                                        <ProgressBar Style="{StaticResource DetailedSegmentProgressBarStyle}"
+                                                                                     Value="{Binding ProgressRatio, Mode=OneWay}"
+                                                                                     Foreground="{Binding State, Converter={StaticResource ChunkStateToBrushConverter}}" />
+                                                                    </StackPanel>
                                                                 </Border>
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
-                                                    <Border Background="#70000000"
-                                                            CornerRadius="4"
-                                                            Padding="7,1"
-                                                            HorizontalAlignment="Center"
+                                                </ScrollViewer>
+
+                                                <!-- View Mode 2: Compact Unified Horizontal Segmented Bar (zero MinWidth, fills solid green) -->
+                                                <Border Height="24"
+                                                        CornerRadius="6"
+                                                        ClipToBounds="True"
+                                                        Background="{DynamicResource App.BadgeBg}"
+                                                        BorderBrush="{DynamicResource App.CardBorder}"
+                                                        BorderThickness="1"
+                                                        Visibility="{Binding DataContext.IsCompactSegmentView, ElementName=MainRoot, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <Grid>
+                                                        <ItemsControl ItemsSource="{Binding Chunks}">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <UniformGrid Rows="1" />
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border BorderBrush="#550F172A"
+                                                                            BorderThickness="0,0,1,0"
+                                                                            Background="Transparent"
+                                                                            MinWidth="0"
+                                                                            ToolTip="{Binding PercentDisplay}">
+                                                                        <ProgressBar Style="{StaticResource CompactSegmentProgressBarStyle}"
+                                                                                     Value="{Binding ProgressRatio, Mode=OneWay}"
+                                                                                     Height="22" />
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <Border Background="#70000000"
+                                                                CornerRadius="4"
+                                                                Padding="7,1"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                IsHitTestVisible="False">
+                                                            <TextBlock Text="{Binding ProgressDisplay}"
+                                                                       FontSize="10.5"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="#FFFFFFFF" />
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Sleek Flat Pull-Handle Button to Collapse / Expand Tray -->
+                                        <Button Style="{StaticResource FlatTrayHandleButtonStyle}"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,2,0,0"
+                                                Command="{Binding DataContext.ToggleSegmentTrayCommand, ElementName=MainRoot}"
+                                                ToolTip="{Binding DataContext.SegmentTrayToggleTooltip, ElementName=MainRoot}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:SymbolIcon Symbol="ChevronUp24"
+                                                               FontSize="11"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="{Binding DataContext.IsSegmentTrayExpanded, ElementName=MainRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <StackPanel Orientation="Horizontal"
                                                             VerticalAlignment="Center"
-                                                            IsHitTestVisible="False">
-                                                        <TextBlock Text="{Binding ProgressDisplay}"
-                                                                   FontSize="10.5"
-                                                                   FontWeight="Bold"
-                                                                   Foreground="#FFFFFFFF" />
-                                                    </Border>
-                                                </Grid>
-                                            </Border>
-                                        </Grid>
+                                                            Visibility="{Binding DataContext.IsSegmentTrayExpanded, ElementName=MainRoot, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                                    <ui:SymbolIcon Symbol="ChevronDown24" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{loc:Loc Inspector_ChunksTitle}" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <TextBlock Text=" · " FontSize="10" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding ChunksSummary}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource App.AccentVividBrush}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
