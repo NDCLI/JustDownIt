@@ -53,6 +53,7 @@ public interface ISegmentCoordinator
     void ResetUnflushed(int chunkIndex);
     void MarkCompleted(int chunkIndex);
     void MarkFailed(int chunkIndex);
+    void ReleaseToPending(int chunkIndex) => ResetUnflushed(chunkIndex);
     void RequeueActiveAsPending();
     long GetDownloadedBytes();
     bool AreAllCompleted();

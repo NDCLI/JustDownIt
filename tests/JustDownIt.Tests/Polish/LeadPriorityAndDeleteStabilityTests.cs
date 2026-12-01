@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using JustDownIt.Core.Abstractions;
@@ -67,12 +71,37 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
     }
 
     [Fact]
-    public void WorkerConcurrencyBudget_ScalesDownOn429_AndRecoversSmoothlyViaAimd()
+    public void WorkerConcurrencyBudget_SlowStartsSmoothly_LocksStrictHostCap_AndRecoversCdnAimd()
     {
         var budget = new HttpProtocolHandler.WorkerConcurrencyBudget();
+
+        // Starts gently at 2 connections (prevents 48-socket flood on Fshare / strict hosts).
+        Assert.Equal(2, budget.GetEffectiveLimit(48));
+
+        // Healthy responses double the slow-start window rapidly (2 -> 4 -> 8 -> 16 -> 32 -> 48).
+        long t = 1_000;
+        budget.BeginHealthyStream(t);
+        budget.BeginHealthyStream(t);
+        Assert.Equal(4, budget.GetEffectiveLimit(48));
+
+        t += 250;
+        budget.BeginHealthyStream(t);
+        budget.BeginHealthyStream(t);
+        Assert.Equal(8, budget.GetEffectiveLimit(48));
+
+        t += 250;
+        for (var i = 0; i < 4; i++) budget.BeginHealthyStream(t);
+        Assert.Equal(16, budget.GetEffectiveLimit(48));
+
+        t += 250;
+        for (var i = 0; i < 8; i++) budget.BeginHealthyStream(t);
+        Assert.Equal(32, budget.GetEffectiveLimit(48));
+
+        t += 250;
+        for (var i = 0; i < 16; i++) budget.BeginHealthyStream(t);
         Assert.Equal(48, budget.GetEffectiveLimit(48));
 
-        // Hit 429 while running at 32 workers -> halves ceiling to 16.
+        // Hit transient 429 on CDN while at 32 workers -> halves ceiling to 16.
         budget.ScaleDownOnRateLimit(currentTarget: 32, nowTickOverride: 10_000);
         Assert.Equal(16, budget.RateLimitCeiling);
         Assert.Equal(16, budget.GetEffectiveLimit(48));
@@ -85,10 +114,190 @@ public sealed class LeadPriorityAndDeleteStabilityTests : IDisposable
         Assert.True(budget.TryRecoverIfHealthy(48, nowTickOverride: 21_000));
         Assert.Equal(18, budget.RateLimitCeiling);
 
-        // Next recovery requires 4s spacing.
-        Assert.False(budget.TryRecoverIfHealthy(48, nowTickOverride: 23_000));
-        Assert.True(budget.TryRecoverIfHealthy(48, nowTickOverride: 26_000));
-        Assert.Equal(20, budget.RateLimitCeiling);
+        // Strict host ceiling lock (e.g. Fshare limit_conn = 2) holds steady without sawtooth AIMD re-probing.
+        budget.LockHostCeiling(2, nowTickOverride: 30_000);
+        Assert.True(budget.IsHostCapped);
+        Assert.Equal(2, budget.GetEffectiveLimit(48));
+        Assert.False(budget.TryRecoverIfHealthy(48, nowTickOverride: 60_000));
+    }
+
+    [Theory]
+    [InlineData(503)] // Nginx limit_conn (Fshare standard)
+    [InlineData(403)] // Strict anti-leech WAF rejecting excess parallel sockets
+    public async Task HttpProtocolHandler_FshareStrictLimitConnServer_AutoCapsAndCompletesWithoutFailing(int rejectionStatusCode)
+    {
+        // Spin up a real local TCP HTTP/1.1 server enforcing strict limit_conn = 2 (just like Fshare).
+        var payload = new byte[2 * 1024 * 1024]; // 2 MB
+        RandomNumberGenerator.Fill(payload);
+        var expectedHash = Convert.ToHexString(SHA256.HashData(payload));
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var serverCts = new CancellationTokenSource();
+        var activeStreams = 0;
+        var rejectionCount = 0;
+
+        var serverTask = Task.Run(async () =>
+        {
+            while (!serverCts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(serverCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    using var c = client;
+                    await using var stream = c.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+
+                    while (!serverCts.IsCancellationRequested)
+                    {
+                        var requestLine = await reader.ReadLineAsync(serverCts.Token);
+                        if (string.IsNullOrWhiteSpace(requestLine))
+                        {
+                            break;
+                        }
+
+                        var method = requestLine.Split(' ')[0];
+                        long rangeStart = 0;
+                        long rangeEnd = payload.Length - 1;
+                        var isRange = false;
+
+                        while (true)
+                        {
+                            var headerLine = await reader.ReadLineAsync(serverCts.Token);
+                            if (string.IsNullOrEmpty(headerLine))
+                            {
+                                break;
+                            }
+
+                            if (headerLine.StartsWith("Range:", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var spec = headerLine.Split('=', 2)[1].Trim();
+                                var parts = spec.Split('-', 2);
+                                rangeStart = long.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+                                rangeEnd = string.IsNullOrWhiteSpace(parts[1])
+                                    ? payload.Length - 1
+                                    : long.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                                isRange = true;
+                            }
+                        }
+
+                        if (string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var headResp = $"HTTP/1.1 200 OK\r\nContent-Length: {payload.Length}\r\nAccept-Ranges: bytes\r\nConnection: keep-alive\r\n\r\n";
+                            await stream.WriteAsync(Encoding.ASCII.GetBytes(headResp), serverCts.Token);
+                            continue;
+                        }
+
+                        var currentActive = Interlocked.Increment(ref activeStreams);
+                        try
+                        {
+                            if (currentActive > 2)
+                            {
+                                Interlocked.Increment(ref rejectionCount);
+                                var rejectResp = $"HTTP/1.1 {rejectionStatusCode} Limit Exceeded\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                await stream.WriteAsync(Encoding.ASCII.GetBytes(rejectResp), serverCts.Token);
+                                break;
+                            }
+
+                            var len = (int)(rangeEnd - rangeStart + 1);
+                            var headers = isRange
+                                ? $"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {rangeStart}-{rangeEnd}/{payload.Length}\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nConnection: keep-alive\r\n\r\n"
+                                : $"HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nConnection: keep-alive\r\n\r\n";
+                            await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), serverCts.Token);
+
+                            // Stream in small slices with slight pacing so concurrent limit_conn is genuinely exercised.
+                            var offset = (int)rangeStart;
+                            var remaining = len;
+                            while (remaining > 0)
+                            {
+                                var slice = Math.Min(remaining, 32_768);
+                                await stream.WriteAsync(payload.AsMemory(offset, slice), serverCts.Token);
+                                offset += slice;
+                                remaining -= slice;
+                                await Task.Delay(5, serverCts.Token);
+                            }
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref activeStreams);
+                        }
+                    }
+                }, CancellationToken.None);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            var outFile = Path.Combine(_tempDir, $"fshare_{rejectionStatusCode}.bin");
+            var item = new DownloadItem
+            {
+                Id = $"dl-fshare-{rejectionStatusCode}",
+                Url = $"http://127.0.0.1:{port}/dl/test.zip",
+                OriginalUrl = $"http://127.0.0.1:{port}/dl/test.zip",
+                Filename = $"fshare_{rejectionStatusCode}.bin",
+                SaveDirectory = _tempDir,
+                FinalPath = outFile,
+                TempPath = outFile + ".jdi.part",
+                TotalBytes = payload.Length,
+                SupportsRanges = true,
+                MaxConnections = 16
+            };
+
+            var coordinator = new SegmentCoordinator();
+            // Create 8 chunks while requesting Turbo (48 target) against a strict limit_conn=2 server!
+            coordinator.InitializeSegments(SegmentCoordinator.CreateInitialChunks(item.Id, payload.Length, 8, supportsRanges: true));
+
+            using var handler = new HttpProtocolHandler(NullLogger<HttpProtocolHandler>.Instance);
+            await using var writer = new ZeroMergeFileWriter(item.TempPath, payload.Length);
+            var ctx = new DownloadTaskContext(
+                item: item,
+                coordinator: coordinator,
+                fileWriter: writer,
+                bandwidthLimiter: new TokenBucketBandwidthLimiter(),
+                effectiveMaxConnections: 48,
+                bufferFlushSizeBytes: 262_144,
+                maxRetries: 3,
+                baseRetryDelayMs: 50,
+                urlProvider: () => item.Url,
+                headersProvider: () => null,
+                cookiesProvider: () => null,
+                authProvider: () => null,
+                proxyProvider: () => null,
+                liveBytesCallback: static _ => { },
+                logCallback: static (_, _) => Task.CompletedTask,
+                performanceMode: DownloadPerformanceMode.Turbo,
+                targetWorkerCountProvider: static () => 48);
+
+            await handler.DownloadAsync(ctx, CancellationToken.None);
+
+            Assert.True(coordinator.AreAllCompleted());
+            Assert.Equal(payload.Length, coordinator.GetDownloadedBytes());
+            Assert.True(rejectionCount > 0, "Expected server to reject excess probes so auto-capping was genuinely tested.");
+
+            await writer.DisposeAsync();
+            var actualHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(item.TempPath)));
+            Assert.Equal(expectedHash, actualHash);
+        }
+        finally
+        {
+            await serverCts.CancelAsync();
+            listener.Stop();
+            try { await serverTask; } catch { }
+        }
     }
 
     [Fact]

@@ -22,9 +22,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
     private const int NetworkReadBufferSize = 262_144; // 256 KB
     private const int Http2StreamWindowBytes = 16 * 1024 * 1024; // 16 MB BDP receive window
     private const long DnsCacheTtlMs = 60_000;
+    private const long HostConcurrencyCapTtlMs = 10 * 60_000; // 10 minutes
     private readonly ConcurrentDictionary<string, byte> _http3DisabledHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _http2RequiredHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (IPAddress[] Addresses, long ExpiryTick)> _dnsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int MaxConnections, long ExpiryTick)> _hostConcurrencyLimits = new(StringComparer.OrdinalIgnoreCase);
     private int _dnsRoundRobinCounter;
     private readonly ILogger<HttpProtocolHandler> _logger;
     private readonly HttpClient _directClient;
@@ -288,7 +290,29 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     context.ActiveDownloadCount);
             }
 
-            var workerBudget = new WorkerConcurrencyBudget();
+            var hostKey = TryGetHostKey(context.GetCurrentUrl());
+            var cachedHostCap = GetCachedHostConcurrencyCap(hostKey);
+            using var scaleSignal = new SemaphoreSlim(0, 1);
+            void NotifyScaleReady()
+            {
+                try
+                {
+                    if (scaleSignal.CurrentCount == 0)
+                    {
+                        scaleSignal.Release();
+                    }
+                }
+                catch (SemaphoreFullException)
+                {
+                    // Already signaled.
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Session already completed.
+                }
+            }
+
+            var workerBudget = new WorkerConcurrencyBudget(initialHostCeiling: cachedHostCap, onRampGrown: NotifyScaleReady);
             var slots = new Task?[48];
 
             void TryScaleUp()
@@ -333,6 +357,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                                 context,
                                 workerBudget,
                                 GetDesiredWorkerCount,
+                                hostKey,
                                 sessionCts.Token).ConfigureAwait(false);
                         }
                         catch (RemoteResourceChangedException ex)
@@ -418,8 +443,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 }
                 else
                 {
-                    var pollTask = Task.Delay(400, sessionCts.Token);
-                    running.Add(pollTask);
+                    var signalTask = scaleSignal.WaitAsync(250, sessionCts.Token);
+                    running.Add(signalTask);
                     try
                     {
                         await Task.WhenAny(running).ConfigureAwait(false);
@@ -459,13 +484,27 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         DownloadTaskContext context,
         WorkerConcurrencyBudget workerBudget,
         Func<int> desiredWorkerProvider,
+        string hostKey,
         CancellationToken ct)
     {
         var lease = firstLease;
         while (!ct.IsCancellationRequested)
         {
-            await DownloadSegmentWithRetriesAsync(workerId, lease, client, context, workerBudget, desiredWorkerProvider, ct)
-                .ConfigureAwait(false);
+            var completedSegment = await DownloadSegmentWithRetriesAsync(
+                workerId,
+                lease,
+                client,
+                context,
+                workerBudget,
+                desiredWorkerProvider,
+                hostKey,
+                ct).ConfigureAwait(false);
+
+            if (!completedSegment)
+            {
+                // Excess worker yielded cleanly back to Pending due to host concurrency cap.
+                return;
+            }
 
             var effectiveLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
             if (workerId >= effectiveLimit)
@@ -488,13 +527,14 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
     }
 
-    private async Task DownloadSegmentWithRetriesAsync(
+    private async Task<bool> DownloadSegmentWithRetriesAsync(
         int workerId,
         SegmentLease lease,
         HttpClient client,
         DownloadTaskContext context,
         WorkerConcurrencyBudget workerBudget,
         Func<int> desiredWorkerProvider,
+        string hostKey,
         CancellationToken ct)
     {
         var attempt = 0;
@@ -503,11 +543,18 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             ct.ThrowIfCancellationRequested();
 
+            var currentLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
+            if (workerId > 0 && workerId >= currentLimit)
+            {
+                context.Coordinator.ReleaseToPending(lease.ChunkIndex);
+                return false;
+            }
+
             try
             {
-                var currentLimit = workerBudget.GetEffectiveLimit(desiredWorkerProvider());
-                await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, currentLimit, ct).ConfigureAwait(false);
-                return;
+                await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, workerBudget, currentLimit, ct)
+                    .ConfigureAwait(false);
+                return true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -522,11 +569,30 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
             catch (NonRetryableHttpException ex)
             {
+                // Strict file hosts (e.g., Fshare / Nginx limit_conn / anti-leech WAF) often return HTTP 403
+                // ONLY on excess parallel sockets while workers #0..k are downloading fine. Never kill the whole download!
+                if (workerId > 0 &&
+                    ex.StatusCode == HttpStatusCode.Forbidden &&
+                    workerBudget.HasProvenHealthyTraffic)
+                {
+                    await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, $"HTTP {(int)ex.StatusCode}")
+                        .ConfigureAwait(false);
+                    return false;
+                }
+
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
                 context.Coordinator.MarkFailed(lease.ChunkIndex);
                 await context.LogAsync("Error", $"Worker {workerId} chunk {lease.ChunkIndex} fatal HTTP {(int)ex.StatusCode}: {ex.Message}")
                     .ConfigureAwait(false);
                 throw;
+            }
+            catch (RetryableHttpException ex) when (workerId > 0 && (workerBudget.HasProvenHealthyTraffic || attempt >= 1))
+            {
+                // Host rejected excess connection (503 / 429 / 509 / 502 / 504): lock host concurrency ceiling
+                // and yield cleanly so healthy connections finish uninterrupted at peak sustainable speed.
+                await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, $"HTTP {(int)ex.StatusCode}")
+                    .ConfigureAwait(false);
+                return false;
             }
             catch (RetryableHttpException ex) when (attempt < context.MaxRetries)
             {
@@ -544,6 +610,16 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                     .ConfigureAwait(false);
 
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (workerId > 0 &&
+                                       attempt >= 1 &&
+                                       workerBudget.ActiveHealthyWorkers > 0 &&
+                                       IsConnectionRejectionError(ex))
+            {
+                // Host dropped/reset excess parallel socket while primary connections are actively streaming.
+                await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, ex.GetType().Name)
+                    .ConfigureAwait(false);
+                return false;
             }
             catch (Exception ex) when (context.AutoReconnectOnNetworkDrop && !context.IsNetworkAvailable() && attempt < context.MaxRetries + 3)
             {
@@ -574,6 +650,13 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             }
             catch (Exception ex)
             {
+                if (workerId > 0 && workerBudget.ActiveHealthyWorkers > 0)
+                {
+                    await YieldExcessWorkerAsync(workerId, lease, context, workerBudget, hostKey, ex.GetType().Name)
+                        .ConfigureAwait(false);
+                    return false;
+                }
+
                 context.Coordinator.ResetUnflushed(lease.ChunkIndex);
                 context.Coordinator.MarkFailed(lease.ChunkIndex);
                 await context.LogAsync(
@@ -583,6 +666,77 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 throw;
             }
         }
+    }
+
+    private async Task YieldExcessWorkerAsync(
+        int workerId,
+        SegmentLease lease,
+        DownloadTaskContext context,
+        WorkerConcurrencyBudget workerBudget,
+        string hostKey,
+        string reason)
+    {
+        var provenHealthy = workerBudget.ActiveHealthyWorkers;
+        var detectedCap = Math.Max(1, provenHealthy > 0 ? provenHealthy : workerId);
+        workerBudget.LockHostCeiling(detectedCap);
+        RecordHostConcurrencyCap(hostKey, workerBudget.RateLimitCeiling);
+        context.Coordinator.ReleaseToPending(lease.ChunkIndex);
+
+        await context.LogAsync(
+            "Info",
+            $"Host '{hostKey}' limited parallel connections ({reason}); locked optimal concurrency at {workerBudget.RateLimitCeiling} and yielded worker #{workerId} cleanly.")
+            .ConfigureAwait(false);
+    }
+
+    private static bool IsConnectionRejectionError(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException or HttpRequestException or IOException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string TryGetHostKey(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
+
+    private int? GetCachedHostConcurrencyCap(string hostKey)
+    {
+        if (string.IsNullOrWhiteSpace(hostKey))
+        {
+            return null;
+        }
+
+        if (_hostConcurrencyLimits.TryGetValue(hostKey, out var entry))
+        {
+            if (Environment.TickCount64 < entry.ExpiryTick)
+            {
+                return entry.MaxConnections;
+            }
+
+            _hostConcurrencyLimits.TryRemove(hostKey, out _);
+        }
+
+        return null;
+    }
+
+    private void RecordHostConcurrencyCap(string hostKey, int maxConnections)
+    {
+        if (string.IsNullOrWhiteSpace(hostKey))
+        {
+            return;
+        }
+
+        var clamped = Math.Clamp(maxConnections, 1, 48);
+        var expiry = Environment.TickCount64 + HostConcurrencyCapTtlMs;
+        _hostConcurrencyLimits.AddOrUpdate(
+            hostKey,
+            (clamped, expiry),
+            (_, prev) => (Math.Min(prev.MaxConnections, clamped), expiry));
     }
 
     private static int ComputeBackoffDelayMs(int baseRetryDelayMs, int attempt) =>
@@ -638,6 +792,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         SegmentLease lease,
         HttpClient client,
         DownloadTaskContext context,
+        WorkerConcurrencyBudget workerBudget,
         int currentWorkerLimit,
         CancellationToken ct)
     {
@@ -691,7 +846,11 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}).");
         }
 
-        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+        if (response.StatusCode is HttpStatusCode.TooManyRequests
+                or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.BadGateway
+                or HttpStatusCode.GatewayTimeout
+                or (HttpStatusCode)509)
         {
             TimeSpan? retryAfter = null;
             if (response.Headers.RetryAfter?.Delta is { } delta)
@@ -729,93 +888,101 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             ValidatePartialContentConsistency(context.Item, response);
         }
 
-        await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var flushSizeBytes = currentWorkerLimit > 16 && !context.LowImpactMode
-            ? Math.Min(context.BufferFlushSizeBytes, 1_048_576)
-            : context.BufferFlushSizeBytes;
-        await using var bufferedWriter = context.FileWriter.CreateBufferedWriter(
-            flushSizeBytes,
-            newCommittedOffset => context.Coordinator.MarkFlushed(lease.ChunkIndex, newCommittedOffset));
-
-        var readBuffer = ArrayPool<byte>.Shared.Rent(NetworkReadBufferSize);
-        var stallTimeout = TimeSpan.FromSeconds(context.ReadTimeoutSeconds);
-        var rearmIntervalMs = Math.Clamp((long)(stallTimeout.TotalMilliseconds / 4.0), 200L, 1_500L);
-        var nextRearmTick = 0L;
-        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
+        workerBudget.BeginHealthyStream();
         try
         {
-            while (true)
+            await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var flushSizeBytes = currentWorkerLimit > 16 && !context.LowImpactMode
+                ? Math.Min(context.BufferFlushSizeBytes, 1_048_576)
+                : context.BufferFlushSizeBytes;
+            await using var bufferedWriter = context.FileWriter.CreateBufferedWriter(
+                flushSizeBytes,
+                newCommittedOffset => context.Coordinator.MarkFlushed(lease.ChunkIndex, newCommittedOffset));
+
+            var readBuffer = ArrayPool<byte>.Shared.Rent(NetworkReadBufferSize);
+            var stallTimeout = TimeSpan.FromSeconds(context.ReadTimeoutSeconds);
+            var rearmIntervalMs = Math.Clamp((long)(stallTimeout.TotalMilliseconds / 4.0), 200L, 1_500L);
+            var nextRearmTick = 0L;
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+            try
             {
-                var nowTick = Environment.TickCount64;
-                if (nowTick >= nextRearmTick)
+                while (true)
                 {
-                    readCts.CancelAfter(stallTimeout);
-                    nextRearmTick = nowTick + rearmIntervalMs;
+                    var nowTick = Environment.TickCount64;
+                    if (nowTick >= nextRearmTick)
+                    {
+                        readCts.CancelAfter(stallTimeout);
+                        nextRearmTick = nowTick + rearmIntervalMs;
+                    }
+
+                    var read = await networkStream.ReadAsync(readBuffer.AsMemory(0, NetworkReadBufferSize), readCts.Token)
+                        .ConfigureAwait(false);
+
+                    if (read <= 0)
+                    {
+                        break;
+                    }
+
+                    if (!context.Coordinator.TryClaimBytes(
+                            lease.ChunkIndex,
+                            read,
+                            out var acceptedBytes,
+                            out var writeOffset,
+                            out var reachedChunkEnd))
+                    {
+                        break;
+                    }
+
+                    await context.BandwidthLimiter.ThrottleAsync(context.Item.Id, acceptedBytes, ct).ConfigureAwait(false);
+                    await bufferedWriter.AppendAsync(writeOffset, readBuffer.AsMemory(0, acceptedBytes), ct)
+                        .ConfigureAwait(false);
+
+                    context.ReportLiveBytes(acceptedBytes);
+
+                    if (reachedChunkEnd)
+                    {
+                        break;
+                    }
                 }
 
-                var read = await networkStream.ReadAsync(readBuffer.AsMemory(0, NetworkReadBufferSize), readCts.Token)
-                    .ConfigureAwait(false);
+                readCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                await bufferedWriter.FlushAsync(ct).ConfigureAwait(false);
 
-                if (read <= 0)
+                if (context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var committed, out var expectedEnd) &&
+                    expectedEnd >= 0 &&
+                    committed <= expectedEnd)
                 {
-                    break;
+                    throw new IOException($"Premature EOF on chunk {lease.ChunkIndex}: committed {committed}, expected > {expectedEnd}.");
                 }
 
-                if (!context.Coordinator.TryClaimBytes(
-                        lease.ChunkIndex,
-                        read,
-                        out var acceptedBytes,
-                        out var writeOffset,
-                        out var reachedChunkEnd))
-                {
-                    break;
-                }
-
-                await context.BandwidthLimiter.ThrottleAsync(context.Item.Id, acceptedBytes, ct).ConfigureAwait(false);
-                await bufferedWriter.AppendAsync(writeOffset, readBuffer.AsMemory(0, acceptedBytes), ct)
-                    .ConfigureAwait(false);
-
-                context.ReportLiveBytes(acceptedBytes);
-
-                if (reachedChunkEnd)
-                {
-                    break;
-                }
+                context.Coordinator.MarkCompleted(lease.ChunkIndex);
             }
-
-            readCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            await bufferedWriter.FlushAsync(ct).ConfigureAwait(false);
-
-            if (context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var committed, out var expectedEnd) &&
-                expectedEnd >= 0 &&
-                committed <= expectedEnd)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw new IOException($"Premature EOF on chunk {lease.ChunkIndex}: committed {committed}, expected > {expectedEnd}.");
+                await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
+                throw new TimeoutException($"Worker {workerId} chunk {lease.ChunkIndex} stalled after {context.ReadTimeoutSeconds}s without data.");
             }
-
-            context.Coordinator.MarkCompleted(lease.ChunkIndex);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
-            throw new TimeoutException($"Worker {workerId} chunk {lease.ChunkIndex} stalled after {context.ReadTimeoutSeconds}s without data.");
-        }
-        catch (OperationCanceledException)
-        {
-            // Flush already-verified buffered bytes before suspending so Pause/Resume loses zero downloaded data.
-            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
-            throw;
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
-        {
-            // Preserve all already-received bytes on unexpected socket drops before retrying the remainder.
-            await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
-            throw;
+            catch (OperationCanceledException)
+            {
+                // Flush already-verified buffered bytes before suspending so Pause/Resume loses zero downloaded data.
+                await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
+            {
+                // Preserve all already-received bytes on unexpected socket drops before retrying the remainder.
+                await BestEffortFlushAsync(bufferedWriter, workerId).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(readBuffer);
+            }
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(readBuffer);
+            workerBudget.EndHealthyStream();
         }
     }
 
@@ -1033,7 +1200,12 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         {
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 JustDownIt/1.0");
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        }
+
+        if (request.Headers.Accept.Count == 0)
+        {
+            request.Headers.TryAddWithoutValidation("Accept", "*/*");
         }
 
         return request;
@@ -1366,14 +1538,111 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
     internal sealed class WorkerConcurrencyBudget
     {
-        private int _rateLimitCeiling = 48;
+        private readonly Action? _onRampGrown;
+        private int _rateLimitCeiling;
+        private int _rampWindow;
+        private int _activeHealthyWorkers;
+        private int _totalHealthyResponses;
+        private int _isHostCapped;
         private long _lastScaleDownTick;
         private long _lastRecoverTick;
 
-        public int RateLimitCeiling => Volatile.Read(ref _rateLimitCeiling);
+        public WorkerConcurrencyBudget(int? initialHostCeiling = null, Action? onRampGrown = null)
+        {
+            _onRampGrown = onRampGrown;
+            if (initialHostCeiling.HasValue)
+            {
+                var clamped = Math.Clamp(initialHostCeiling.Value, 1, 48);
+                _rateLimitCeiling = clamped;
+                _rampWindow = clamped;
+                _isHostCapped = 1;
+            }
+            else
+            {
+                // True ACK-paced slow-start: begin with 2 connections so strict limit_conn hosts (Fshare, 1fichier, etc.)
+                // are never flooded with 48 simultaneous sockets, while fast CDNs double on every verified RTT wave (2->4->8->16->32->48).
+                _rateLimitCeiling = 48;
+                _rampWindow = 2;
+                _isHostCapped = 0;
+            }
+        }
 
-        public int GetEffectiveLimit(int dynamicTarget) =>
-            Math.Clamp(Math.Min(Math.Max(1, dynamicTarget), Volatile.Read(ref _rateLimitCeiling)), 1, 48);
+        public int RateLimitCeiling => Volatile.Read(ref _rateLimitCeiling);
+        public int RampWindow => Volatile.Read(ref _rampWindow);
+        public int ActiveHealthyWorkers => Volatile.Read(ref _activeHealthyWorkers);
+        public bool HasProvenHealthyTraffic => Volatile.Read(ref _totalHealthyResponses) > 0;
+        public bool IsHostCapped => Volatile.Read(ref _isHostCapped) != 0;
+
+        public int GetEffectiveLimit(int dynamicTarget)
+        {
+            var ceiling = Volatile.Read(ref _rateLimitCeiling);
+            var ramp = Volatile.Read(ref _rampWindow);
+            return Math.Clamp(Math.Min(Math.Max(1, dynamicTarget), Math.Min(ceiling, ramp)), 1, 48);
+        }
+
+        public void BeginHealthyStream(long? nowTickOverride = null)
+        {
+            _ = nowTickOverride;
+            Interlocked.Increment(ref _activeHealthyWorkers);
+            var totalHealthy = Interlocked.Increment(ref _totalHealthyResponses);
+
+            if (Volatile.Read(ref _isHostCapped) != 0)
+            {
+                return;
+            }
+
+            var currentRamp = Volatile.Read(ref _rampWindow);
+            if (currentRamp >= 48)
+            {
+                return;
+            }
+
+            if (totalHealthy >= currentRamp)
+            {
+                var nextRamp = Math.Min(48, currentRamp * 2);
+                if (Interlocked.CompareExchange(ref _rampWindow, nextRamp, currentRamp) == currentRamp)
+                {
+                    _onRampGrown?.Invoke();
+                }
+            }
+        }
+
+        public void EndHealthyStream()
+        {
+            if (Interlocked.Decrement(ref _activeHealthyWorkers) < 0)
+            {
+                Interlocked.Exchange(ref _activeHealthyWorkers, 0);
+            }
+        }
+
+        public void LockHostCeiling(int maxAllowed, long? nowTickOverride = null)
+        {
+            var clamped = Math.Clamp(maxAllowed, 1, 48);
+            var now = nowTickOverride ?? Environment.TickCount64;
+            Interlocked.Exchange(ref _isHostCapped, 1);
+            Interlocked.Exchange(ref _lastScaleDownTick, now);
+            Interlocked.Exchange(ref _lastRecoverTick, now);
+
+            while (true)
+            {
+                var current = Volatile.Read(ref _rateLimitCeiling);
+                var next = Math.Min(current, clamped);
+                if (next >= current || Interlocked.CompareExchange(ref _rateLimitCeiling, next, current) == current)
+                {
+                    break;
+                }
+            }
+
+            while (true)
+            {
+                var currentRamp = Volatile.Read(ref _rampWindow);
+                var nextRamp = Math.Min(currentRamp, clamped);
+                if (nextRamp >= currentRamp || Interlocked.CompareExchange(ref _rampWindow, nextRamp, currentRamp) == currentRamp)
+                {
+                    break;
+                }
+            }
+        }
 
         public void ScaleDownOnRateLimit(int currentTarget, long? nowTickOverride = null)
         {
@@ -1395,7 +1664,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             {
                 var current = Volatile.Read(ref _rateLimitCeiling);
                 var reference = Math.Min(current, Math.Max(2, currentTarget));
-                var next = Math.Max(2, reference / 2);
+                var next = Math.Max(1, reference / 2);
                 if (next >= current || Interlocked.CompareExchange(ref _rateLimitCeiling, next, current) == current)
                 {
                     return;
@@ -1404,12 +1673,17 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         }
 
         /// <summary>
-        /// AIMD recovery: after 10 seconds without HTTP 429/503 responses, gently steps concurrency
-        /// back up by +2 every 4 seconds toward the dynamic target so transient throttling never
-        /// permanently cripples a multi-GB download.
+        /// AIMD recovery: for transient CDN rate limits, gently steps concurrency back up by +2 every 4s
+        /// after 10s without rejections. For strict host-capped servers (e.g. Fshare limit_conn),
+        /// holds steady at the proven ceiling to avoid sawtooth throttling and re-bans.
         /// </summary>
         public bool TryRecoverIfHealthy(int dynamicTarget, long? nowTickOverride = null)
         {
+            if (Volatile.Read(ref _isHostCapped) != 0)
+            {
+                return false;
+            }
+
             var ceiling = Volatile.Read(ref _rateLimitCeiling);
             var target = Math.Clamp(dynamicTarget, 1, 48);
             if (ceiling >= target)

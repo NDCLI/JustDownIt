@@ -328,6 +328,21 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
         }
     }
 
+    public void ReleaseToPending(int chunkIndex)
+    {
+        lock (_sync)
+        {
+            var segment = FindSegment(chunkIndex);
+            if (segment is null || segment.State == ChunkState.Completed)
+            {
+                return;
+            }
+
+            segment.BufferedOffset = segment.CurrentOffset;
+            segment.State = ChunkState.Pending;
+        }
+    }
+
     public void RequeueActiveAsPending()
     {
         lock (_sync)
