@@ -73,9 +73,9 @@ public sealed class PortableSettings
         "Downloads",
         "JustDownIt");
 
-    public int DefaultMaxConnections { get; set; } = 8;
+    public int DefaultMaxConnections { get; set; } = 16;
     public long GlobalSpeedLimitBps { get; set; }
-    public int BufferFlushSizeAcBytes { get; set; } = 1_048_576;
+    public int BufferFlushSizeAcBytes { get; set; } = 2_097_152;
     public int BufferFlushSizeDcBytes { get; set; } = 4_194_304;
     public int MaxRetries { get; set; } = 5;
     public int BaseRetryDelayMs { get; set; } = 400;

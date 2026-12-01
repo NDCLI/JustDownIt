@@ -15,10 +15,15 @@
     <SolidColorBrush x:Key="App.TextSecondary" Color="#FF9CA8BA" />
     <SolidColorBrush x:Key="App.TextMuted" Color="#FF6D798C" />
     <SolidColorBrush x:Key="App.AccentBrush" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="App.AccentVividBrush" Color="#FF38BDF8" />
     <SolidColorBrush x:Key="App.AccentSubtleBrush" Color="#382563EB" />
     <SolidColorBrush x:Key="App.GraphBg" Color="#FF11161F" />
-    <SolidColorBrush x:Key="App.GraphStroke" Color="#FF2563EB" />
-    <SolidColorBrush x:Key="App.GraphFill" Color="#422563EB" />
+    <SolidColorBrush x:Key="App.GraphStroke" Color="#FF38BDF8" />
+    <LinearGradientBrush x:Key="App.GraphFill" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#7538BDF8" Offset="0" />
+        <GradientStop Color="#0A38BDF8" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="App.GraphGridLine" Color="#22FFFFFF" />
     <SolidColorBrush x:Key="App.RowAltBg" Color="#301C2433" />
     <SolidColorBrush x:Key="App.SelectionBg" Color="#452563EB" />
     <SolidColorBrush x:Key="App.BadgeBg" Color="#FF232C3C" />
@@ -89,6 +94,12 @@
         </Setter>
     </Style>
 
+    <Style x:Key="DataGridCellTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
     <Style x:Key="ModernDataGridStyle" TargetType="DataGrid">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
@@ -134,17 +145,28 @@
         <Setter Property="CellStyle">
             <Setter.Value>
                 <Style TargetType="DataGridCell">
+                    <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource App.TextPrimary}" />
+                    <Setter Property="Background" Value="Transparent" />
                     <Setter Property="BorderThickness" Value="0" />
                     <Setter Property="Padding" Value="8,0" />
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="DataGridCell">
                                 <Border Background="Transparent" Padding="{TemplateBinding Padding}">
-                                    <ContentPresenter VerticalAlignment="Center" />
+                                    <ContentPresenter VerticalAlignment="Center"
+                                                      TextElement.Foreground="{DynamicResource App.TextPrimary}" />
                                 </Border>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
+                    <Style.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+                            <Setter Property="TextElement.Foreground" Value="{DynamicResource App.TextPrimary}" />
+                        </Trigger>
+                    </Style.Triggers>
                 </Style>
             </Setter.Value>
         </Setter>

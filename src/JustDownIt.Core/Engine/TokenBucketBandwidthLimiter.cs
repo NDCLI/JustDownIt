@@ -39,13 +39,18 @@ public sealed class TokenBucketBandwidthLimiter : IBandwidthLimiter
         }
     }
 
-    public async ValueTask ThrottleAsync(string downloadId, int byteCount, CancellationToken ct)
+    public ValueTask ThrottleAsync(string downloadId, int byteCount, CancellationToken ct)
     {
-        if (byteCount <= 0)
+        if (byteCount <= 0 || (_globalBucket.RateBytesPerSecond <= 0 && _downloadBuckets.IsEmpty))
         {
-            return;
+            return ValueTask.CompletedTask;
         }
 
+        return ThrottleSlowAsync(downloadId, byteCount, ct);
+    }
+
+    private async ValueTask ThrottleSlowAsync(string downloadId, int byteCount, CancellationToken ct)
+    {
         var globalDelay = _globalBucket.ConsumeAndGetDelayMs(byteCount);
         if (globalDelay > 0)
         {

@@ -150,7 +150,8 @@ public sealed class DownloadRepository : IDownloadRepository
                 SET downloaded_bytes = @DownloadedBytes,
                     status = @Status,
                     updated_at = @UpdatedAt
-                WHERE id = @DownloadId;
+                WHERE id = @DownloadId
+                  AND status NOT IN (7, 8, 9);
                 """,
                 new
                 {

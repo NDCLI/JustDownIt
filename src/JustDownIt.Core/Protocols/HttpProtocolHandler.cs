@@ -18,8 +18,10 @@ namespace JustDownIt.Core.Protocols;
 /// </summary>
 public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 {
-    private const int NetworkReadBufferSize = 65_536; // 64 KB
+    private const int NetworkReadBufferSize = 262_144; // 256 KB
+    private const int Http2StreamWindowBytes = 16 * 1024 * 1024; // 16 MB BDP receive window
     private readonly ConcurrentDictionary<string, byte> _http3DisabledHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _http2RequiredHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<HttpProtocolHandler> _logger;
     private readonly HttpClient _directClient;
 
@@ -413,28 +415,29 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
         var uri = new Uri(context.GetCurrentUrl(), UriKind.Absolute);
         var sentIfRange = false;
+        var useParallelTcpConnections = context.Item.SupportsRanges && context.EffectiveMaxConnections > 1;
 
-        using var response = await SendWithHttp3FallbackAsync(
-            client,
-            () =>
+        HttpRequestMessage BuildSegmentRequest()
+        {
+            var req = CreateRequest(
+                HttpMethod.Get,
+                uri,
+                context.GetHeaders(),
+                context.GetCookies(),
+                context.GetAuth());
+
+            if (context.Item.SupportsRanges && rangeEnd >= 0)
             {
-                var req = CreateRequest(
-                    HttpMethod.Get,
-                    uri,
-                    context.GetHeaders(),
-                    context.GetCookies(),
-                    context.GetAuth());
+                req.Headers.Range = new RangeHeaderValue(startFrom, rangeEnd);
+                sentIfRange = TryAttachIfRangeHeader(req, context.Item.ETag, context.Item.LastModified);
+            }
 
-                if (context.Item.SupportsRanges && rangeEnd >= 0)
-                {
-                    req.Headers.Range = new RangeHeaderValue(startFrom, rangeEnd);
-                    sentIfRange = TryAttachIfRangeHeader(req, context.Item.ETag, context.Item.LastModified);
-                }
+            return req;
+        }
 
-                return req;
-            },
-            HttpCompletionOption.ResponseHeadersRead,
-            ct).ConfigureAwait(false);
+        using var response = useParallelTcpConnections
+            ? await SendParallelSegmentRequestAsync(client, BuildSegmentRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)
+            : await SendWithHttp3FallbackAsync(client, BuildSegmentRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable)
         {
@@ -587,6 +590,46 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 _logger.LogDebug(flushEx, "Best-effort flush failed for worker {WorkerId}", workerId);
             }
         }
+    }
+
+    /// <summary>
+    /// Issues multi-segment range requests over independent HTTP/1.1 TCP connections so each worker
+    /// receives its own OS-tuned TCP congestion window instead of being multiplexed onto a single
+    /// HTTP/2 socket by SocketsHttpHandler. Automatically falls back to HTTP/2 (16 MB window) if a
+    /// server rejects HTTP/1.1.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendParallelSegmentRequestAsync(
+        HttpClient client,
+        Func<HttpRequestMessage> requestFactory,
+        HttpCompletionOption completionOption,
+        CancellationToken ct)
+    {
+        var req = requestFactory();
+        var hostKey = req.RequestUri?.Authority ?? string.Empty;
+
+        if (!_http2RequiredHosts.ContainsKey(hostKey))
+        {
+            req.Version = HttpVersion.Version11;
+            req.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+
+            var response = await client.SendAsync(req, completionOption, ct).ConfigureAwait(false);
+            if (response.StatusCode is not (HttpStatusCode.HttpVersionNotSupported or HttpStatusCode.UpgradeRequired))
+            {
+                return response;
+            }
+
+            response.Dispose();
+            _http2RequiredHosts.TryAdd(hostKey, 0);
+        }
+        else
+        {
+            req.Dispose();
+        }
+
+        var h2Req = requestFactory();
+        h2Req.Version = HttpVersion.Version20;
+        h2Req.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+        return await client.SendAsync(h2Req, completionOption, ct).ConfigureAwait(false);
     }
 
     private async Task<HttpResponseMessage> SendWithHttp3FallbackAsync(
@@ -974,9 +1017,10 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             AutomaticDecompression = DecompressionMethods.None,
             AllowAutoRedirect = true,
             ConnectTimeout = TimeSpan.FromSeconds(15),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             EnableMultipleHttp2Connections = true,
+            InitialHttp2StreamWindowSize = Http2StreamWindowBytes,
             KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
             KeepAlivePingDelay = TimeSpan.FromSeconds(15),
             KeepAlivePingTimeout = TimeSpan.FromSeconds(5),

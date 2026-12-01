@@ -10,17 +10,25 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
 using JustDownIt.Core;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Automation;
+using JustDownIt.Core.Engine;
 using JustDownIt.Core.Ipc;
 using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Protocols;
+using JustDownIt.Data;
+using JustDownIt.Data.Repositories;
 using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using JustDownIt.Desktop.Views;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -213,6 +221,107 @@ public sealed class P2EcosystemAndUxTests : IDisposable
         Assert.Equal("dl-exp-1", engine.LastDownloadId);
         Assert.Equal("https://cdn.example.com/fresh-token-999/big-release.iso", engine.LastRefreshedUrl);
         Assert.Equal("session=fresh_cookie_abc", engine.LastRefreshedCookies);
+    }
+
+    [Fact]
+    public async Task UiContrastAndHttpThroughputFixes_LiftDarkAccents_UseFastLimiter_AndUseParallelHttp11Sockets()
+    {
+        // 1. Dark/desaturated accents like Slate #5D5A58 are lifted to bright high-contrast colors on Dark Mode graphs.
+        var darkSlate = Color.FromRgb(0x5D, 0x5A, 0x58);
+        var liftedDark = ThemeManagerService.EnsureHighContrastAccent(darkSlate, isDark: true);
+        var liftedLum = (0.2126 * (liftedDark.R / 255.0)) + (0.7152 * (liftedDark.G / 255.0)) + (0.0722 * (liftedDark.B / 255.0));
+        Assert.True(liftedLum > 0.50, $"Expected high-contrast lifted accent luminance > 0.50, got {liftedLum:F2}");
+
+        var brightOnLight = ThemeManagerService.EnsureHighContrastAccent(Color.FromRgb(0xF8, 0xFA, 0xFC), isDark: false);
+        var lightLum = (0.2126 * (brightOnLight.R / 255.0)) + (0.7152 * (brightOnLight.G / 255.0)) + (0.0722 * (brightOnLight.B / 255.0));
+        Assert.True(lightLum < 0.65, $"Expected darkened accent on Light Mode < 0.65, got {lightLum:F2}");
+
+        // 2. Lock-free fast path in TokenBucketBandwidthLimiter completes synchronously when unlimited.
+        var limiter = new TokenBucketBandwidthLimiter();
+        var fastTask = limiter.ThrottleAsync("dl-fast", 262_144, CancellationToken.None);
+        Assert.True(fastTask.IsCompletedSuccessfully);
+
+        // 3. Multi-segment HTTP range downloads negotiate independent HTTP/1.1 connections for parallel throughput.
+        var payload = new byte[512 * 1024];
+        Random.Shared.NextBytes(payload);
+        var observedProtocols = new List<string>();
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.MapMethods("/fast.bin", ["HEAD", "GET"], async ctx =>
+        {
+            ctx.Response.Headers.AcceptRanges = "bytes";
+            if (HttpMethods.IsHead(ctx.Request.Method))
+            {
+                ctx.Response.ContentLength = payload.Length;
+                return;
+            }
+
+            lock (observedProtocols)
+            {
+                observedProtocols.Add(ctx.Request.Protocol);
+            }
+
+            var range = ctx.Request.Headers.Range.ToString();
+            if (range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = range["bytes=".Length..].Split('-', 2);
+                var start = int.Parse(parts[0], CultureInfo.InvariantCulture);
+                var end = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                var len = end - start + 1;
+                ctx.Response.StatusCode = StatusCodes.Status206PartialContent;
+                ctx.Response.Headers.ContentRange = $"bytes {start}-{end}/{payload.Length}";
+                ctx.Response.ContentLength = len;
+                await ctx.Response.Body.WriteAsync(payload.AsMemory(start, len));
+                return;
+            }
+
+            ctx.Response.ContentLength = payload.Length;
+            await ctx.Response.Body.WriteAsync(payload);
+        });
+        await app.StartAsync();
+
+        var dbPath = Path.Combine(_tempDir, "fast_http.db");
+        var factory = new SqliteConnectionFactory(dbPath);
+        await new DatabaseMigrator(factory).MigrateAsync();
+        var repo = new DownloadRepository(factory);
+
+        using var httpHandler = new HttpProtocolHandler(NullLogger<HttpProtocolHandler>.Instance);
+        await using var engine = new DownloadEngine(
+            repo,
+            [httpHandler],
+            limiter,
+            new HashVerifier(),
+            new PortableSettings { DefaultDownloadDirectory = _tempDir, DefaultMaxConnections = 8 },
+            NullLogger<DownloadEngine>.Instance);
+
+        var created = await engine.EnqueueAsync(new DownloadRequest
+        {
+            Url = $"{app.Urls.First()}/fast.bin",
+            SaveDirectory = _tempDir,
+            Filename = "fast.bin",
+            MaxConnections = 8,
+            AutoStart = true
+        });
+
+        DownloadItem? done = null;
+        for (var i = 0; i < 100; i++)
+        {
+            done = await repo.GetByIdAsync(created.Id);
+            if (done?.Status is DownloadStatus.Completed or DownloadStatus.Failed)
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.NotNull(done);
+        Assert.Equal(DownloadStatus.Completed, done.Status);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(done.FinalPath));
+        Assert.NotEmpty(observedProtocols);
+        Assert.All(observedProtocols, static p => Assert.Equal("HTTP/1.1", p));
     }
 
     private sealed class StubHttpHandler : HttpMessageHandler

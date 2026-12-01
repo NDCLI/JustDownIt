@@ -46,16 +46,16 @@
                   CanUserAddRows="False"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
-                <DataGridTextColumn Binding="{Binding SuggestedFilename}" Width="160">
+                <DataGridTextColumn Binding="{Binding SuggestedFilename}" Width="160" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Filename}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding Category}" Width="105">
+                <DataGridTextColumn Binding="{Binding Category}" Width="105" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Category}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding TargetDirectory}" Width="180">
+                <DataGridTextColumn Binding="{Binding TargetDirectory}" Width="180" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Directory}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding Url}" Width="*">
+                <DataGridTextColumn Binding="{Binding Url}" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Url}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
             </DataGrid.Columns>

@@ -368,7 +368,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTextColumn Binding="{Binding SizeDisplay}" Width="140">
+                            <DataGridTextColumn Binding="{Binding SizeDisplay}" Width="168" ElementStyle="{StaticResource DataGridCellTextStyle}">
                                 <DataGridTextColumn.Header>
                                     <TextBlock Text="{loc:Loc Col_Size}" />
                                 </DataGridTextColumn.Header>
@@ -384,32 +384,37 @@
                                             <ProgressBar Minimum="0"
                                                          Maximum="100"
                                                          Value="{Binding ProgressPercent, Mode=OneWay}"
-                                                         Height="16"
-                                                         Foreground="{DynamicResource App.AccentBrush}" />
-                                            <TextBlock Text="{Binding ProgressPercent, StringFormat='{}{0:0.0}%'}"
-                                                       FontSize="10"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource App.TextPrimary}"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
+                                                         Height="18"
+                                                         Background="{DynamicResource App.BadgeBg}"
+                                                         Foreground="{DynamicResource App.AccentVividBrush}" />
+                                            <Border Background="#70000000"
+                                                    CornerRadius="4"
+                                                    Padding="5,0"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ProgressPercent, StringFormat='{}{0:0.0}%'}"
+                                                           FontSize="10"
+                                                           FontWeight="Bold"
+                                                           Foreground="#FFFFFFFF" />
+                                            </Border>
                                         </Grid>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTextColumn Binding="{Binding SpeedDisplay}" Width="95">
+                            <DataGridTextColumn Binding="{Binding SpeedDisplay}" Width="98" ElementStyle="{StaticResource DataGridCellTextStyle}">
                                 <DataGridTextColumn.Header>
                                     <TextBlock Text="{loc:Loc Col_Speed}" />
                                 </DataGridTextColumn.Header>
                             </DataGridTextColumn>
 
-                            <DataGridTextColumn Binding="{Binding EtaDisplay}" Width="75">
+                            <DataGridTextColumn Binding="{Binding EtaDisplay}" Width="78" ElementStyle="{StaticResource DataGridCellTextStyle}">
                                 <DataGridTextColumn.Header>
                                     <TextBlock Text="{loc:Loc Col_Eta}" />
                                 </DataGridTextColumn.Header>
                             </DataGridTextColumn>
 
-                            <DataGridTextColumn Binding="{Binding ActiveConnections}" Width="62">
+                            <DataGridTextColumn Binding="{Binding ActiveConnections}" Width="62" ElementStyle="{StaticResource DataGridCellTextStyle}">
                                 <DataGridTextColumn.Header>
                                     <TextBlock Text="{loc:Loc Col_Connections}" />
                                 </DataGridTextColumn.Header>
@@ -511,19 +516,24 @@
                                         <DockPanel Margin="0,0,0,4">
                                             <TextBlock DockPanel.Dock="Right"
                                                        Text="{Binding AggregateSpeedDisplay}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource App.AccentBrush}" />
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Foreground="{DynamicResource App.AccentVividBrush}" />
                                             <TextBlock Text="{loc:Loc Inspector_SpeedTitle}"
                                                        FontSize="11"
-                                                       Foreground="{DynamicResource App.TextSecondary}" />
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource App.TextPrimary}" />
                                         </DockPanel>
                                         <Canvas Width="320" Height="72" ClipToBounds="True">
+                                            <Line X1="0" Y1="18" X2="320" Y2="18" Stroke="{DynamicResource App.GraphGridLine}" StrokeThickness="1" />
+                                            <Line X1="0" Y1="36" X2="320" Y2="36" Stroke="{DynamicResource App.GraphGridLine}" StrokeThickness="1" />
+                                            <Line X1="0" Y1="54" X2="320" Y2="54" Stroke="{DynamicResource App.GraphGridLine}" StrokeThickness="1" />
                                             <Polygon Points="{Binding SpeedGraphAreaPoints}"
                                                      Fill="{DynamicResource App.GraphFill}" />
                                             <Polyline Points="{Binding SpeedGraphPoints}"
                                                       Stroke="{DynamicResource App.GraphStroke}"
-                                                      StrokeThickness="2" />
+                                                      StrokeThickness="2.2"
+                                                      StrokeLineJoin="Round" />
                                         </Canvas>
                                     </StackPanel>
                                 </Border>
@@ -554,6 +564,7 @@
                                                                          Maximum="1"
                                                                          Value="{Binding ProgressRatio, Mode=OneWay}"
                                                                          Height="8"
+                                                                         Background="{DynamicResource App.GraphBg}"
                                                                          Foreground="{Binding State, Converter={StaticResource ChunkStateToBrushConverter}}" />
                                                         </Border>
                                                     </DataTemplate>
@@ -597,7 +608,7 @@
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Flash24"
                                        FontSize="13"
-                                       Foreground="{DynamicResource App.AccentBrush}"
+                                       Foreground="{DynamicResource App.AccentVividBrush}"
                                        Margin="0,0,5,0" />
                         <TextBlock Text="{Binding PowerProfileBadge}"
                                    FontSize="{DynamicResource App.FontSize.Xs}"

@@ -696,7 +696,8 @@ public sealed class DownloadEngine : IDownloadEngine
                     lastCheckpoint = Stopwatch.GetTimestamp();
                     foreach (var session in _activeSessions.Values)
                     {
-                        if (!_activeSessions.ContainsKey(session.Item.Id))
+                        var status = session.Item.Status;
+                        if (status != DownloadStatus.Downloading || !_activeSessions.ContainsKey(session.Item.Id))
                         {
                             continue;
                         }
@@ -704,8 +705,11 @@ public sealed class DownloadEngine : IDownloadEngine
                         var chunks = session.Coordinator.GetSnapshot();
                         var downloaded = session.Coordinator.GetDownloadedBytes();
                         await _repository.SaveChunksAsync(session.Item.Id, chunks, ct).ConfigureAwait(false);
-                        await _repository.UpdateProgressAsync(session.Item.Id, downloaded, session.Item.Status, ct)
-                            .ConfigureAwait(false);
+                        if (session.Item.Status == DownloadStatus.Downloading && _activeSessions.ContainsKey(session.Item.Id))
+                        {
+                            await _repository.UpdateProgressAsync(session.Item.Id, downloaded, DownloadStatus.Downloading, ct)
+                                .ConfigureAwait(false);
+                        }
                     }
                 }
             }

@@ -63,11 +63,11 @@
                   SelectionMode="Single"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="75" />
-                <DataGridTextColumn Binding="{Binding DisplayLabel}" Width="*">
+                <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="75" ElementStyle="{StaticResource DataGridCellTextStyle}" />
+                <DataGridTextColumn Binding="{Binding DisplayLabel}" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColFormat}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding Extension}" Width="70">
+                <DataGridTextColumn Binding="{Binding Extension}" Width="70" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColExt}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
             </DataGrid.Columns>

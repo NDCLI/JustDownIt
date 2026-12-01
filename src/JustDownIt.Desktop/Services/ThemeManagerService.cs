@@ -346,11 +346,20 @@ public sealed class ThemeManagerService : IDisposable
             SetBrush(resources, "App.WidgetBorder", palette.CardBorder);
         }
 
+        var vividAccent = EnsureHighContrastAccent(palette.Accent, isDark);
         SetBrush(resources, "App.AccentBrush", palette.Accent);
-        SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, palette.Accent.R, palette.Accent.G, palette.Accent.B));
-        SetBrush(resources, "App.GraphStroke", palette.Accent);
-        SetBrush(resources, "App.GraphFill", Color.FromArgb(isDark ? (byte)0x42 : (byte)0x2E, palette.Accent.R, palette.Accent.G, palette.Accent.B));
-        SetBrush(resources, "App.SelectionBg", Color.FromArgb(isDark ? (byte)0x45 : (byte)0x2A, palette.Accent.R, palette.Accent.G, palette.Accent.B));
+        SetBrush(resources, "App.AccentVividBrush", vividAccent);
+        SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, vividAccent.R, vividAccent.G, vividAccent.B));
+        SetBrush(resources, "App.GraphStroke", vividAccent);
+        var graphFill = new LinearGradientBrush(
+            Color.FromArgb(isDark ? (byte)0x78 : (byte)0x4D, vividAccent.R, vividAccent.G, vividAccent.B),
+            Color.FromArgb(isDark ? (byte)0x0A : (byte)0x06, vividAccent.R, vividAccent.G, vividAccent.B),
+            new Point(0, 0),
+            new Point(0, 1));
+        graphFill.Freeze();
+        resources["App.GraphFill"] = graphFill;
+        SetBrush(resources, "App.GraphGridLine", isDark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        SetBrush(resources, "App.SelectionBg", Color.FromArgb(isDark ? (byte)0x45 : (byte)0x2A, vividAccent.R, vividAccent.G, vividAccent.B));
 
         var baseSize = settings.BaseFontSize;
         resources["App.FontSize.Xs"] = Math.Round(Math.Max(10.0, baseSize - 2.5), 1);
@@ -370,6 +379,45 @@ public sealed class ThemeManagerService : IDisposable
             : string.Equals(settings.UiDensity, "Spacious", StringComparison.OrdinalIgnoreCase)
                 ? new Thickness(0, 0, 0, 16)
                 : new Thickness(0, 0, 0, 12);
+    }
+
+    internal static Color EnsureHighContrastAccent(Color accent, bool isDark)
+    {
+        var r = accent.R / 255.0;
+        var g = accent.G / 255.0;
+        var b = accent.B / 255.0;
+        var luminance = (0.2126 * r) + (0.7152 * g) + (0.0722 * b);
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        var saturation = max > 0 ? (max - min) / max : 0.0;
+
+        if (isDark)
+        {
+            // Dark or desaturated accents (e.g. Slate #5D5A58 or dark system accents) disappear on dark #11161F graphs.
+            if (saturation < 0.20 && luminance < 0.55)
+            {
+                return Color.FromRgb(0x38, 0xBD, 0xF8);
+            }
+
+            if (luminance < 0.30)
+            {
+                return AppearancePaletteBuilder.Mix(accent, Color.FromRgb(0x93, 0xC5, 0xFD), 0.52);
+            }
+
+            return Color.FromRgb(accent.R, accent.G, accent.B);
+        }
+
+        if (saturation < 0.20 && luminance > 0.55)
+        {
+            return Color.FromRgb(0x25, 0x63, 0xEB);
+        }
+
+        if (luminance > 0.62)
+        {
+            return AppearancePaletteBuilder.Mix(accent, Color.FromRgb(0x1D, 0x4E, 0xD8), 0.65);
+        }
+
+        return Color.FromRgb(accent.R, accent.G, accent.B);
     }
 
     private static string NormalizeHex(string? hex)

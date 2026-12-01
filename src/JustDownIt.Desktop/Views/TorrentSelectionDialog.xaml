@@ -86,10 +86,10 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Binding="{Binding RelativePath}" IsReadOnly="True" Width="*">
+                <DataGridTextColumn Binding="{Binding RelativePath}" IsReadOnly="True" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Torrent_ColFile}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding SizeDisplay}" IsReadOnly="True" Width="110">
+                <DataGridTextColumn Binding="{Binding SizeDisplay}" IsReadOnly="True" Width="110" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Size}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
             </DataGrid.Columns>
