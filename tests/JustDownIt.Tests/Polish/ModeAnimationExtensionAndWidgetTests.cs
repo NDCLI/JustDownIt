@@ -256,6 +256,16 @@ public sealed class ModeAnimationExtensionAndWidgetTests : IDisposable
         Assert.Contains("JustDownIt.NativeHost", script, StringComparison.Ordinal);
         Assert.Contains("torrent-cache", script, StringComparison.Ordinal);
         Assert.Contains("Copy-WithRetry", script, StringComparison.Ordinal);
+
+        // 4. AppPaths writability probe + updater prefers Inno Setup installer when install dir is read-only (e.g. Program Files)
+        Assert.True(JustDownIt.Core.AppPaths.IsDirectoryWritable(_tempDir));
+        Assert.False(JustDownIt.Core.AppPaths.IsDirectoryWritable(Path.Combine(_tempDir, "non_existent_dir")));
+        Assert.True(
+            JustDownIt.Core.Updates.GitHubAppUpdater.ScoreReleaseAsset("JustDownIt-0.0.2-win-x64-setup.exe", preferInstaller: true) >
+            JustDownIt.Core.Updates.GitHubAppUpdater.ScoreReleaseAsset("JustDownIt-0.0.2-win-x64-portable.zip", preferInstaller: true));
+        Assert.True(
+            JustDownIt.Core.Updates.GitHubAppUpdater.ScoreReleaseAsset("JustDownIt-0.0.2-win-x64-portable.zip", preferInstaller: false) >
+            JustDownIt.Core.Updates.GitHubAppUpdater.ScoreReleaseAsset("JustDownIt-0.0.2-win-x64-setup.exe", preferInstaller: false));
     }
 
     private sealed class TrackingNativeInstaller : INativeMessagingInstaller

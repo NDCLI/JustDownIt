@@ -117,7 +117,8 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
 
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        return ParseLatestReleaseJson(json, CurrentVersion);
+        var preferInstaller = !AppPaths.IsDirectoryWritable(_installDirectory);
+        return ParseLatestReleaseJson(json, CurrentVersion, preferInstaller);
     }
 
     public async Task<AppUpdateInstallResult> DownloadAndInstallAsync(
@@ -305,7 +306,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
         }
     }
 
-    public static AppUpdateInfo ParseLatestReleaseJson(string json, string currentVersion)
+    public static AppUpdateInfo ParseLatestReleaseJson(string json, string currentVersion, bool preferInstaller = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
         var normalizedCurrent = NormalizeVersionString(currentVersion);
@@ -343,7 +344,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
                     continue;
                 }
 
-                var score = ScoreReleaseAsset(name);
+                var score = ScoreReleaseAsset(name, preferInstaller);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -434,7 +435,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
         return trimmed;
     }
 
-    internal static int ScoreReleaseAsset(string assetName)
+    internal static int ScoreReleaseAsset(string assetName, bool preferInstaller = false)
     {
         var lower = assetName.ToLowerInvariant();
         if (lower.EndsWith(".sha256", StringComparison.Ordinal) ||
@@ -449,20 +450,21 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
         var score = -1;
         if (lower.EndsWith(".zip", StringComparison.Ordinal))
         {
-            score = 60;
+            score = preferInstaller ? 45 : 60;
             if (lower.Contains("portable", StringComparison.Ordinal)) score += 20;
             if (lower.Contains("win-x64", StringComparison.Ordinal) || lower.Contains("win64", StringComparison.Ordinal)) score += 15;
             if (lower.Contains("justdownit", StringComparison.Ordinal)) score += 10;
         }
         else if (lower.EndsWith(".exe", StringComparison.Ordinal))
         {
-            score = 50;
+            score = preferInstaller ? 85 : 50;
             if (lower.Contains("setup", StringComparison.Ordinal) || lower.Contains("installer", StringComparison.Ordinal)) score += 15;
+            if (lower.Contains("win-x64", StringComparison.Ordinal) || lower.Contains("win64", StringComparison.Ordinal)) score += 10;
             if (lower.Contains("justdownit", StringComparison.Ordinal)) score += 10;
         }
         else if (lower.EndsWith(".msi", StringComparison.Ordinal))
         {
-            score = 45;
+            score = preferInstaller ? 75 : 45;
         }
 
         return score;

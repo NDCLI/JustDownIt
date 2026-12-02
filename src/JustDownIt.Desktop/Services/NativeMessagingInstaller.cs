@@ -256,9 +256,10 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
 
     public string EnsureExtensionDirectorySynchronized()
     {
-        var baseDir = AppContext.BaseDirectory;
-        var stagedDir = Path.Combine(baseDir, "extension");
-        var sourceDir = ResolveSourceExtensionDirectory(baseDir);
+        var installDir = AppContext.BaseDirectory;
+        var writableDataDir = JustDownIt.Core.AppPaths.GetBaseDirectory();
+        var stagedDir = Path.Combine(writableDataDir, "extension");
+        var sourceDir = ResolveSourceExtensionDirectory(installDir);
 
         if (!string.IsNullOrWhiteSpace(sourceDir) &&
             !string.Equals(Path.GetFullPath(sourceDir).TrimEnd('\\'), Path.GetFullPath(stagedDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
@@ -409,10 +410,12 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
             return [];
         }
 
-        var baseDir = AppContext.BaseDirectory;
-        var hostExePath = ResolveNativeHostExePath(baseDir);
-        var chromiumManifestPath = Path.Combine(baseDir, $"{HostName}.chromium.json");
-        var firefoxManifestPath = Path.Combine(baseDir, $"{HostName}.firefox.json");
+        var installDir = AppContext.BaseDirectory;
+        var writableDataDir = JustDownIt.Core.AppPaths.GetBaseDirectory();
+        Directory.CreateDirectory(writableDataDir);
+        var hostExePath = ResolveNativeHostExePath(installDir);
+        var chromiumManifestPath = Path.Combine(writableDataDir, $"{HostName}.chromium.json");
+        var firefoxManifestPath = Path.Combine(writableDataDir, $"{HostName}.firefox.json");
 
         File.WriteAllText(chromiumManifestPath, BuildChromiumManifestJson(hostExePath, chromeExtensionIds));
         File.WriteAllText(firefoxManifestPath, BuildFirefoxManifestJson(hostExePath, firefoxAddonId));

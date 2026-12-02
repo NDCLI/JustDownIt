@@ -34,6 +34,21 @@ public partial class App : Application, IDisposable
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error(args.Exception, "Unhandled UI dispatcher exception caught.");
+            if (MainWindow is null)
+            {
+                // Startup failed before MainWindow was created: never stay alive as a headless ghost process.
+                MessageBox.Show(
+                    $"JustDownIt failed to start:\n\n{args.Exception.Message}",
+                    "JustDownIt Startup Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                args.Handled = true;
+                _singleInstanceGuard?.Dispose();
+                _singleInstanceGuard = null;
+                Shutdown(1);
+                return;
+            }
+
             args.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, args) =>
@@ -41,6 +56,27 @@ public partial class App : Application, IDisposable
             Log.Error(args.Exception, "Unobserved background task exception caught.");
             args.SetObserved();
         };
+
+        try
+        {
+            await InitializeApplicationAsync(e);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Fatal startup error in JustDownIt.");
+            MessageBox.Show(
+                $"JustDownIt failed to start:\n\n{ex.Message}",
+                "JustDownIt Startup Error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            _singleInstanceGuard?.Dispose();
+            _singleInstanceGuard = null;
+            Shutdown(1);
+        }
+    }
+
+    private async Task InitializeApplicationAsync(StartupEventArgs e)
+    {
 
         _singleInstanceGuard = new SingleInstanceGuard();
         if (!_singleInstanceGuard.IsPrimaryInstance)
