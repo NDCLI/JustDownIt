@@ -39,8 +39,15 @@
                 Background="{DynamicResource App.ToolbarBg}"
                 BorderBrush="{DynamicResource App.DividerBrush}"
                 BorderThickness="0,0,0,1">
-            <DockPanel LastChildFill="False">
-                <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Primary Add & Playback Actions -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <ui:Button Appearance="Primary"
                                Command="{Binding AddUrlCommand}"
                                Margin="0,0,8,0">
@@ -78,15 +85,27 @@
                     </Button>
 
                     <Button Style="{StaticResource ActionRedButtonStyle}"
-                            Command="{Binding StopAllCommand}"
-                            Margin="0,0,4,0">
+                            Command="{Binding StopAllCommand}">
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Stop24" FontSize="14" Foreground="White" Margin="0,0,5,0" />
                             <TextBlock Text="{loc:Loc Nav_StopAll}" Foreground="White" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                </StackPanel>
 
-                    <Border Style="{StaticResource ToolbarDividerStyle}" />
+                <!-- Center: Expanding Search Bar reaching up to the right utility cluster -->
+                <ui:TextBox Grid.Column="1"
+                            Margin="14,0,10,0"
+                            MinWidth="160"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center"
+                            Icon="Search24"
+                            PlaceholderText="{loc:Loc Main_SearchPlaceholder}"
+                            Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+
+                <!-- Far Right: Queue - Rules - Settings -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Style="{StaticResource ToolbarDividerStyle}" Margin="0,2,10,2" />
 
                     <ui:Button Command="{Binding OpenQueueManagerCommand}" Margin="0,0,6,0">
                         <StackPanel Orientation="Horizontal">
@@ -108,15 +127,8 @@
                             <TextBlock Text="{loc:Loc Nav_Settings}" VerticalAlignment="Center" />
                         </StackPanel>
                     </ui:Button>
-                </WrapPanel>
-
-                <ui:TextBox DockPanel.Dock="Right"
-                            Width="250"
-                            VerticalAlignment="Center"
-                            Icon="Search24"
-                            PlaceholderText="{loc:Loc Main_SearchPlaceholder}"
-                            Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
-            </DockPanel>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!-- Main Workspace -->
