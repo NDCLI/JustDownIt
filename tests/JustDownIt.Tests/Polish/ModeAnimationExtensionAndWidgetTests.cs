@@ -217,6 +217,47 @@ public sealed class ModeAnimationExtensionAndWidgetTests : IDisposable
         Assert.True(inputProcessed);
     }
 
+    [Fact]
+    public void Release002AuditFixes_MediaRouting_CookieJar_AndUpdaterScript_WorkAsExpected()
+    {
+        // 1. Media platform & HLS/DASH URL detection routes to yt-dlp instead of HTTP direct download
+        Assert.True(NamedPipeIpcServer.IsMediaPlatformOrStreamUrl(new Uri("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "youtube", "video/mp4"));
+        Assert.True(NamedPipeIpcServer.IsMediaPlatformOrStreamUrl(new Uri("https://cdn.example.com/live/master.m3u8"), null, "application/vnd.apple.mpegurl"));
+        Assert.True(NamedPipeIpcServer.IsMediaPlatformOrStreamUrl(new Uri("https://www.tiktok.com/@user/video/12345"), null, null));
+        Assert.False(NamedPipeIpcServer.IsMediaPlatformOrStreamUrl(new Uri("https://download.example.com/archive.zip"), null, "application/zip"));
+
+        // 2. Netscape cookie jar writer for yt-dlp --cookies
+        var cookiePath = JustDownIt.Core.Media.YtDlpMediaEngine.WriteTemporaryNetscapeCookieFile(
+            "https://www.youtube.com/watch?v=abc",
+            "SID=test123; HSID=xyz789");
+        Assert.False(string.IsNullOrWhiteSpace(cookiePath));
+        try
+        {
+            var content = File.ReadAllText(cookiePath!);
+            Assert.Contains("# Netscape HTTP Cookie File", content, StringComparison.Ordinal);
+            Assert.Contains(".www.youtube.com\tTRUE\t/\tTRUE\t0\tSID\ttest123", content, StringComparison.Ordinal);
+            Assert.Contains("HSID\txyz789", content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (File.Exists(cookiePath))
+            {
+                File.Delete(cookiePath);
+            }
+        }
+
+        // 3. Portable swap updater script stops NativeHost, preserves torrent-cache, and retries locked files
+        var script = JustDownIt.Core.Updates.GitHubAppUpdater.BuildPortableSwapScript(
+            currentPid: 12345,
+            sourceDir: @"C:\Temp\src",
+            targetDir: @"C:\Apps\JustDownIt",
+            relaunchExePath: @"C:\Apps\JustDownIt\JustDownIt.exe",
+            cleanupRoot: @"C:\Temp");
+        Assert.Contains("JustDownIt.NativeHost", script, StringComparison.Ordinal);
+        Assert.Contains("torrent-cache", script, StringComparison.Ordinal);
+        Assert.Contains("Copy-WithRetry", script, StringComparison.Ordinal);
+    }
+
     private sealed class TrackingNativeInstaller : INativeMessagingInstaller
     {
         public int DetectCallCount;

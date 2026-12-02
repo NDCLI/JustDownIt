@@ -478,7 +478,7 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
         static string PsEscape(string value) => value.Replace("'", "''", StringComparison.Ordinal);
 
         return $$"""
-            $ErrorActionPreference = 'SilentlyContinue'
+            $ErrorActionPreference = 'Stop'
             $targetPid = {{currentPid}}
             $sourceDir = '{{PsEscape(sourceDir)}}'
             $targetDir = '{{PsEscape(targetDir.TrimEnd('\\'))}}'
@@ -490,18 +490,34 @@ public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
                 Start-Sleep -Milliseconds 500
             }
 
-            $preserveNames = @('config.json', 'justdownit.db', 'justdownit.db-wal', 'justdownit.db-shm', 'logs', 'portable', 'tools')
+            # Stop any lingering JustDownIt.NativeHost processes so native host binaries can be replaced cleanly.
+            Get-Process -Name 'JustDownIt.NativeHost' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 250
+
+            $preserveNames = @('config.json', 'justdownit.db', 'justdownit.db-wal', 'justdownit.db-shm', 'logs', 'portable', 'tools', 'torrent-cache')
+
+            function Copy-WithRetry([string]$src, [string]$dst, [bool]$isDir) {
+                for ($attempt = 1; $attempt -le 10; $attempt++) {
+                    try {
+                        if ($isDir) {
+                            Copy-Item -Path $src -Destination $dst -Recurse -Force -ErrorAction Stop
+                        } else {
+                            Copy-Item -Path $src -Destination $dst -Force -ErrorAction Stop
+                        }
+                        return
+                    } catch {
+                        if ($attempt -eq 10) { return }
+                        Start-Sleep -Milliseconds (200 * $attempt)
+                    }
+                }
+            }
 
             Get-ChildItem -Path $sourceDir -Force | ForEach-Object {
                 if ($preserveNames -contains $_.Name.ToLowerInvariant()) {
                     return
                 }
                 $dest = Join-Path $targetDir $_.Name
-                if ($_.PSIsContainer) {
-                    Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
-                } else {
-                    Copy-Item -Path $_.FullName -Destination $dest -Force
-                }
+                Copy-WithRetry -src $_.FullName -dst $dest -isDir $_.PSIsContainer
             }
 
             if (Test-Path -LiteralPath $relaunchExe) {

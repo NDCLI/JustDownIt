@@ -82,7 +82,7 @@ public sealed class PostProcessor : IPostProcessor
             var destDir = Path.GetFullPath(options.AutoMoveDirectory);
             Directory.CreateDirectory(destDir);
             var destPath = GetUniquePath(Path.Combine(destDir, Path.GetFileName(currentPath)));
-            File.Move(currentPath, destPath);
+            await MoveFileAsync(currentPath, destPath, ct).ConfigureAwait(false);
             currentPath = destPath;
         }
 
@@ -109,6 +109,50 @@ public sealed class PostProcessor : IPostProcessor
             DiagnosticMessage: null);
     }
 
+    private static async Task MoveFileAsync(string sourcePath, string destPath, CancellationToken ct)
+    {
+        var sourceRoot = Path.GetPathRoot(Path.GetFullPath(sourcePath));
+        var destRoot = Path.GetPathRoot(Path.GetFullPath(destPath));
+        if (string.Equals(sourceRoot, destRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Move(sourcePath, destPath);
+            return;
+        }
+
+        // Cross-volume move: stream copy asynchronously with CancellationToken, then remove source.
+        var tempDest = destPath + ".jdi.moving";
+        try
+        {
+            await using (var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 262_144, useAsync: true))
+            await using (var dst = new FileStream(tempDest, FileMode.Create, FileAccess.Write, FileShare.None, 262_144, useAsync: true))
+            {
+                await src.CopyToAsync(dst, 262_144, ct).ConfigureAwait(false);
+                await dst.FlushAsync(ct).ConfigureAwait(false);
+            }
+
+            File.Move(tempDest, destPath, overwrite: true);
+            File.Delete(sourcePath);
+        }
+        catch
+        {
+            if (File.Exists(tempDest))
+            {
+                try
+                {
+                    File.Delete(tempDest);
+                }
+                catch (IOException)
+                {
+                    // Best-effort temp cleanup.
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private const long MaxSafeExtractBytes = 50L * 1024 * 1024 * 1024; // 50 GB zip-bomb ceiling
+
     private static async Task ExtractSafelyAsync(string archivePath, string destinationDir, CancellationToken ct)
     {
         var fullDestDir = Path.GetFullPath(destinationDir);
@@ -118,6 +162,7 @@ public sealed class PostProcessor : IPostProcessor
 
         using var archive = ArchiveFactory.Open(archivePath);
 
+        long totalUncompressedBytes = 0;
         foreach (var entry in archive.Entries)
         {
             if (entry.IsDirectory || string.IsNullOrWhiteSpace(entry.Key))
@@ -129,6 +174,33 @@ public sealed class PostProcessor : IPostProcessor
             if (!targetPath.StartsWith(fullDestPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException($"Archive entry '{entry.Key}' escapes destination directory.");
+            }
+
+            if (entry.Size > 0)
+            {
+                totalUncompressedBytes += entry.Size;
+                if (totalUncompressedBytes > MaxSafeExtractBytes)
+                {
+                    throw new InvalidOperationException("Archive uncompressed size exceeds safety ceiling (possible zip bomb).");
+                }
+            }
+        }
+
+        // Verify available disk space before extraction (keep 100 MB safety headroom)
+        var root = Path.GetPathRoot(fullDestDir);
+        if (!string.IsNullOrWhiteSpace(root) && totalUncompressedBytes > 0)
+        {
+            try
+            {
+                var drive = new DriveInfo(root);
+                if (drive.IsReady && drive.AvailableFreeSpace < totalUncompressedBytes + (100L * 1024 * 1024))
+                {
+                    throw new IOException($"Insufficient free disk space to extract archive ({totalUncompressedBytes / (1024 * 1024)} MB required).");
+                }
+            }
+            catch (ArgumentException)
+            {
+                // Ignore UNC paths where DriveInfo is not applicable.
             }
         }
 

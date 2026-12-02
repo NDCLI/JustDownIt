@@ -3,6 +3,7 @@ bin/
 obj/
 out/
 dist/
+artifacts/
 TestResults/
 *.user
 *.suo
@@ -18,6 +19,7 @@ TestResults/
 justdownit.db*
 config.json
 logs/
+torrent-cache/
 *.jdi.part
 yt-dlp.exe
 ffmpeg.exe

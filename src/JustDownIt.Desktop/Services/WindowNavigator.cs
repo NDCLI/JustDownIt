@@ -72,6 +72,22 @@ public sealed class WindowNavigator : IWindowNavigator
         dialog.ShowDialog();
     }
 
+    public void ShowMediaDownloadDialog(BrowserMediaDownloadRequestedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        var vm = _services.GetRequiredService<MediaDownloadViewModel>();
+        vm.InitializeFromBrowser(args);
+
+        var dialog = new MediaDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner(),
+            Topmost = GetVisibleOwner() is null
+        };
+        dialog.Loaded += (_, _) => _ = vm.ProbeCommand.ExecuteAsync(null);
+        dialog.Show();
+        dialog.Activate();
+    }
+
     public void ShowTorrentSelectionDialog(string? prefilledSource = null)
     {
         var vm = _services.GetRequiredService<TorrentSelectionViewModel>();

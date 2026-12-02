@@ -298,6 +298,8 @@ document.addEventListener("DOMContentLoaded", () => {
           {
             action: "DOWNLOAD_STREAM",
             url: s.url,
+            title: s.title || "",
+            streamType: s.type || "",
             filename: s.filename || (s.title ? `${s.title}.mp4` : ""),
             referer: s.pageUrl || "",
             mimeType: s.mime || "",

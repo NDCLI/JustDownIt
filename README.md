@@ -8,16 +8,16 @@
   </p>
   <p>
     <a href="https://github.com/longtygu/JustDownIt/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v0.0.1-2563EB?style=for-the-badge" alt="Release v0.0.1" />
+      <img src="https://img.shields.io/badge/Release-v0.0.2-2563EB?style=for-the-badge" alt="Release v0.0.2" />
     </a>
     <img src="https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge" alt=".NET 8.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D4?style=for-the-badge" alt="Windows 10/11" />
-    <img src="https://img.shields.io/badge/Mode-Portable--First-0D9488?style=for-the-badge" alt="Portable-First" />
+    <img src="https://img.shields.io/badge/Package-Installer%20%7C%20Portable-0D9488?style=for-the-badge" alt="Installer or Portable" />
   </p>
   <p>
     <a href="#-tiếng-việt">🇻🇳 Tiếng Việt</a> •
     <a href="#-english">🇬🇧 English</a> •
-    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.0.1</a>
+    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.0.2</a>
   </p>
 </div>
 
@@ -60,10 +60,11 @@
 
 ### Cài đặt & Sử dụng nhanh
 
-1. Tải bản portable mới nhất tại [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) (`JustDownIt-0.0.1-win-x64-portable.zip`).
-2. Giải nén vào thư mục bất kỳ (không cần quyền Admin, không cần cài thêm `.NET Runtime`).
-3. Chạy **`JustDownIt.exe`**.
-4. *(Tùy chọn)* Cài tiện ích bắt link trình duyệt: Mở `chrome://extensions` hoặc `edge://extensions` → bật **Developer mode** → **Load unpacked** → chọn thư mục `extension/` → sao chép Extension ID dán vào **Cài đặt → Trình duyệt & Web UI → Cài đặt**.
+Chọn 1 trong 2 bản tại [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) (cả 2 đều tích hợp sẵn runtime, không cần cài thêm `.NET`):
+
+- **Bản cài đặt nhẹ (Khuyên dùng):** Tải `JustDownIt-0.0.2-win-x64-setup.exe` (~63 MB, nén LZMA2 Ultra bằng Inno Setup) → chạy cài đặt nhanh, tự tạo shortcut Desktop/Start Menu, không bắt buộc quyền Admin.
+- **Bản Portable:** Tải `JustDownIt-0.0.2-win-x64-portable.zip` (~87 MB) → giải nén vào bất kỳ đâu → chạy **`JustDownIt.exe`**.
+- **Tích hợp Tiện ích trình duyệt (1 chạm):** Mở **Cài đặt → Trình duyệt & Web UI → Tự dò & Cài đặt tự động** — app tự dò Chrome/Edge/Brave/Cốc Cốc/Vivaldi/Opera/Firefox, tự đăng ký NativeHost bằng ID cố định và tự đồng bộ bản cập nhật Extension theo app.
 
 ---
 
@@ -95,9 +96,11 @@
 
 ### Quick Start
 
-1. Download the latest self-contained portable build from [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) (`JustDownIt-0.0.1-win-x64-portable.zip`).
-2. Extract anywhere (no installer, no admin rights, no external `.NET` runtime required).
-3. Launch **`JustDownIt.exe`**.
+Choose either package from [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) (both are self-contained — no external `.NET` runtime required):
+
+- **Lightweight Installer (Recommended):** Download `JustDownIt-0.0.2-win-x64-setup.exe` (~63 MB, LZMA2 Ultra via Inno Setup) for one-click install with Desktop/Start Menu shortcuts and per-user install support.
+- **Portable ZIP:** Download `JustDownIt-0.0.2-win-x64-portable.zip` (~87 MB), extract anywhere, and launch **`JustDownIt.exe`**.
+- **One-Click Browser Extension:** Open **Settings → Browser & Web UI → Auto-Detect & Install** to automatically detect installed browsers, register NativeHost with a deterministic Extension ID, and keep extension files synced across updates.
 
 ### Portable Directory Layout
 

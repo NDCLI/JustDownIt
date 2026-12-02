@@ -19,7 +19,7 @@ public partial class BrowserDownloadPopupWindow : AppFluentWindow
 
     private void OnCloseRequested(object? sender, bool confirmed)
     {
-        Dispatcher.Invoke(() =>
+        void ApplyClose()
         {
             if (DataContext is BrowserDownloadPopupViewModel vm)
             {
@@ -27,7 +27,16 @@ public partial class BrowserDownloadPopupWindow : AppFluentWindow
             }
 
             Close();
-        });
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ApplyClose();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(ApplyClose);
+        }
     }
 
     private void OnBrowseFolderClicked(object sender, RoutedEventArgs e)

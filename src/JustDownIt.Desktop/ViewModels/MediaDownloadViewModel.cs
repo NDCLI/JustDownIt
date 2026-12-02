@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
+using JustDownIt.Desktop.Services;
 
 namespace JustDownIt.Desktop.ViewModels;
 
@@ -10,6 +11,9 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
 {
     private readonly IMediaEngine _mediaEngine;
     private readonly PortableSettings _settings;
+    private string? _browserCookies;
+    private string? _browserReferer;
+    private string? _browserUserAgent;
 
     [ObservableProperty]
     private string _url = string.Empty;
@@ -49,6 +53,20 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
     public IReadOnlyList<string> AudioExtractOptions { get; } = ["None", "mp3", "flac", "m4a"];
 
     public event EventHandler<bool>? CloseRequested;
+
+    public void InitializeFromBrowser(BrowserMediaDownloadRequestedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        Url = args.Url;
+        if (!string.IsNullOrWhiteSpace(args.Title))
+        {
+            MediaTitle = args.Title;
+        }
+
+        _browserCookies = args.Cookies;
+        _browserReferer = args.Referer;
+        _browserUserAgent = args.UserAgent;
+    }
 
     [RelayCommand]
     private async Task ProbeAsync()
@@ -107,7 +125,10 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
                 FormatId: SelectedFormat?.FormatId,
                 AudioExtractFormat: audioFmt,
                 EmbedSubtitles: EmbedSubtitles,
-                SubtitleLanguages: SubtitleLanguages));
+                SubtitleLanguages: SubtitleLanguages,
+                Cookies: _browserCookies,
+                Referer: _browserReferer,
+                UserAgent: _browserUserAgent));
 
             CloseRequested?.Invoke(this, true);
         }

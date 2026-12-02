@@ -191,7 +191,7 @@ public sealed partial class ClipboardMonitorService : IClipboardMonitorService
         }
         else if (!source.Dispatcher.HasShutdownStarted)
         {
-            source.Dispatcher.Invoke(Destroy);
+            _ = source.Dispatcher.BeginInvoke(Destroy);
         }
     }
 

@@ -900,6 +900,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           type: "add_download",
           requestId: crypto.randomUUID(),
           url: msg.url,
+          pageTitle: msg.title || "",
+          streamType: msg.streamType || "",
           filename: msg.filename || (cached && cached.filename) || "",
           cookies,
           userAgent: navigator.userAgent,

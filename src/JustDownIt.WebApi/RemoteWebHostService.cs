@@ -27,6 +27,7 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
 
     private WebApplication? _app;
     private IHubContext<DownloadsHub>? _hubContext;
+    private long _lastSnapshotBroadcastTick;
     private int _disposed;
 
     public RemoteWebHostService(
@@ -61,9 +62,15 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
                 await StopCoreAsync().ConfigureAwait(false);
             }
 
-            var ip = string.IsNullOrWhiteSpace(bindAddress) || string.Equals(bindAddress, "0.0.0.0", StringComparison.Ordinal)
-                ? IPAddress.Any
-                : IPAddress.Parse(bindAddress);
+            IPAddress ip;
+            if (string.IsNullOrWhiteSpace(bindAddress) || string.Equals(bindAddress, "0.0.0.0", StringComparison.Ordinal))
+            {
+                ip = IPAddress.Any;
+            }
+            else if (!IPAddress.TryParse(bindAddress.Trim(), out ip!))
+            {
+                ip = IPAddress.Loopback;
+            }
 
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
@@ -233,7 +240,34 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
             return;
         }
 
-        _ = hub.Clients.All.SendAsync("SnapshotUpdated", snapshot);
+        var now = Environment.TickCount64;
+        var prev = Interlocked.Read(ref _lastSnapshotBroadcastTick);
+        if (now - prev < 500 || Interlocked.CompareExchange(ref _lastSnapshotBroadcastTick, now, prev) != prev)
+        {
+            return;
+        }
+
+        _ = BroadcastSnapshotSafeAsync(hub, snapshot);
+    }
+
+    private static async Task BroadcastSnapshotSafeAsync(IHubContext<DownloadsHub> hub, EngineSnapshot snapshot)
+    {
+        try
+        {
+            await hub.Clients.All.SendAsync("SnapshotUpdated", snapshot).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Host stopped while broadcast was in flight.
+        }
+        catch (OperationCanceledException)
+        {
+            // Host shutting down.
+        }
+        catch (Exception)
+        {
+            // Ignore transient SignalR client disconnect errors.
+        }
     }
 
     public async ValueTask DisposeAsync()

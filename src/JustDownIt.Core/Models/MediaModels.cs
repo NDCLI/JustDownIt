@@ -27,7 +27,10 @@ public sealed record MediaDownloadRequest(
     string? FormatId = null,
     string? AudioExtractFormat = null, // "mp3", "flac", "m4a", or null for video
     bool EmbedSubtitles = false,
-    string? SubtitleLanguages = "en,vi");
+    string? SubtitleLanguages = "en,vi",
+    string? Cookies = null,
+    string? Referer = null,
+    string? UserAgent = null);
 
 public sealed record MediaProgressUpdate(
     double Percent,

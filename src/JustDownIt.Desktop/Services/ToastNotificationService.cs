@@ -8,6 +8,7 @@ public interface INotificationService
 {
     void ShowDownloadCompleted(string filename, string finalPath);
     void ShowDownloadFailed(string filename, string errorMessage);
+    void ShowUpdateAvailable(string version, string releaseUrl) { }
 }
 
 public sealed class ToastNotificationService : INotificationService
@@ -44,6 +45,16 @@ public sealed class ToastNotificationService : INotificationService
         }
 
         TryShowToast("Download Failed", $"{filename}: {errorMessage}");
+    }
+
+    public void ShowUpdateAvailable(string version, string releaseUrl)
+    {
+        if (!_settings.EnableToastNotifications)
+        {
+            return;
+        }
+
+        TryShowToast("JustDownIt Update Available", $"Version v{version} is ready in Settings → Updates ({releaseUrl}).");
     }
 
     private void TryShowToast(string title, string body)

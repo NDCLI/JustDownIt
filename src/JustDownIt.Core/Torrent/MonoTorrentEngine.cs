@@ -18,6 +18,7 @@ public sealed class MonoTorrentEngine : ITorrentEngine
     private readonly IDownloadRepository _downloadRepository;
     private readonly ILogger<MonoTorrentEngine> _logger;
     private readonly SemaphoreSlim _engineLock = new(1, 1);
+    private readonly object _monitorLock = new();
     private readonly ConcurrentDictionary<string, ManagedTorrentSession> _sessions = new(StringComparer.Ordinal);
 
     private ClientEngine? _clientEngine;
@@ -427,9 +428,9 @@ public sealed class MonoTorrentEngine : ITorrentEngine
                 CacheDirectory = cacheDir,
                 AllowPortForwarding = false,
                 AllowLocalPeerDiscovery = true,
-                AutoSaveLoadDhtCache = false,
-                AutoSaveLoadFastResume = false,
-                AutoSaveLoadMagnetLinkMetadata = false,
+                AutoSaveLoadDhtCache = true,
+                AutoSaveLoadFastResume = true,
+                AutoSaveLoadMagnetLinkMetadata = true,
                 ListenEndPoints = new Dictionary<string, IPEndPoint>
                 {
                     ["ipv4"] = new IPEndPoint(IPAddress.Any, 0)
@@ -447,25 +448,37 @@ public sealed class MonoTorrentEngine : ITorrentEngine
 
     private void EnsureMonitorRunning()
     {
-        if (_monitorTask is not null && !_monitorTask.IsCompleted)
+        lock (_monitorLock)
         {
-            return;
-        }
+            if (_monitorTask is not null && !_monitorTask.IsCompleted)
+            {
+                return;
+            }
 
-        _monitorCts?.Dispose();
-        _monitorCts = new CancellationTokenSource();
-        var ct = _monitorCts.Token;
-        _monitorTask = Task.Run(() => MonitorLoopAsync(ct), CancellationToken.None);
+            _monitorCts?.Dispose();
+            _monitorCts = new CancellationTokenSource();
+            var ct = _monitorCts.Token;
+            _monitorTask = Task.Run(() => MonitorLoopAsync(ct), CancellationToken.None);
+        }
     }
 
     private async Task StopMonitorIfIdleAsync()
     {
-        if (!_sessions.IsEmpty || _monitorCts is null)
+        CancellationTokenSource? toCancel = null;
+        lock (_monitorLock)
         {
-            return;
+            if (!_sessions.IsEmpty || _monitorCts is null)
+            {
+                return;
+            }
+
+            toCancel = _monitorCts;
         }
 
-        await _monitorCts.CancelAsync().ConfigureAwait(false);
+        if (toCancel is not null)
+        {
+            await toCancel.CancelAsync().ConfigureAwait(false);
+        }
     }
 
     private async Task MonitorLoopAsync(CancellationToken ct)

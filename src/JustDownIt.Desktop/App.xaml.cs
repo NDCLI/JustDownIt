@@ -22,6 +22,10 @@ public partial class App : Application, IDisposable
     private SingleInstanceGuard? _singleInstanceGuard;
     private ServiceProvider? _serviceProvider;
     private ITrayIconService? _trayIconService;
+    private IDownloadEngine? _subscribedEngine;
+    private EventHandler<EngineSnapshot>? _traySnapshotHandler;
+    private long _lastTrayTooltipTick;
+    private int _servicesShutDown;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -146,6 +150,10 @@ public partial class App : Application, IDisposable
         {
             Dispatcher.InvokeAsync(() => navigator.ShowBrowserDownloadPopup(args));
         };
+        ipcServer.MediaDownloadRequested += (_, args) =>
+        {
+            Dispatcher.InvokeAsync(() => navigator.ShowMediaDownloadDialog(args));
+        };
         if (_singleInstanceGuard is not null)
         {
             _singleInstanceGuard.ActivationRequested += (_, _) =>
@@ -156,13 +164,37 @@ public partial class App : Application, IDisposable
         scheduler.Start();
         ipcServer.Start();
 
-        // Automatically keep staged browser extension files & Native Messaging manifests synced after app updates.
-        _ = Task.Run(() => _serviceProvider.GetService<INativeMessagingInstaller>()?.SyncExtensionAndHostOnStartup());
+        // Automatically keep staged browser extension files & Native Messaging manifests synced after app updates,
+        // and prune old per-download SQLite logs so the database stays lean over long-term 24/7 operation.
+        _ = Task.Run(async () =>
+        {
+            _serviceProvider?.GetService<INativeMessagingInstaller>()?.SyncExtensionAndHostOnStartup();
+            try
+            {
+                if (_serviceProvider?.GetService<IDownloadRepository>() is { } repo)
+                {
+                    await repo.PruneOldLogsAsync(maxLogsPerDownload: 500).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Startup SQLite log prune skipped.");
+            }
+        });
 
         if (settings.RemoteWebApiEnabled && !string.IsNullOrWhiteSpace(settings.RemoteWebApiKey))
         {
-            var webHost = _serviceProvider.GetRequiredService<IRemoteWebHostService>();
-            await webHost.StartAsync(settings.RemoteWebApiBindAddress, settings.RemoteWebApiPort, settings.RemoteWebApiKey);
+            try
+            {
+                var webHost = _serviceProvider.GetRequiredService<IRemoteWebHostService>();
+                await webHost.StartAsync(settings.RemoteWebApiBindAddress, settings.RemoteWebApiPort, settings.RemoteWebApiKey);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Remote Web API host failed to start on {Bind}:{Port}; continuing desktop startup.",
+                    settings.RemoteWebApiBindAddress,
+                    settings.RemoteWebApiPort);
+            }
         }
 
         if (settings.EnableClipboardMonitor)
@@ -206,9 +238,7 @@ public partial class App : Application, IDisposable
                         var info = await updater.CheckForUpdateAsync().ConfigureAwait(false);
                         if (info.IsUpdateAvailable)
                         {
-                            notifications.ShowDownloadCompleted(
-                                $"JustDownIt v{info.LatestVersion}",
-                                info.ReleasePageUrl);
+                            notifications.ShowUpdateAvailable(info.LatestVersion, info.ReleasePageUrl);
                         }
                     }
                     catch
@@ -234,17 +264,33 @@ public partial class App : Application, IDisposable
         trayIcon.ExitRequested += (_, _) => ShutdownApplication();
         trayIcon.Initialize();
 
-        engine.SnapshotUpdated += (_, snap) =>
+        _subscribedEngine = engine;
+        _traySnapshotHandler = (_, snap) =>
         {
+            var now = Environment.TickCount64;
+            var prev = Interlocked.Read(ref _lastTrayTooltipTick);
+            if (now - prev < 1000 || Interlocked.CompareExchange(ref _lastTrayTooltipTick, now, prev) != prev)
+            {
+                return;
+            }
+
             var tooltip = snap.ActiveDownloadCount > 0
                 ? $"JustDownIt — {snap.ActiveDownloadCount} · {DownloadRowViewModel.FormatSpeed(snap.AggregateSpeedBytesPerSecond)}"
                 : "JustDownIt";
-            _ = Dispatcher.InvokeAsync(() => trayIcon.UpdateTooltip(tooltip));
+            _ = Dispatcher.InvokeAsync(() => _trayIconService?.UpdateTooltip(tooltip));
         };
+        engine.SnapshotUpdated += _traySnapshotHandler;
     }
 
     public void Dispose()
     {
+        if (_subscribedEngine is not null && _traySnapshotHandler is not null)
+        {
+            _subscribedEngine.SnapshotUpdated -= _traySnapshotHandler;
+            _subscribedEngine = null;
+            _traySnapshotHandler = null;
+        }
+
         _singleInstanceGuard?.Dispose();
         _singleInstanceGuard = null;
         _trayIconService?.Dispose();
@@ -256,6 +302,11 @@ public partial class App : Application, IDisposable
 
     public void ShutdownApplication()
     {
+        _ = ShutdownApplicationAsync();
+    }
+
+    private async Task ShutdownApplicationAsync()
+    {
         _trayIconService?.Dispose();
         _trayIconService = null;
 
@@ -266,11 +317,40 @@ public partial class App : Application, IDisposable
             main.ForceCloseForShutdown();
         }
 
+        await ShutdownServicesCoreAsync().ConfigureAwait(true);
         Shutdown(0);
     }
 
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
+        // OnExit in WPF is synchronous: run bounded cleanup on thread-pool so SQLite WAL/engine/logs flush cleanly
+        // even when Windows or window-close triggers exit directly without ShutdownApplication().
+        try
+        {
+            Task.Run(ShutdownServicesCoreAsync).Wait(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception)
+        {
+            // Best-effort bounded shutdown.
+        }
+
+        base.OnExit(e);
+    }
+
+    private async Task ShutdownServicesCoreAsync()
+    {
+        if (Interlocked.Exchange(ref _servicesShutDown, 1) != 0)
+        {
+            return;
+        }
+
+        if (_subscribedEngine is not null && _traySnapshotHandler is not null)
+        {
+            _subscribedEngine.SnapshotUpdated -= _traySnapshotHandler;
+            _subscribedEngine = null;
+            _traySnapshotHandler = null;
+        }
+
         _singleInstanceGuard?.Dispose();
         _singleInstanceGuard = null;
         _trayIconService?.Dispose();
@@ -278,41 +358,66 @@ public partial class App : Application, IDisposable
 
         if (_serviceProvider is not null)
         {
-            if (_serviceProvider.GetService<IRemoteWebHostService>() is { } webHost)
+            var provider = _serviceProvider;
+            _serviceProvider = null;
+
+            async Task DisposeSafelyAsync(Func<Task> action)
             {
-                await webHost.DisposeAsync();
+                try
+                {
+                    await action().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Never hang application exit on a single slow service teardown.
+                }
             }
 
-            if (_serviceProvider.GetService<ITorrentEngine>() is { } torrentEngine)
+            if (provider.GetService<IRemoteWebHostService>() is { } webHost)
             {
-                await torrentEngine.DisposeAsync();
+                await DisposeSafelyAsync(() => webHost.DisposeAsync().AsTask()).ConfigureAwait(false);
             }
 
-            if (_serviceProvider.GetService<INamedPipeIpcServer>() is { } ipc)
+            if (provider.GetService<ITorrentEngine>() is { } torrentEngine)
             {
-                await ipc.DisposeAsync();
+                await DisposeSafelyAsync(() => torrentEngine.DisposeAsync().AsTask()).ConfigureAwait(false);
             }
 
-            if (_serviceProvider.GetService<ISchedulerService>() is { } scheduler)
+            if (provider.GetService<INamedPipeIpcServer>() is { } ipc)
             {
-                await scheduler.DisposeAsync();
+                await DisposeSafelyAsync(() => ipc.DisposeAsync().AsTask()).ConfigureAwait(false);
             }
 
-            if (_serviceProvider.GetService<IClipboardMonitorService>() is { } clipboard)
+            if (provider.GetService<ISchedulerService>() is { } scheduler)
+            {
+                await DisposeSafelyAsync(() => scheduler.DisposeAsync().AsTask()).ConfigureAwait(false);
+            }
+
+            if (provider.GetService<IClipboardMonitorService>() is { } clipboard)
             {
                 clipboard.Dispose();
             }
 
-            if (_serviceProvider.GetService<IDownloadEngine>() is { } engine)
+            if (provider.GetService<IDownloadEngine>() is { } engine)
             {
-                await engine.DisposeAsync();
+                await DisposeSafelyAsync(() => engine.DisposeAsync().AsTask()).ConfigureAwait(false);
             }
 
-            await _serviceProvider.DisposeAsync();
-            _serviceProvider = null;
+            if (provider.GetService<IDownloadRepository>() is { } repo)
+            {
+                await DisposeSafelyAsync(() => repo.CheckpointWalAsync()).ConfigureAwait(false);
+            }
+
+            await DisposeSafelyAsync(() => provider.DisposeAsync().AsTask()).ConfigureAwait(false);
         }
 
-        await Log.CloseAndFlushAsync();
-        base.OnExit(e);
+        try
+        {
+            await Log.CloseAndFlushAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Ignore logger flush timeout on exit.
+        }
     }
 }

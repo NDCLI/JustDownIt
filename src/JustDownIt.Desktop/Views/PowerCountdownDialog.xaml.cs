@@ -27,9 +27,25 @@ public partial class PowerCountdownDialog : AppFluentWindow
         };
         _timer.Tick += async (_, _) => await _viewModel.TickAsync();
 
-        _viewModel.CloseRequested += (_, _) => Dispatcher.Invoke(Close);
+        _viewModel.CloseRequested += OnCloseRequested;
         SourceInitialized += (_, _) => themeManager.ApplyToWindow(this);
         Loaded += (_, _) => _timer.Start();
-        Closed += (_, _) => _timer.Stop();
+        Closed += (_, _) =>
+        {
+            _viewModel.CloseRequested -= OnCloseRequested;
+            _timer.Stop();
+        };
+    }
+
+    private void OnCloseRequested(object? sender, EventArgs e)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            Close();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(Close);
+        }
     }
 }

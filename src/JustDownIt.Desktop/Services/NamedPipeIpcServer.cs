@@ -49,12 +49,39 @@ public sealed class BrowserDownloadInterceptedEventArgs : EventArgs
     public bool HasAuthoritativeFilename { get; }
 }
 
+public sealed class BrowserMediaDownloadRequestedEventArgs : EventArgs
+{
+    public BrowserMediaDownloadRequestedEventArgs(
+        string url,
+        string? title,
+        string? cookies,
+        string? referer,
+        string? userAgent,
+        string? streamType)
+    {
+        Url = url;
+        Title = title;
+        Cookies = cookies;
+        Referer = referer;
+        UserAgent = userAgent;
+        StreamType = streamType;
+    }
+
+    public string Url { get; }
+    public string? Title { get; }
+    public string? Cookies { get; }
+    public string? Referer { get; }
+    public string? UserAgent { get; }
+    public string? StreamType { get; }
+}
+
 public interface INamedPipeIpcServer : IAsyncDisposable
 {
     bool IsRunning { get; }
     int? ListeningLoopbackPort { get; }
     event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
     event EventHandler<BrowserDownloadInterceptedEventArgs>? DownloadIntercepted;
+    event EventHandler<BrowserMediaDownloadRequestedEventArgs>? MediaDownloadRequested;
     void Start();
     Task StopAsync();
 }
@@ -104,6 +131,7 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
 
     public event EventHandler<SniffedMediaIpcPayload>? MediaSniffed;
     public event EventHandler<BrowserDownloadInterceptedEventArgs>? DownloadIntercepted;
+    public event EventHandler<BrowserMediaDownloadRequestedEventArgs>? MediaDownloadRequested;
 
     public bool IsRunning
     {
@@ -551,13 +579,14 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
         {
             case "ping":
                 var appVer = typeof(NamedPipeIpcServer).Assembly.GetName().Version;
-                var verString = appVer is null ? "0.0.1" : $"{appVer.Major}.{appVer.Minor}.{Math.Max(0, appVer.Build)}";
+                var verString = appVer is null ? "0.0.2" : $"{appVer.Major}.{appVer.Minor}.{Math.Max(0, appVer.Build)}";
+                var extVerString = ReadStagedExtensionVersion(verString);
                 return JsonSerializer.Serialize(new
                 {
                     type = "pong",
                     requestId = envelope.RequestId,
                     version = verString,
-                    extensionVersion = verString
+                    extensionVersion = extVerString
                 });
 
             case "get_config":
@@ -575,10 +604,32 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                     MonitoredExtensions: monitoredExtensions,
                     IgnoredDomains: ignoredDomains));
 
+            case "download_media":
             case "add_download":
                 if (string.IsNullOrWhiteSpace(envelope.Url) || !Uri.TryCreate(envelope.Url, UriKind.Absolute, out var uri))
                 {
                     return JsonSerializer.Serialize(new IpcAckPayload("error", envelope.RequestId, false, Message: "Invalid download URL."));
+                }
+
+                if ((string.Equals(envelope.Type, "download_media", StringComparison.OrdinalIgnoreCase) ||
+                     IsMediaPlatformOrStreamUrl(uri, envelope.StreamType, envelope.MimeType)) &&
+                    MediaDownloadRequested is not null)
+                {
+                    MediaDownloadRequested.Invoke(
+                        this,
+                        new BrowserMediaDownloadRequestedEventArgs(
+                            url: uri.AbsoluteUri,
+                            title: envelope.PageTitle ?? envelope.Filename,
+                            cookies: envelope.Cookies,
+                            referer: envelope.Referer,
+                            userAgent: envelope.UserAgent,
+                            streamType: envelope.StreamType));
+
+                    return JsonSerializer.Serialize(new IpcAckPayload(
+                        "ack",
+                        envelope.RequestId,
+                        true,
+                        Message: "Opening Media Downloader (yt-dlp)."));
                 }
 
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -671,6 +722,77 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
             default:
                 return JsonSerializer.Serialize(new IpcAckPayload("error", envelope.RequestId, false, Message: $"Unknown type '{envelope.Type}'."));
         }
+    }
+
+    internal static bool IsMediaPlatformOrStreamUrl(Uri uri, string? streamType, string? mimeType)
+    {
+        if (!string.IsNullOrWhiteSpace(streamType) &&
+            (string.Equals(streamType, "youtube", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(streamType, "hls", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(streamType, "dash", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(streamType, "media", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var path = uri.AbsolutePath;
+        if (path.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(mimeType) &&
+            (mimeType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ||
+             mimeType.Contains("dash+xml", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        var full = uri.AbsoluteUri;
+        return host.Contains("youtube.com", StringComparison.Ordinal) ||
+               host == "youtu.be" ||
+               host.EndsWith(".youtu.be", StringComparison.Ordinal) ||
+               host.Contains("tiktok.com", StringComparison.Ordinal) ||
+               host.Contains("vimeo.com", StringComparison.Ordinal) ||
+               host.Contains("bilibili.com", StringComparison.Ordinal) ||
+               host.Contains("dailymotion.com", StringComparison.Ordinal) ||
+               host == "fb.watch" ||
+               (host.Contains("facebook.com", StringComparison.Ordinal) &&
+                (full.Contains("/videos/", StringComparison.OrdinalIgnoreCase) ||
+                 full.Contains("/reel/", StringComparison.OrdinalIgnoreCase) ||
+                 full.Contains("/watch", StringComparison.OrdinalIgnoreCase))) ||
+               (host.Contains("twitch.tv", StringComparison.Ordinal) &&
+                full.Contains("/videos/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ReadStagedExtensionVersion(string fallback)
+    {
+        try
+        {
+            var manifestPath = Path.Combine(AppContext.BaseDirectory, "extension", "manifest.json");
+            if (!File.Exists(manifestPath))
+            {
+                return fallback;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            if (doc.RootElement.TryGetProperty("version", out var verProp))
+            {
+                var ver = verProp.GetString();
+                if (!string.IsNullOrWhiteSpace(ver))
+                {
+                    return ver.Trim();
+                }
+            }
+        }
+        catch
+        {
+            // Fallback to assembly version if manifest cannot be read.
+        }
+
+        return fallback;
     }
 
     private NamedPipeServerStream CreateSecuredPipeServer()

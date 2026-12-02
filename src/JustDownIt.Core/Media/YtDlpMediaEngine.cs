@@ -53,20 +53,28 @@ public sealed class YtDlpMediaEngine : IMediaEngine
 
         using var process = new Process { StartInfo = startInfo };
 
-        process.Start();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = process.StandardError.ReadToEndAsync(ct);
-
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-
-        if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+        try
         {
-            throw new InvalidOperationException($"yt-dlp probe failed (exit {process.ExitCode}): {stderr}".Trim());
-        }
+            process.Start();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
 
-        return YtDlpParser.ParseInfoJson(stdout, validatedUrl);
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            {
+                throw new InvalidOperationException($"yt-dlp probe failed (exit {process.ExitCode}): {stderr}".Trim());
+            }
+
+            return YtDlpParser.ParseInfoJson(stdout, validatedUrl);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            throw;
+        }
     }
 
     public string BuildDownloadArguments(MediaDownloadRequest request, string? ffmpegDirectory = null)
@@ -233,6 +241,30 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         var ffmpegDir = IsFfmpegAvailable ? Path.GetDirectoryName(_ffmpegPath) : null;
         var argList = BuildDownloadArgumentList(request, ffmpegDir);
 
+        string? tempCookieFile = null;
+        var insertAt = Math.Max(0, argList.Count - 2); // Insert before "--" and URL
+        if (!string.IsNullOrWhiteSpace(request.Referer))
+        {
+            argList.Insert(insertAt++, "--referer");
+            argList.Insert(insertAt++, request.Referer.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.UserAgent))
+        {
+            argList.Insert(insertAt++, "--user-agent");
+            argList.Insert(insertAt++, request.UserAgent.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Cookies))
+        {
+            tempCookieFile = WriteTemporaryNetscapeCookieFile(validatedUrl, request.Cookies);
+            if (!string.IsNullOrWhiteSpace(tempCookieFile))
+            {
+                argList.Insert(insertAt++, "--cookies");
+                argList.Insert(insertAt++, tempCookieFile);
+            }
+        }
+
         var startInfo = new ProcessStartInfo
         {
             FileName = _ytDlpPath,
@@ -254,6 +286,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             process.Start();
             // Drain stderr concurrently to prevent pipe buffer deadlocks on verbose warnings.
             var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            long lastDbPersistTick = 0;
 
             while (await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
             {
@@ -271,8 +304,14 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                     item.DownloadedBytes = update.DownloadedBytes ?? item.DownloadedBytes;
                     item.UpdatedAt = DateTimeOffset.UtcNow;
                     progress?.Report(update);
-                    await _downloadRepository.UpdateProgressAsync(item.Id, item.DownloadedBytes, DownloadStatus.Downloading, ct)
-                        .ConfigureAwait(false);
+
+                    var nowTick = Environment.TickCount64;
+                    if (nowTick - lastDbPersistTick >= 750 || update.Percent >= 99.9)
+                    {
+                        lastDbPersistTick = nowTick;
+                        await _downloadRepository.UpdateProgressAsync(item.Id, item.DownloadedBytes, DownloadStatus.Downloading, ct)
+                            .ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -291,20 +330,91 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         }
         catch (OperationCanceledException)
         {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-
+            TryKillProcessTree(process);
             item.Status = DownloadStatus.Canceled;
         }
         finally
         {
+            if (!string.IsNullOrWhiteSpace(tempCookieFile))
+            {
+                try
+                {
+                    File.Delete(tempCookieFile);
+                }
+                catch (IOException)
+                {
+                    // Best-effort cleanup of temp cookie jar.
+                }
+            }
+
             item.UpdatedAt = DateTimeOffset.UtcNow;
             await _downloadRepository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
         }
 
         return item;
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Process never started or already exited.
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Process already terminating.
+        }
+    }
+
+    internal static string? WriteTemporaryNetscapeCookieFile(string url, string cookieHeader)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(cookieHeader))
+        {
+            return null;
+        }
+
+        var host = uri.Host;
+        var domain = host.StartsWith('.') ? host : "." + host;
+        var isSecure = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? "TRUE" : "FALSE";
+        var sb = new StringBuilder();
+        sb.AppendLine("# Netscape HTTP Cookie File");
+
+        var count = 0;
+        foreach (var pair in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = pair.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var name = pair[..eq].Trim();
+            var value = pair[(eq + 1)..].Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            sb.Append(domain).Append("\tTRUE\t/\t").Append(isSecure).Append("\t0\t")
+                .Append(name).Append('\t').AppendLine(value);
+            count++;
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), $"jdi_cookies_{Guid.NewGuid():N}.txt");
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
     }
 
     private static bool TryExtractDestinationPath(string line, out string path)

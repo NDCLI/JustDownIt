@@ -21,10 +21,27 @@ public partial class MediaDownloadDialog : AppFluentWindow
 
     private void OnCloseRequested(object? sender, bool accepted)
     {
-        Dispatcher.Invoke(() =>
+        void ApplyClose()
         {
-            DialogResult = accepted;
+            try
+            {
+                DialogResult = accepted;
+            }
+            catch (InvalidOperationException)
+            {
+                // Window not shown modally or already closing.
+            }
+
             Close();
-        });
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ApplyClose();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(ApplyClose);
+        }
     }
 }
