@@ -549,11 +549,14 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
         switch (envelope.Type)
         {
             case "ping":
+                var appVer = typeof(NamedPipeIpcServer).Assembly.GetName().Version;
+                var verString = appVer is null ? "0.0.1" : $"{appVer.Major}.{appVer.Minor}.{Math.Max(0, appVer.Build)}";
                 return JsonSerializer.Serialize(new
                 {
                     type = "pong",
                     requestId = envelope.RequestId,
-                    version = "0.1.0"
+                    version = verString,
+                    extensionVersion = verString
                 });
 
             case "get_config":

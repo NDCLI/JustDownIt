@@ -960,7 +960,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnEcoPolicyChanged(object? sender, EcoPolicy policy)
     {
-        _uiDispatcher(() => UpdatePowerBadge(policy));
+        _uiDispatcher(() =>
+        {
+            if (SelectedPerformanceMode != _settings.PerformanceMode)
+            {
+                SelectedPerformanceMode = _settings.PerformanceMode;
+            }
+
+            _miniWidgetViewModel.SyncModeFromSettings();
+            UpdatePowerBadge(policy);
+        });
     }
 
     private void OnClipboardUrlsDetected(object? sender, ClipboardUrlDetectedEventArgs e)

@@ -9,10 +9,13 @@ const DEFAULT_EXTENSIONS = [
 const DEFAULT_IGNORED_DOMAINS = ["localhost", "127.0.0.1"];
 
 let config = {
+  extensionEnabled: true,
   interceptEnabled: true,
   minFileSizeBytes: DEFAULT_MIN_SIZE_BYTES,
   monitoredExtensions: DEFAULT_EXTENSIONS,
-  ignoredDomains: DEFAULT_IGNORED_DOMAINS
+  ignoredDomains: DEFAULT_IGNORED_DOMAINS,
+  disabledScanDomains: [],
+  disabledAutoDownloadDomains: []
 };
 
 let configLoaded = false;
@@ -20,16 +23,58 @@ let lastConfigSyncMs = 0;
 let bypassUntilMs = 0;
 let desktopConnected = false;
 let lastTransport = "offline";
-const tabStreams = new Map(); // tabId -> Map<streamUrl, { url, type, mime, filename, pageUrl, title }>
+let lastDesktopVersion = "";
+const tabStreams = new Map(); // tabId -> Map<streamUrl, streamEntry>
+const tabMetadata = new Map(); // tabId -> { pageUrl, host, title, thumbnail, duration, isKnownVideoPage, isYouTube, directSources }
 const headerMetadataCache = new Map(); // url -> { filename, mime, size, ts }
 const handledDownloadIds = new Set();
+
+function normalizeHost(input) {
+  if (!input) {
+    return "";
+  }
+  const str = String(input).trim();
+  try {
+    if (/^https?:\/\//i.test(str)) {
+      return new URL(str).hostname.toLowerCase().replace(/^www\./, "");
+    }
+  } catch {
+    // Fallback to raw hostname normalization.
+  }
+  return str.toLowerCase().replace(/^\*\.|^\.+|\.+$/g, "").replace(/^www\./, "");
+}
+
+function isHostInList(urlOrHost, list) {
+  if (!urlOrHost || !Array.isArray(list) || list.length === 0) {
+    return false;
+  }
+  const host = normalizeHost(urlOrHost);
+  if (!host) {
+    return false;
+  }
+  return list.some((entry) => {
+    const domain = normalizeHost(entry);
+    return domain.length > 0 && (host === domain || host.endsWith("." + domain));
+  });
+}
+
+function toggleHostInList(list, host, shouldAdd) {
+  const norm = normalizeHost(host);
+  if (!norm) {
+    return Array.isArray(list) ? list : [];
+  }
+  const filtered = (Array.isArray(list) ? list : []).filter((item) => normalizeHost(item) !== norm);
+  if (shouldAdd) {
+    filtered.push(norm);
+  }
+  return filtered;
+}
 
 function parseContentDispositionFilename(headerValue) {
   if (!headerValue) {
     return "";
   }
 
-  // RFC 5987 filename*=UTF-8''...
   const starMatch = headerValue.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i);
   if (starMatch && starMatch[1]) {
     let raw = starMatch[1].trim().replace(/^["']|["']$/g, "");
@@ -48,7 +93,6 @@ function parseContentDispositionFilename(headerValue) {
     }
   }
 
-  // Standard filename="..."
   const basicMatch = headerValue.match(/filename\s*=\s*"([^"]+)"/i) ||
                      headerValue.match(/filename\s*=\s*([^;\r\n]+)/i);
   if (basicMatch && basicMatch[1]) {
@@ -65,14 +109,12 @@ function cacheHeaderMetadata(url, filename, mime, size) {
   if (!url) {
     return;
   }
-
   headerMetadataCache.set(url, {
     filename: filename || "",
     mime: mime || "",
     size: typeof size === "number" && size > 0 ? size : -1,
     ts: Date.now()
   });
-
   if (headerMetadataCache.size > 200) {
     const oldestKey = headerMetadataCache.keys().next().value;
     if (oldestKey) {
@@ -85,45 +127,49 @@ function getCachedHeaderMetadata(url) {
   if (!url) {
     return null;
   }
-
   const entry = headerMetadataCache.get(url);
   if (!entry) {
     return null;
   }
-
   if (Date.now() - entry.ts > 120_000) {
     headerMetadataCache.delete(url);
     return null;
   }
-
   return entry;
+}
+
+async function persistConfig() {
+  try {
+    await chrome.storage.local.set({ jdiConfig: config });
+  } catch {
+    // Ignore storage write errors.
+  }
 }
 
 async function ensureConfigLoaded() {
   if (configLoaded) {
     return;
   }
-
   try {
     const stored = await chrome.storage.local.get("jdiConfig");
     if (stored && stored.jdiConfig) {
-      config.interceptEnabled = stored.jdiConfig.interceptEnabled ?? true;
-      config.minFileSizeBytes = stored.jdiConfig.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
-      if (Array.isArray(stored.jdiConfig.monitoredExtensions)) {
-        config.monitoredExtensions = stored.jdiConfig.monitoredExtensions;
-      }
-      if (Array.isArray(stored.jdiConfig.ignoredDomains)) {
-        config.ignoredDomains = stored.jdiConfig.ignoredDomains;
-      }
+      const s = stored.jdiConfig;
+      config.extensionEnabled = s.extensionEnabled ?? true;
+      config.interceptEnabled = s.interceptEnabled ?? true;
+      config.minFileSizeBytes = s.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
+      if (Array.isArray(s.monitoredExtensions)) config.monitoredExtensions = s.monitoredExtensions;
+      if (Array.isArray(s.ignoredDomains)) config.ignoredDomains = s.ignoredDomains;
+      if (Array.isArray(s.disabledScanDomains)) config.disabledScanDomains = s.disabledScanDomains;
+      if (Array.isArray(s.disabledAutoDownloadDomains)) config.disabledAutoDownloadDomains = s.disabledAutoDownloadDomains;
     }
   } catch {
     // Ignore storage read errors.
   }
-
   configLoaded = true;
 }
 
 async function sendViaLocalBridge(payload) {
+  const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1500);
   try {
@@ -134,53 +180,122 @@ async function sendViaLocalBridge(payload) {
       signal: controller.signal
     });
     if (!res.ok) {
-      return null;
+      return { ok: false, error: `HTTP ${res.status}`, latencyMs: Date.now() - started };
     }
-
     const data = await res.json();
     desktopConnected = true;
     lastTransport = "local-bridge";
-    return data;
-  } catch {
-    return null;
+    if (data?.version) lastDesktopVersion = data.version;
+    return { ok: true, data, latencyMs: Date.now() - started };
+  } catch (err) {
+    return { ok: false, error: err?.name === "AbortError" ? "Timeout (1.5s)" : (err?.message || "Connection refused"), latencyMs: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
 }
 
-function sendNative(payload) {
+function sendNativeDetailed(payload) {
+  const started = Date.now();
   return new Promise((resolve) => {
     try {
       chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
+        const latencyMs = Date.now() - started;
         if (chrome.runtime.lastError || !response || response.type === "error") {
-          resolve(response || { type: "error", message: chrome.runtime.lastError?.message || "Unavailable" });
+          resolve({
+            ok: false,
+            error: chrome.runtime.lastError?.message || response?.message || "NativeHost unavailable",
+            data: response || null,
+            latencyMs
+          });
           return;
         }
-
         desktopConnected = true;
         lastTransport = "native-host";
-        resolve(response);
+        if (response?.version) lastDesktopVersion = response.version;
+        resolve({ ok: true, data: response, latencyMs });
       });
     } catch (err) {
-      resolve({ type: "error", message: String(err) });
+      resolve({ ok: false, error: String(err), data: null, latencyMs: Date.now() - started });
     }
   });
 }
 
 async function sendToDesktop(payload) {
-  const bridgeRes = await sendViaLocalBridge(payload);
-  if (bridgeRes && bridgeRes.type !== "error") {
-    return bridgeRes;
+  const bridge = await sendViaLocalBridge(payload);
+  if (bridge.ok && bridge.data && bridge.data.type !== "error") {
+    return bridge.data;
   }
 
-  const nativeRes = await sendNative(payload);
-  if (nativeRes && nativeRes.type !== "error") {
-    return nativeRes;
+  const nativeRes = await sendNativeDetailed(payload);
+  if (nativeRes.ok && nativeRes.data && nativeRes.data.type !== "error") {
+    return nativeRes.data;
   }
 
   desktopConnected = false;
   lastTransport = "offline";
-  return nativeRes || { type: "error", message: "Desktop Offline" };
+  return nativeRes.data || { type: "error", message: nativeRes.error || bridge.error || "Desktop Offline" };
+}
+
+async function runConnectionDiagnostics() {
+  const pingPayload = { type: "ping", requestId: crypto.randomUUID() };
+  const [bridge, nativeRes] = await Promise.all([
+    sendViaLocalBridge(pingPayload),
+    sendNativeDetailed(pingPayload)
+  ]);
+
+  const connected = (bridge.ok && bridge.data?.type === "pong") || (nativeRes.ok && nativeRes.data?.type === "pong");
+  const nativeErr = (nativeRes.error || "").toLowerCase();
+
+  let diagnosisCode = "connected";
+  let diagnosisSummary = "Đã kết nối ổn định với phần mềm JustDownIt.";
+  const steps = [];
+
+  if (!connected) {
+    if (nativeErr.includes("not found")) {
+      diagnosisCode = "native_host_missing";
+      diagnosisSummary = "Chưa đăng ký Native Messaging Host hoặc JustDownIt chưa khởi chạy.";
+      steps.push("1. Mở ứng dụng JustDownIt trên Windows.");
+      steps.push("2. Vào Cài đặt → Trình duyệt & Web UI → bấm 'Tự dò & Cài đặt tự động'.");
+      steps.push("3. Quay lại đây và bấm 'Thử kết nối lại'.");
+    } else if (nativeErr.includes("forbidden") || nativeErr.includes("access")) {
+      diagnosisCode = "origin_mismatch";
+      diagnosisSummary = "Extension ID chưa nằm trong danh sách được phép của NativeHost.";
+      steps.push("1. Mở JustDownIt → Cài đặt → Trình duyệt & Web UI.");
+      steps.push("2. Bấm 'Tự dò & Cài đặt tự động' để tự đồng bộ lại mã Extension ID.");
+    } else {
+      diagnosisCode = "app_not_running";
+      diagnosisSummary = "Không tìm thấy phần mềm JustDownIt đang chạy trên máy.";
+      steps.push("1. Hãy mở ứng dụng JustDownIt (hoặc kiểm tra biểu tượng dưới khay hệ thống).");
+      steps.push("2. Kiểm tra tường lửa/Antivirus không chặn cổng cục bộ 127.0.0.1:17891.");
+      steps.push("3. Bấm 'Thử kết nối lại' bên dưới.");
+    }
+  }
+
+  const manifestVersion = chrome.runtime.getManifest()?.version || "0.0.1";
+  const desktopExtVer = bridge.data?.extensionVersion || nativeRes.data?.extensionVersion || "";
+
+  return {
+    connected,
+    transport: bridge.ok && bridge.data?.type === "pong"
+      ? "local-bridge"
+      : (nativeRes.ok && nativeRes.data?.type === "pong" ? "native-host" : "offline"),
+    extensionVersion: manifestVersion,
+    desktopVersion: bridge.data?.version || nativeRes.data?.version || lastDesktopVersion || "",
+    updateAvailableToReload: Boolean(desktopExtVer && desktopExtVer !== manifestVersion),
+    bridge: {
+      ok: Boolean(bridge.ok && bridge.data?.type === "pong"),
+      latencyMs: bridge.latencyMs,
+      detail: bridge.ok ? `OK (${bridge.latencyMs} ms)` : (bridge.error || "Không phản hồi")
+    },
+    nativeHost: {
+      ok: Boolean(nativeRes.ok && nativeRes.data?.type === "pong"),
+      latencyMs: nativeRes.latencyMs,
+      detail: nativeRes.ok ? `OK (${nativeRes.latencyMs} ms)` : (nativeRes.error || "Chưa kết nối")
+    },
+    diagnosisCode,
+    diagnosisSummary,
+    steps
+  };
 }
 
 async function syncConfigWithDesktop() {
@@ -197,30 +312,8 @@ async function syncConfigWithDesktop() {
       ? res.ignoredDomains
       : DEFAULT_IGNORED_DOMAINS;
     lastConfigSyncMs = Date.now();
-    await chrome.storage.local.set({ jdiConfig: config });
+    await persistConfig();
   }
-}
-
-function isDomainIgnored(urlString) {
-  if (!urlString || !Array.isArray(config.ignoredDomains) || config.ignoredDomains.length === 0) {
-    return false;
-  }
-
-  let host = "";
-  try {
-    host = new URL(urlString).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-
-  if (!host) {
-    return false;
-  }
-
-  return config.ignoredDomains.some((rawDomain) => {
-    const domain = String(rawDomain || "").trim().toLowerCase().replace(/^\*\.|^\.+|\.+$/g, "");
-    return domain.length > 0 && (host === domain || host.endsWith("." + domain));
-  });
 }
 
 async function getCookieHeaderForUrl(url) {
@@ -229,15 +322,27 @@ async function getCookieHeaderForUrl(url) {
     if (!cookies || cookies.length === 0) {
       return "";
     }
-
     return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   } catch {
     return "";
   }
 }
 
+function isAutoDownloadDisabledFor(url, referrer) {
+  return (
+    isHostInList(url, config.ignoredDomains) ||
+    isHostInList(referrer, config.ignoredDomains) ||
+    isHostInList(url, config.disabledAutoDownloadDomains) ||
+    isHostInList(referrer, config.disabledAutoDownloadDomains)
+  );
+}
+
+function isScanDisabledFor(urlOrHost) {
+  return !config.extensionEnabled || isHostInList(urlOrHost, config.disabledScanDomains);
+}
+
 function shouldInterceptDownload(downloadItem) {
-  if (!config.interceptEnabled) {
+  if (!config.extensionEnabled || !config.interceptEnabled) {
     return false;
   }
 
@@ -250,7 +355,7 @@ function shouldInterceptDownload(downloadItem) {
     return false;
   }
 
-  if (isDomainIgnored(url) || isDomainIgnored(downloadItem.referrer || "")) {
+  if (isAutoDownloadDisabledFor(url, downloadItem.referrer || "")) {
     return false;
   }
 
@@ -274,16 +379,37 @@ function shouldInterceptDownload(downloadItem) {
     return true;
   }
 
-  // Intercept dynamic download links where file size is unknown (-1) at creation time.
   return reportedSize < 0;
 }
 
+function updateGlobalBadge(tabId) {
+  if (!config.extensionEnabled) {
+    chrome.action.setBadgeText({ text: "OFF" });
+    chrome.action.setBadgeBackgroundColor({ color: "#475569" });
+    return;
+  }
+
+  if (typeof tabId === "number" && tabId >= 0) {
+    const count = getCombinedMediaForTab(tabId).length;
+    chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : "" });
+    chrome.action.setBadgeBackgroundColor({ tabId, color: "#0D9488" });
+  } else {
+    chrome.action.setBadgeText({ text: "" });
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-  syncConfigWithDesktop();
+  ensureConfigLoaded().then(() => {
+    updateGlobalBadge();
+    syncConfigWithDesktop();
+  });
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  syncConfigWithDesktop();
+  ensureConfigLoaded().then(() => {
+    updateGlobalBadge();
+    syncConfigWithDesktop();
+  });
 });
 
 async function interceptBrowserDownload(downloadItem, explicitFilename) {
@@ -347,7 +473,6 @@ async function interceptBrowserDownload(downloadItem, explicitFilename) {
       // Ignore cleanup failure.
     }
   } else {
-    // Desktop is unreachable or declined — resume browser's native download so user never loses the file.
     try {
       await chrome.downloads.resume(downloadItem.id);
     } catch {
@@ -356,8 +481,6 @@ async function interceptBrowserDownload(downloadItem, explicitFilename) {
   }
 }
 
-// On Chromium (Chrome, Edge, Brave, Cốc Cốc, Vivaldi, Opera), onDeterminingFilename fires
-// with the exact server-resolved filename & size BEFORE writing to disk.
 if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
   chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
     const leafName = downloadItem.filename
@@ -367,7 +490,6 @@ if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
     suggest();
   });
 } else {
-  // Firefox fallback (onDeterminingFilename is Chromium-only)
   chrome.downloads.onCreated.addListener((downloadItem) => {
     interceptBrowserDownload(downloadItem, "");
   });
@@ -392,6 +514,70 @@ function detectStreamType(url, contentType) {
   return null;
 }
 
+function getCombinedMediaForTab(tabId, tabUrlFallback = "") {
+  const meta = tabMetadata.get(tabId) || null;
+  const tabHost = normalizeHost(meta?.pageUrl || tabUrlFallback);
+  if (tabHost && isScanDisabledFor(tabHost)) {
+    return [];
+  }
+
+  const results = [];
+  const seenUrls = new Set();
+
+  // 1. Sniffed network streams enriched with page thumbnail & video title
+  if (tabStreams.has(tabId)) {
+    for (const s of tabStreams.get(tabId).values()) {
+      seenUrls.add(s.url);
+      results.push({
+        ...s,
+        title: s.title || meta?.title || s.filename || "",
+        thumbnail: s.thumbnail || meta?.thumbnail || "",
+        duration: s.duration || meta?.duration || "",
+        pageUrl: s.pageUrl || meta?.pageUrl || tabUrlFallback || ""
+      });
+    }
+  }
+
+  // 2. Direct HTML5 <video> sources found by content.js
+  if (meta && Array.isArray(meta.directSources)) {
+    for (const src of meta.directSources) {
+      if (!src.url || seenUrls.has(src.url)) {
+        continue;
+      }
+      seenUrls.add(src.url);
+      results.push({
+        url: src.url,
+        type: "video",
+        mime: src.mime || "video/mp4",
+        filename: meta.title ? `${meta.title}.mp4` : "",
+        title: meta.title || "",
+        thumbnail: meta.thumbnail || "",
+        duration: meta.duration || "",
+        quality: src.quality || "",
+        pageUrl: meta.pageUrl || tabUrlFallback || "",
+        fileSize: -1
+      });
+    }
+  }
+
+  // 3. Known video platforms (YouTube, Vimeo, TikTok, Facebook, Bilibili...) -> show video card with thumbnail & title
+  if (meta && meta.isKnownVideoPage && meta.pageUrl && !seenUrls.has(meta.pageUrl)) {
+    results.unshift({
+      url: meta.pageUrl,
+      type: meta.isYouTube ? "youtube" : "video",
+      mime: "video/mp4",
+      filename: meta.title ? `${meta.title}.mp4` : "",
+      title: meta.title || meta.pageUrl,
+      thumbnail: meta.thumbnail || "",
+      duration: meta.duration || "",
+      pageUrl: meta.pageUrl,
+      fileSize: -1
+    });
+  }
+
+  return results;
+}
+
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     const headers = details.responseHeaders || [];
@@ -406,7 +592,13 @@ chrome.webRequest.onHeadersReceived.addListener(
       cacheHeaderMetadata(details.url, cdFilename, ctHeader?.value || "", contentLength);
     }
 
-    if (details.tabId < 0) {
+    if (details.tabId < 0 || !config.extensionEnabled) {
+      return;
+    }
+
+    const pageMeta = tabMetadata.get(details.tabId);
+    const checkHost = pageMeta?.pageUrl || details.initiator || details.documentUrl || details.url;
+    if (isScanDisabledFor(checkHost)) {
       return;
     }
 
@@ -426,18 +618,15 @@ chrome.webRequest.onHeadersReceived.addListener(
         type: streamType,
         mime: ctHeader?.value || "",
         filename: cdFilename || "",
+        title: pageMeta?.title || cdFilename || "",
+        thumbnail: pageMeta?.thumbnail || "",
+        duration: pageMeta?.duration || "",
+        pageUrl: pageMeta?.pageUrl || "",
         fileSize: contentLength > 0 ? contentLength : -1,
         detectedAt: Date.now()
       });
 
-      chrome.action.setBadgeText({
-        tabId: details.tabId,
-        text: String(map.size)
-      });
-      chrome.action.setBadgeBackgroundColor({
-        tabId: details.tabId,
-        color: "#2563EB"
-      });
+      updateGlobalBadge(details.tabId);
     }
   },
   { urls: ["<all_urls>"] },
@@ -446,6 +635,15 @@ chrome.webRequest.onHeadersReceived.addListener(
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabStreams.delete(tabId);
+  tabMetadata.delete(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url) {
+    tabStreams.delete(tabId);
+    tabMetadata.delete(tabId);
+    updateGlobalBadge(tabId);
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -459,32 +657,131 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
+  if (msg.action === "PAGE_MEDIA_METADATA") {
+    const tabId = sender?.tab?.id;
+    if (typeof tabId === "number" && tabId >= 0 && msg.metadata) {
+      const host = normalizeHost(msg.metadata.pageUrl || msg.metadata.host);
+      if (!isScanDisabledFor(host)) {
+        tabMetadata.set(tabId, msg.metadata);
+        updateGlobalBadge(tabId);
+      }
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg.action === "GET_STATE") {
     (async () => {
       await ensureConfigLoaded();
-      const ping = await sendToDesktop({ type: "ping", requestId: crypto.randomUUID() });
-      if (ping?.type === "pong" && Date.now() - lastConfigSyncMs > 15_000) {
+      const diagnostics = await runConnectionDiagnostics();
+      if (diagnostics.connected && Date.now() - lastConfigSyncMs > 15_000) {
         await syncConfigWithDesktop();
       }
+
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const streams = activeTab && tabStreams.has(activeTab.id)
-        ? Array.from(tabStreams.get(activeTab.id).values())
-        : [];
+      const activeUrl = activeTab?.url || "";
+      const currentHost = normalizeHost(activeUrl);
+
+      // Refresh live page video metadata on demand if scanning is allowed on this site
+      if (activeTab?.id && /^https?:\/\//i.test(activeUrl) && !isScanDisabledFor(currentHost)) {
+        try {
+          const fresh = await chrome.tabs.sendMessage(activeTab.id, { action: "COLLECT_PAGE_MEDIA" });
+          if (fresh && fresh.metadata) {
+            tabMetadata.set(activeTab.id, fresh.metadata);
+          }
+        } catch {
+          // Restricted pages (chrome://, extensions, etc.) do not run content scripts.
+        }
+      }
+
+      const streams = activeTab?.id ? getCombinedMediaForTab(activeTab.id, activeUrl) : [];
+      if (activeTab?.id) {
+        updateGlobalBadge(activeTab.id);
+      }
+
       sendResponse({
-        desktopConnected: ping?.type === "pong",
-        transport: ping?.type === "pong" ? lastTransport : "offline",
+        desktopConnected: diagnostics.connected,
+        transport: diagnostics.transport,
+        diagnostics,
         extensionId: chrome.runtime?.id || "",
+        extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
+        extensionEnabled: config.extensionEnabled,
         interceptEnabled: config.interceptEnabled,
+        currentHost,
+        isSiteScanDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledScanDomains)),
+        isSiteAutoDownloadDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledAutoDownloadDomains)),
         streams
       });
     })();
     return true;
   }
 
+  if (msg.action === "RUN_DIAGNOSTICS") {
+    (async () => {
+      await ensureConfigLoaded();
+      const diagnostics = await runConnectionDiagnostics();
+      sendResponse({ diagnostics });
+    })();
+    return true;
+  }
+
+  if (msg.action === "TOGGLE_EXTENSION") {
+    (async () => {
+      await ensureConfigLoaded();
+      config.extensionEnabled = Boolean(msg.enabled);
+      await persistConfig();
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      updateGlobalBadge(activeTab?.id);
+      sendResponse({ extensionEnabled: config.extensionEnabled });
+    })();
+    return true;
+  }
+
   if (msg.action === "TOGGLE_INTERCEPT") {
-    config.interceptEnabled = Boolean(msg.enabled);
-    chrome.storage.local.set({ jdiConfig: config });
-    sendResponse({ interceptEnabled: config.interceptEnabled });
+    (async () => {
+      await ensureConfigLoaded();
+      config.interceptEnabled = Boolean(msg.enabled);
+      await persistConfig();
+      sendResponse({ interceptEnabled: config.interceptEnabled });
+    })();
+    return true;
+  }
+
+  if (msg.action === "TOGGLE_SITE_SCAN") {
+    (async () => {
+      await ensureConfigLoaded();
+      const host = normalizeHost(msg.host);
+      const disabled = Boolean(msg.disabled);
+      config.disabledScanDomains = toggleHostInList(config.disabledScanDomains, host, disabled);
+      await persistConfig();
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (disabled && activeTab?.id) {
+        tabStreams.delete(activeTab.id);
+        tabMetadata.delete(activeTab.id);
+      }
+      if (activeTab?.id) {
+        updateGlobalBadge(activeTab.id);
+      }
+      sendResponse({ isSiteScanDisabled: disabled });
+    })();
+    return true;
+  }
+
+  if (msg.action === "TOGGLE_SITE_AUTO_DOWNLOAD") {
+    (async () => {
+      await ensureConfigLoaded();
+      const host = normalizeHost(msg.host);
+      const disabled = Boolean(msg.disabled);
+      config.disabledAutoDownloadDomains = toggleHostInList(config.disabledAutoDownloadDomains, host, disabled);
+      await persistConfig();
+      sendResponse({ isSiteAutoDownloadDisabled: disabled });
+    })();
+    return true;
+  }
+
+  if (msg.action === "RELOAD_EXTENSION") {
+    sendResponse({ ok: true });
+    setTimeout(() => chrome.runtime.reload(), 120);
     return false;
   }
 

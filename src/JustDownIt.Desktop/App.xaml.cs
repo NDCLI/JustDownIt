@@ -156,6 +156,9 @@ public partial class App : Application, IDisposable
         scheduler.Start();
         ipcServer.Start();
 
+        // Automatically keep staged browser extension files & Native Messaging manifests synced after app updates.
+        _ = Task.Run(() => _serviceProvider.GetService<INativeMessagingInstaller>()?.SyncExtensionAndHostOnStartup());
+
         if (settings.RemoteWebApiEnabled && !string.IsNullOrWhiteSpace(settings.RemoteWebApiKey))
         {
             var webHost = _serviceProvider.GetRequiredService<IRemoteWebHostService>();

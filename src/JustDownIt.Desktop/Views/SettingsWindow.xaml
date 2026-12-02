@@ -551,76 +551,11 @@
                                                    VerticalAlignment="Center" />
                                         <controls:SettingHelpBadge Title="{loc:Loc Settings_PerformanceModeLabel}" Description="{loc:Loc Help_PerformanceMode}" />
                                     </StackPanel>
-                                    <Border CornerRadius="14"
-                                            Padding="4"
-                                            Margin="0,0,0,6"
-                                            HorizontalAlignment="Left"
-                                            Background="{DynamicResource App.BadgeBg}"
-                                            BorderBrush="{DynamicResource App.CardBorder}"
-                                            BorderThickness="1">
-                                        <WrapPanel Orientation="Horizontal">
-                                            <RadioButton GroupName="SettingsPerformanceMode"
-                                                         Tag="Eco"
-                                                         Style="{StaticResource FiveStateModeRadioStyle}"
-                                                         IsChecked="{Binding IsEcoMode, Mode=OneWay}"
-                                                         Command="{Binding SelectPerformanceModeCommand}"
-                                                         CommandParameter="Eco"
-                                                         Padding="13,6.5">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="LeafOne24" FontSize="14" Margin="0,0,5,0" />
-                                                    <TextBlock Text="{loc:Loc Mode_Eco}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                            <RadioButton GroupName="SettingsPerformanceMode"
-                                                         Tag="Balance"
-                                                         Style="{StaticResource FiveStateModeRadioStyle}"
-                                                         IsChecked="{Binding IsBalanceMode, Mode=OneWay}"
-                                                         Command="{Binding SelectPerformanceModeCommand}"
-                                                         CommandParameter="Balance"
-                                                         Padding="13,6.5">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="Options24" FontSize="14" Margin="0,0,5,0" />
-                                                    <TextBlock Text="{loc:Loc Mode_Balance}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                            <RadioButton GroupName="SettingsPerformanceMode"
-                                                         Tag="Turbo"
-                                                         Style="{StaticResource FiveStateModeRadioStyle}"
-                                                         IsChecked="{Binding IsTurboMode, Mode=OneWay}"
-                                                         Command="{Binding SelectPerformanceModeCommand}"
-                                                         CommandParameter="Turbo"
-                                                         Padding="13,6.5">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="Flash24" FontSize="14" Margin="0,0,5,0" />
-                                                    <TextBlock Text="{loc:Loc Mode_Turbo}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                            <RadioButton GroupName="SettingsPerformanceMode"
-                                                         Tag="Heavy24x7"
-                                                         Style="{StaticResource FiveStateModeRadioStyle}"
-                                                         IsChecked="{Binding IsHeavy24x7Mode, Mode=OneWay}"
-                                                         Command="{Binding SelectPerformanceModeCommand}"
-                                                         CommandParameter="Heavy24x7"
-                                                         Padding="13,6.5">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="Clock24" FontSize="14" Margin="0,0,5,0" />
-                                                    <TextBlock Text="{loc:Loc Mode_Heavy24x7}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                            <RadioButton GroupName="SettingsPerformanceMode"
-                                                         Tag="Auto"
-                                                         Style="{StaticResource FiveStateModeRadioStyle}"
-                                                         IsChecked="{Binding IsAutoMode, Mode=OneWay}"
-                                                         Command="{Binding SelectPerformanceModeCommand}"
-                                                         CommandParameter="Auto"
-                                                         Padding="13,6.5">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <ui:SymbolIcon Symbol="Sparkle24" FontSize="14" Margin="0,0,5,0" />
-                                                    <TextBlock Text="{loc:Loc Mode_Auto}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                        </WrapPanel>
-                                    </Border>
+                                    <controls:ModeSwitcherControl HorizontalAlignment="Left"
+                                                                  Margin="0,0,0,6"
+                                                                  SelectedMode="{Binding SelectedPerformanceMode, Mode=OneWay}"
+                                                                  ModeSelectedCommand="{Binding SelectPerformanceModeCommand}"
+                                                                  AutoTooltip="{Binding PerformanceModeDescription}" />
                                     <TextBlock Text="{Binding PerformanceModeDescription}"
                                                FontSize="{DynamicResource App.FontSize.Xs}"
                                                Foreground="{DynamicResource App.TextSecondary}"
@@ -779,6 +714,72 @@
                                                    Foreground="{DynamicResource App.TextPrimary}" />
                                         <controls:SettingHelpBadge Title="{loc:Loc Settings_BrowserTitle}" Description="{loc:Loc Help_BrowserExt}" />
                                     </StackPanel>
+
+                                    <!-- Auto-Detected Browsers Bar -->
+                                    <ItemsControl ItemsSource="{Binding DetectedBrowsers}" Margin="0,0,0,8">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource App.CardInnerBg}"
+                                                        BorderBrush="{DynamicResource App.CardBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="8"
+                                                        Padding="8,4"
+                                                        Margin="0,0,6,6">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Fill" Value="#FF64748B" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsNativeHostRegistered}" Value="True">
+                                                                            <Setter Property="Fill" Value="#FF22C55E" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                        <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <!-- One-Click Auto-Detect & Install Actions -->
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Style="{StaticResource ActionGreenButtonStyle}"
+                                                Command="{Binding AutoDetectAndInstallBrowsersCommand}"
+                                                Margin="0,0,8,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Sparkle24" FontSize="14" Foreground="White" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc Settings_BrowserAutoInstallBtn}" Foreground="White" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <ui:Button Command="{Binding OpenExtensionFolderCommand}" Margin="0,0,8,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="FolderOpen24" FontSize="14" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc Settings_BrowserOpenExtFolderBtn}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </ui:Button>
+                                        <ui:Button Command="{Binding RefreshDetectedBrowsersCommand}" Margin="0,0,0,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="ArrowSync24" FontSize="14" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc Settings_BrowserRescanBtn}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </ui:Button>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="{loc:Loc Settings_BrowserAutoUpdateHint}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,8" />
+
                                     <Grid Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />

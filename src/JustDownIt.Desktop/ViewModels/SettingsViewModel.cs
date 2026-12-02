@@ -377,6 +377,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public ObservableCollection<LocalizedOptionItem> BackdropOptions { get; }
     public ObservableCollection<LocalizedOptionItem> DensityOptions { get; }
     public ObservableCollection<LocalizedOptionItem> TextSizeOptions { get; }
+    public ObservableCollection<DetectedBrowserInfo> DetectedBrowsers { get; } = [];
+
+    [ObservableProperty]
+    private string _extensionDirectoryPath = string.Empty;
 
     public event EventHandler<bool>? CloseRequested;
 
@@ -444,6 +448,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             RemoteWebApiStatus = _remoteWebHost?.IsRunning == true
                 ? $"Running on {_remoteWebHost.ListeningUrl}"
                 : "Stopped (Disabled by default)";
+            if (string.IsNullOrWhiteSpace(BrowserExtensionId))
+            {
+                BrowserExtensionId = NativeMessagingInstaller.DefaultDeterministicExtensionId;
+            }
+
+            RefreshDetectedBrowsers();
             AppearanceStatusMessage = string.IsNullOrWhiteSpace(_themeManager.LastEffectiveMaterial)
                 ? string.Empty
                 : _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
@@ -852,6 +862,84 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RefreshDetectedBrowsers()
+    {
+        DetectedBrowsers.Clear();
+        if (_nativeMessagingInstaller is null)
+        {
+            return;
+        }
+
+        try
+        {
+            ExtensionDirectoryPath = _nativeMessagingInstaller.EnsureExtensionDirectorySynchronized();
+            var browsers = _nativeMessagingInstaller.DetectInstalledBrowsers();
+            foreach (var b in browsers)
+            {
+                DetectedBrowsers.Add(b);
+            }
+        }
+        catch
+        {
+            // Ignore transient detection errors.
+        }
+    }
+
+    [RelayCommand]
+    private void AutoDetectAndInstallBrowsers()
+    {
+        if (_nativeMessagingInstaller is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = _nativeMessagingInstaller.AutoDetectAndInstallAll(
+                customExtensionId: BrowserExtensionId,
+                openBrowserExtensionPages: true);
+
+            ExtensionDirectoryPath = result.ExtensionDirectory;
+            if (string.IsNullOrWhiteSpace(BrowserExtensionId))
+            {
+                BrowserExtensionId = result.EffectiveExtensionId;
+            }
+
+            DetectedBrowsers.Clear();
+            foreach (var b in result.Browsers)
+            {
+                DetectedBrowsers.Add(b);
+            }
+
+            BrowserIntegrationStatus = result.SummaryMessage;
+        }
+        catch (Exception ex)
+        {
+            BrowserIntegrationStatus = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenExtensionFolder()
+    {
+        if (_nativeMessagingInstaller is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var dir = _nativeMessagingInstaller.EnsureExtensionDirectorySynchronized();
+            ExtensionDirectoryPath = dir;
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            BrowserIntegrationStatus = ex.Message;
+        }
+    }
+
+    [RelayCommand]
     private void InstallBrowserIntegration()
     {
         if (_nativeMessagingInstaller is null)
@@ -859,20 +947,21 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(BrowserExtensionId))
-        {
-            BrowserIntegrationStatus = "Enter the unpacked Chromium Extension ID first.";
-            return;
-        }
+        var id = string.IsNullOrWhiteSpace(BrowserExtensionId)
+            ? NativeMessagingInstaller.DefaultDeterministicExtensionId
+            : BrowserExtensionId.Trim();
+        BrowserExtensionId = id;
 
-        var keys = _nativeMessagingInstaller.InstallAll(BrowserExtensionId.Trim());
-        BrowserIntegrationStatus = $"Registered NativeHost for {keys.Count} browser(s) (Chrome/Edge/Brave/Firefox).";
+        var keys = _nativeMessagingInstaller.InstallAll(id);
+        RefreshDetectedBrowsers();
+        BrowserIntegrationStatus = $"Registered NativeHost for {keys.Count} browser(s) (Chrome/Edge/Brave/CocCoc/Vivaldi/Firefox).";
     }
 
     [RelayCommand]
     private void UninstallBrowserIntegration()
     {
         _nativeMessagingInstaller?.UninstallAll();
+        RefreshDetectedBrowsers();
         BrowserIntegrationStatus = "Removed browser Native Messaging host entries.";
     }
 

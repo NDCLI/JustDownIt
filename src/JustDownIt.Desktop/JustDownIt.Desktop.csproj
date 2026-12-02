@@ -41,9 +41,13 @@
   <Target Name="CopyNativeHostBinaries" AfterTargets="Build">
     <ItemGroup>
       <NativeHostFiles Include="..\JustDownIt.NativeHost\bin\$(Configuration)\net8.0\JustDownIt.NativeHost.*" />
+      <ExtensionFiles Include="..\JustDownIt.BrowserExtension\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(NativeHostFiles)"
           DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ExtensionFiles)"
+          DestinationFiles="@(ExtensionFiles->'$(OutDir)extension\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
 

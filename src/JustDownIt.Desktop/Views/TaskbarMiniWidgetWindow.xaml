@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
         Title="JustDownIt Widget"
-        Width="254"
-        Height="42"
+        Width="292"
+        Height="44"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -13,7 +13,7 @@
         ShowActivated="False"
         ResizeMode="NoResize">
     <Grid>
-        <Border CornerRadius="9"
+        <Border CornerRadius="10"
                 Background="{DynamicResource App.WidgetBg}"
                 BorderBrush="{DynamicResource App.WidgetBorder}"
                 BorderThickness="1"
@@ -24,6 +24,12 @@
                 <ContextMenu>
                     <MenuItem Header="{loc:Loc Tray_Open}" FontWeight="SemiBold" Command="{Binding OpenMainWindowCommand}" />
                     <MenuItem Header="{loc:Loc Widget_HideToTray}" Command="{Binding HideToTrayCommand}" />
+                    <Separator />
+                    <MenuItem Header="Eco" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Eco" />
+                    <MenuItem Header="Balance" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Balance" />
+                    <MenuItem Header="Turbo" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Turbo" />
+                    <MenuItem Header="Heavy 24/7" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Heavy24x7" />
+                    <MenuItem Header="Auto" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Auto" />
                     <Separator />
                     <MenuItem Header="{loc:Loc Widget_ExitApp}" Command="{Binding ExitApplicationCommand}" />
                 </ContextMenu>
@@ -46,7 +52,7 @@
                     </Border>
 
                     <!-- Direct Hide-to-Tray & Full-Exit Controls -->
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0">
                         <Button Content="—"
                                 Width="20"
                                 Height="20"
@@ -93,16 +99,45 @@
                         </Button>
                     </StackPanel>
 
-                    <TextBlock DockPanel.Dock="Right"
-                               Text="{Binding PowerModeLabel}"
-                               Foreground="{DynamicResource App.TextSecondary}"
-                               FontSize="10"
-                               VerticalAlignment="Center"
-                               Margin="4,0,0,0" />
+                    <!-- Quick Mode Switcher Pill Button -->
+                    <Button DockPanel.Dock="Right"
+                            Command="{Binding CyclePerformanceModeCommand}"
+                            ToolTip="{Binding ModeTooltip}"
+                            Cursor="Hand"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            FocusVisualStyle="{x:Null}">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="ModePill"
+                                        Background="{Binding ModeBadgeBrush}"
+                                        CornerRadius="9"
+                                        Padding="8,2.5"
+                                        BorderBrush="#44FFFFFF"
+                                        BorderThickness="1">
+                                    <TextBlock Text="{Binding ModeShortLabel}"
+                                               Foreground="White"
+                                               FontSize="10.5"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="ModePill" Property="Opacity" Value="0.88" />
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="ModePill" Property="Opacity" Value="0.72" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
                     <TextBlock Text="{Binding AggregateSpeedDisplay}"
                                Foreground="{DynamicResource App.TextPrimary}"
                                FontSize="12"
                                FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                 </DockPanel>
 
@@ -112,7 +147,7 @@
                              Value="{Binding AggregateProgressPercent, Mode=OneWay}"
                              Height="3"
                              Background="{DynamicResource App.BadgeBg}"
-                             Foreground="{DynamicResource App.AccentBrush}"
+                             Foreground="{DynamicResource App.AccentVividBrush}"
                              BorderThickness="0" />
             </Grid>
         </Border>
@@ -121,25 +156,47 @@
                StaysOpen="False"
                Placement="Top"
                AllowsTransparency="True">
-            <Border Width="310"
-                    MaxHeight="320"
+            <Border Width="330"
+                    MaxHeight="360"
                     Background="{DynamicResource App.WidgetBg}"
                     BorderBrush="{DynamicResource App.WidgetBorder}"
                     BorderThickness="1"
                     CornerRadius="10"
                     Padding="12">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right"
-                                Content="{loc:Loc Widget_OpenApp}"
-                                Command="{Binding OpenMainWindowCommand}"
-                                Padding="8,3"
-                                FontSize="11" />
-                        <TextBlock Text="{loc:Loc Widget_ActiveDownloads}"
-                                   Foreground="{DynamicResource App.TextPrimary}"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right"
+                                    Content="{loc:Loc Widget_OpenApp}"
+                                    Command="{Binding OpenMainWindowCommand}"
+                                    Padding="8,3"
+                                    FontSize="11" />
+                            <TextBlock Text="{loc:Loc Widget_ActiveDownloads}"
+                                       Foreground="{DynamicResource App.TextPrimary}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+
+                        <!-- Quick 5-Mode Selector Bar inside Flyout -->
+                        <Border Background="{DynamicResource App.BadgeBg}"
+                                BorderBrush="{DynamicResource App.CardBorder}"
+                                BorderThickness="1"
+                                CornerRadius="9"
+                                Padding="3">
+                            <UniformGrid Rows="1">
+                                <RadioButton GroupName="WidgetQuickMode" Tag="Eco" Style="{StaticResource FiveStateModeRadioStyle}" Padding="4,4" FontSize="10.5"
+                                             IsChecked="{Binding IsEcoMode, Mode=OneWay}" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Eco" Content="Eco" />
+                                <RadioButton GroupName="WidgetQuickMode" Tag="Balance" Style="{StaticResource FiveStateModeRadioStyle}" Padding="4,4" FontSize="10.5"
+                                             IsChecked="{Binding IsBalanceMode, Mode=OneWay}" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Balance" Content="Bal" />
+                                <RadioButton GroupName="WidgetQuickMode" Tag="Turbo" Style="{StaticResource FiveStateModeRadioStyle}" Padding="4,4" FontSize="10.5"
+                                             IsChecked="{Binding IsTurboMode, Mode=OneWay}" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Turbo" Content="Turbo" />
+                                <RadioButton GroupName="WidgetQuickMode" Tag="Heavy24x7" Style="{StaticResource FiveStateModeRadioStyle}" Padding="4,4" FontSize="10.5"
+                                             IsChecked="{Binding IsHeavy24x7Mode, Mode=OneWay}" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Heavy24x7" Content="24/7" />
+                                <RadioButton GroupName="WidgetQuickMode" Tag="Auto" Style="{StaticResource FiveStateModeRadioStyle}" Padding="4,4" FontSize="10.5"
+                                             IsChecked="{Binding IsAutoMode, Mode=OneWay}" Command="{Binding SetPerformanceModeCommand}" CommandParameter="Auto" Content="Auto" />
+                            </UniformGrid>
+                        </Border>
+                    </StackPanel>
 
                     <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                         <Button DockPanel.Dock="Right"
@@ -185,7 +242,7 @@
                                                              Value="{Binding ProgressPercent, Mode=OneWay}"
                                                              Height="4"
                                                              Margin="0,4,0,0"
-                                                             Foreground="{DynamicResource App.AccentBrush}" />
+                                                             Foreground="{DynamicResource App.AccentVividBrush}" />
                                             </StackPanel>
                                             <Button Grid.Column="1"
                                                     Content="⏯"
