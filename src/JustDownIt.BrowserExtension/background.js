@@ -146,6 +146,19 @@ async function persistConfig() {
   }
 }
 
+function applyStoredConfig(s) {
+  if (!s || typeof s !== "object") {
+    return;
+  }
+  config.extensionEnabled = s.extensionEnabled ?? true;
+  config.interceptEnabled = s.interceptEnabled ?? true;
+  config.minFileSizeBytes = s.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
+  if (Array.isArray(s.monitoredExtensions)) config.monitoredExtensions = s.monitoredExtensions;
+  if (Array.isArray(s.ignoredDomains)) config.ignoredDomains = s.ignoredDomains;
+  if (Array.isArray(s.disabledScanDomains)) config.disabledScanDomains = s.disabledScanDomains;
+  if (Array.isArray(s.disabledAutoDownloadDomains)) config.disabledAutoDownloadDomains = s.disabledAutoDownloadDomains;
+}
+
 async function ensureConfigLoaded() {
   if (configLoaded) {
     return;
@@ -153,14 +166,7 @@ async function ensureConfigLoaded() {
   try {
     const stored = await chrome.storage.local.get("jdiConfig");
     if (stored && stored.jdiConfig) {
-      const s = stored.jdiConfig;
-      config.extensionEnabled = s.extensionEnabled ?? true;
-      config.interceptEnabled = s.interceptEnabled ?? true;
-      config.minFileSizeBytes = s.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
-      if (Array.isArray(s.monitoredExtensions)) config.monitoredExtensions = s.monitoredExtensions;
-      if (Array.isArray(s.ignoredDomains)) config.ignoredDomains = s.ignoredDomains;
-      if (Array.isArray(s.disabledScanDomains)) config.disabledScanDomains = s.disabledScanDomains;
-      if (Array.isArray(s.disabledAutoDownloadDomains)) config.disabledAutoDownloadDomains = s.disabledAutoDownloadDomains;
+      applyStoredConfig(stored.jdiConfig);
     }
   } catch {
     // Ignore storage read errors.
@@ -168,10 +174,31 @@ async function ensureConfigLoaded() {
   configLoaded = true;
 }
 
-async function sendViaLocalBridge(payload) {
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.jdiConfig && changes.jdiConfig.newValue) {
+    applyStoredConfig(changes.jdiConfig.newValue);
+    configLoaded = true;
+    updateGlobalBadge();
+  }
+});
+
+function withTimeout(promise, ms, fallbackValue) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallbackValue), ms);
+  });
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallbackValue),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function sendViaLocalBridge(payload, timeoutMs = 1200) {
   const started = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(LOCAL_BRIDGE_URL, {
       method: "POST",
@@ -188,20 +215,37 @@ async function sendViaLocalBridge(payload) {
     if (data?.version) lastDesktopVersion = data.version;
     return { ok: true, data, latencyMs: Date.now() - started };
   } catch (err) {
-    return { ok: false, error: err?.name === "AbortError" ? "Timeout (1.5s)" : (err?.message || "Connection refused"), latencyMs: Date.now() - started };
+    return { ok: false, error: err?.name === "AbortError" ? `Timeout (${timeoutMs}ms)` : (err?.message || "Connection refused"), latencyMs: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
 }
 
-function sendNativeDetailed(payload) {
+function sendNativeDetailed(payload, timeoutMs = 1500) {
   const started = Date.now();
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        error: `Timeout (${timeoutMs}ms)`,
+        data: null,
+        latencyMs: Date.now() - started
+      });
+    }, timeoutMs);
+
     try {
       chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
         const latencyMs = Date.now() - started;
         if (chrome.runtime.lastError || !response || response.type === "error") {
-          resolve({
+          finish({
             ok: false,
             error: chrome.runtime.lastError?.message || response?.message || "NativeHost unavailable",
             data: response || null,
@@ -212,10 +256,10 @@ function sendNativeDetailed(payload) {
         desktopConnected = true;
         lastTransport = "native-host";
         if (response?.version) lastDesktopVersion = response.version;
-        resolve({ ok: true, data: response, latencyMs });
+        finish({ ok: true, data: response, latencyMs });
       });
     } catch (err) {
-      resolve({ ok: false, error: String(err), data: null, latencyMs: Date.now() - started });
+      finish({ ok: false, error: String(err), data: null, latencyMs: Date.now() - started });
     }
   });
 }
@@ -672,109 +716,171 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === "GET_STATE") {
     (async () => {
-      await ensureConfigLoaded();
-      const diagnostics = await runConnectionDiagnostics();
-      if (diagnostics.connected && Date.now() - lastConfigSyncMs > 15_000) {
-        await syncConfigWithDesktop();
-      }
+      try {
+        await ensureConfigLoaded();
+        const diagnostics = await runConnectionDiagnostics();
+        if (diagnostics.connected && Date.now() - lastConfigSyncMs > 15_000) {
+          await withTimeout(syncConfigWithDesktop(), 1200, null);
+        }
 
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const activeUrl = activeTab?.url || "";
-      const currentHost = normalizeHost(activeUrl);
+        const tabs = await withTimeout(chrome.tabs.query({ active: true, currentWindow: true }), 800, []);
+        const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+        const activeUrl = activeTab?.url || "";
+        const currentHost = normalizeHost(activeUrl);
 
-      // Refresh live page video metadata on demand if scanning is allowed on this site
-      if (activeTab?.id && /^https?:\/\//i.test(activeUrl) && !isScanDisabledFor(currentHost)) {
-        try {
-          const fresh = await chrome.tabs.sendMessage(activeTab.id, { action: "COLLECT_PAGE_MEDIA" });
+        // Refresh live page video metadata on demand (bounded to 500ms so sleeping tabs never hang popup)
+        if (activeTab?.id && /^https?:\/\//i.test(activeUrl) && !isScanDisabledFor(currentHost)) {
+          const fresh = await withTimeout(
+            chrome.tabs.sendMessage(activeTab.id, { action: "COLLECT_PAGE_MEDIA" }),
+            500,
+            null
+          );
           if (fresh && fresh.metadata) {
             tabMetadata.set(activeTab.id, fresh.metadata);
           }
-        } catch {
-          // Restricted pages (chrome://, extensions, etc.) do not run content scripts.
         }
-      }
 
-      const streams = activeTab?.id ? getCombinedMediaForTab(activeTab.id, activeUrl) : [];
-      if (activeTab?.id) {
-        updateGlobalBadge(activeTab.id);
-      }
+        const streams = activeTab?.id ? getCombinedMediaForTab(activeTab.id, activeUrl) : [];
+        if (activeTab?.id) {
+          updateGlobalBadge(activeTab.id);
+        }
 
-      sendResponse({
-        desktopConnected: diagnostics.connected,
-        transport: diagnostics.transport,
-        diagnostics,
-        extensionId: chrome.runtime?.id || "",
-        extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
-        extensionEnabled: config.extensionEnabled,
-        interceptEnabled: config.interceptEnabled,
-        currentHost,
-        isSiteScanDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledScanDomains)),
-        isSiteAutoDownloadDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledAutoDownloadDomains)),
-        streams
-      });
+        sendResponse({
+          desktopConnected: diagnostics.connected,
+          transport: diagnostics.transport,
+          diagnostics,
+          extensionId: chrome.runtime?.id || "",
+          extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
+          extensionEnabled: config.extensionEnabled,
+          interceptEnabled: config.interceptEnabled,
+          currentHost,
+          isSiteScanDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledScanDomains)),
+          isSiteAutoDownloadDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledAutoDownloadDomains)),
+          streams
+        });
+      } catch (err) {
+        sendResponse({
+          desktopConnected: false,
+          transport: "offline",
+          diagnostics: {
+            connected: false,
+            transport: "offline",
+            extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
+            desktopVersion: "",
+            updateAvailableToReload: false,
+            bridge: { ok: false, latencyMs: 0, detail: String(err) },
+            nativeHost: { ok: false, latencyMs: 0, detail: "Chưa kiểm tra" },
+            diagnosisCode: "worker_error",
+            diagnosisSummary: "Lỗi nội bộ Service Worker khi kiểm tra trạng thái.",
+            steps: [
+              "1. Bấm 'Tải lại Extension' bên dưới để khởi động lại Service Worker.",
+              "2. Kiểm tra phần mềm JustDownIt đang chạy trên Windows."
+            ]
+          },
+          extensionId: chrome.runtime?.id || "",
+          extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
+          extensionEnabled: config.extensionEnabled,
+          interceptEnabled: config.interceptEnabled,
+          currentHost: "",
+          isSiteScanDisabled: false,
+          isSiteAutoDownloadDisabled: false,
+          streams: []
+        });
+      }
     })();
     return true;
   }
 
   if (msg.action === "RUN_DIAGNOSTICS") {
     (async () => {
-      await ensureConfigLoaded();
-      const diagnostics = await runConnectionDiagnostics();
-      sendResponse({ diagnostics });
+      try {
+        await ensureConfigLoaded();
+        const diagnostics = await runConnectionDiagnostics();
+        sendResponse({ diagnostics });
+      } catch (err) {
+        sendResponse({
+          diagnostics: {
+            connected: false,
+            transport: "offline",
+            bridge: { ok: false, latencyMs: 0, detail: String(err) },
+            nativeHost: { ok: false, latencyMs: 0, detail: "Lỗi kiểm tra" },
+            diagnosisCode: "diag_error",
+            diagnosisSummary: "Không thể chạy chẩn đoán kết nối.",
+            steps: ["1. Bấm 'Tải lại Extension' và thử lại."]
+          }
+        });
+      }
     })();
     return true;
   }
 
   if (msg.action === "TOGGLE_EXTENSION") {
     (async () => {
-      await ensureConfigLoaded();
-      config.extensionEnabled = Boolean(msg.enabled);
-      await persistConfig();
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      updateGlobalBadge(activeTab?.id);
-      sendResponse({ extensionEnabled: config.extensionEnabled });
+      try {
+        await ensureConfigLoaded();
+        config.extensionEnabled = Boolean(msg.enabled);
+        await persistConfig();
+        const tabs = await withTimeout(chrome.tabs.query({ active: true, currentWindow: true }), 500, []);
+        updateGlobalBadge(Array.isArray(tabs) ? tabs[0]?.id : undefined);
+        sendResponse({ ok: true, extensionEnabled: config.extensionEnabled });
+      } catch (err) {
+        sendResponse({ ok: false, extensionEnabled: config.extensionEnabled, error: String(err) });
+      }
     })();
     return true;
   }
 
   if (msg.action === "TOGGLE_INTERCEPT") {
     (async () => {
-      await ensureConfigLoaded();
-      config.interceptEnabled = Boolean(msg.enabled);
-      await persistConfig();
-      sendResponse({ interceptEnabled: config.interceptEnabled });
+      try {
+        await ensureConfigLoaded();
+        config.interceptEnabled = Boolean(msg.enabled);
+        await persistConfig();
+        sendResponse({ ok: true, interceptEnabled: config.interceptEnabled });
+      } catch (err) {
+        sendResponse({ ok: false, interceptEnabled: config.interceptEnabled, error: String(err) });
+      }
     })();
     return true;
   }
 
   if (msg.action === "TOGGLE_SITE_SCAN") {
     (async () => {
-      await ensureConfigLoaded();
-      const host = normalizeHost(msg.host);
-      const disabled = Boolean(msg.disabled);
-      config.disabledScanDomains = toggleHostInList(config.disabledScanDomains, host, disabled);
-      await persistConfig();
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (disabled && activeTab?.id) {
-        tabStreams.delete(activeTab.id);
-        tabMetadata.delete(activeTab.id);
+      try {
+        await ensureConfigLoaded();
+        const host = normalizeHost(msg.host);
+        const disabled = Boolean(msg.disabled);
+        config.disabledScanDomains = toggleHostInList(config.disabledScanDomains, host, disabled);
+        await persistConfig();
+        const tabs = await withTimeout(chrome.tabs.query({ active: true, currentWindow: true }), 500, []);
+        const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+        if (disabled && activeTab?.id) {
+          tabStreams.delete(activeTab.id);
+          tabMetadata.delete(activeTab.id);
+        }
+        if (activeTab?.id) {
+          updateGlobalBadge(activeTab.id);
+        }
+        sendResponse({ ok: true, isSiteScanDisabled: disabled });
+      } catch (err) {
+        sendResponse({ ok: false, isSiteScanDisabled: Boolean(msg.disabled), error: String(err) });
       }
-      if (activeTab?.id) {
-        updateGlobalBadge(activeTab.id);
-      }
-      sendResponse({ isSiteScanDisabled: disabled });
     })();
     return true;
   }
 
   if (msg.action === "TOGGLE_SITE_AUTO_DOWNLOAD") {
     (async () => {
-      await ensureConfigLoaded();
-      const host = normalizeHost(msg.host);
-      const disabled = Boolean(msg.disabled);
-      config.disabledAutoDownloadDomains = toggleHostInList(config.disabledAutoDownloadDomains, host, disabled);
-      await persistConfig();
-      sendResponse({ isSiteAutoDownloadDisabled: disabled });
+      try {
+        await ensureConfigLoaded();
+        const host = normalizeHost(msg.host);
+        const disabled = Boolean(msg.disabled);
+        config.disabledAutoDownloadDomains = toggleHostInList(config.disabledAutoDownloadDomains, host, disabled);
+        await persistConfig();
+        sendResponse({ ok: true, isSiteAutoDownloadDisabled: disabled });
+      } catch (err) {
+        sendResponse({ ok: false, isSiteAutoDownloadDisabled: Boolean(msg.disabled), error: String(err) });
+      }
     })();
     return true;
   }
@@ -787,22 +893,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === "DOWNLOAD_STREAM") {
     (async () => {
-      const cached = getCachedHeaderMetadata(msg.url);
-      const cookies = await getCookieHeaderForUrl(msg.url);
-      const ack = await sendToDesktop({
-        type: "add_download",
-        requestId: crypto.randomUUID(),
-        url: msg.url,
-        filename: msg.filename || (cached && cached.filename) || "",
-        cookies,
-        userAgent: navigator.userAgent,
-        referer: msg.referer || "",
-        mimeType: msg.mimeType || (cached && cached.mime) || "",
-        fileSize: typeof msg.fileSize === "number" && msg.fileSize > 0
-          ? msg.fileSize
-          : (cached && cached.size > 0 ? cached.size : -1)
-      });
-      sendResponse(ack);
+      try {
+        const cached = getCachedHeaderMetadata(msg.url);
+        const cookies = await getCookieHeaderForUrl(msg.url);
+        const ack = await sendToDesktop({
+          type: "add_download",
+          requestId: crypto.randomUUID(),
+          url: msg.url,
+          filename: msg.filename || (cached && cached.filename) || "",
+          cookies,
+          userAgent: navigator.userAgent,
+          referer: msg.referer || "",
+          mimeType: msg.mimeType || (cached && cached.mime) || "",
+          fileSize: typeof msg.fileSize === "number" && msg.fileSize > 0
+            ? msg.fileSize
+            : (cached && cached.size > 0 ? cached.size : -1)
+        });
+        sendResponse(ack);
+      } catch (err) {
+        sendResponse({ ok: false, message: String(err) });
+      }
     })();
     return true;
   }

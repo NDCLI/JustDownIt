@@ -438,6 +438,7 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
             sb.Append(CultureInfo.InvariantCulture, $"Access-Control-Allow-Origin: {corsOrigin}\r\n");
             sb.Append("Access-Control-Allow-Methods: POST, OPTIONS\r\n");
             sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
+            sb.Append("Access-Control-Allow-Private-Network: true\r\n");
         }
 
         if (bodyBytes.Length > 0)

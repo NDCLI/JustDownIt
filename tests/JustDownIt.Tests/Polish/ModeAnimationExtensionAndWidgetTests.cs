@@ -131,6 +131,11 @@ public sealed class ModeAnimationExtensionAndWidgetTests : IDisposable
         }
 
         Assert.Equal(NativeMessagingInstaller.DefaultDeterministicExtensionId, new string(chars));
+
+        // 4. Verify MV3 Chromium compliance: background.service_worker present, background.scripts absent
+        var bg = extDoc.RootElement.GetProperty("background");
+        Assert.Equal("background.js", bg.GetProperty("service_worker").GetString());
+        Assert.False(bg.TryGetProperty("scripts", out _), "Chromium MV3 rejects background.scripts alongside service_worker.");
     }
 
     private sealed class AcPowerProvider : ISystemPowerStatusProvider

@@ -22,8 +22,9 @@ public sealed class NamedPipeBridgeClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(requestJson);
 
+        var isPing = requestJson.Contains("\"ping\"", StringComparison.OrdinalIgnoreCase);
         var pipe = await TryConnectAsync(timeoutMs: 300, ct).ConfigureAwait(false);
-        if (pipe is null && _autoLaunchDesktop && TryLaunchDesktopMinimized())
+        if (pipe is null && !isPing && _autoLaunchDesktop && TryLaunchDesktopMinimized())
         {
             var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
             while (pipe is null && DateTimeOffset.UtcNow < deadline && !ct.IsCancellationRequested)
