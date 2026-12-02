@@ -50,7 +50,16 @@ public partial class ModeSwitcherControl : UserControl
             SyncCheckedButtons(SelectedMode);
             MoveCapsuleToMode(SelectedMode, animate: false);
         };
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                SyncCheckedButtons(SelectedMode);
+                MoveCapsuleToMode(SelectedMode, animate: false);
+            }
+        };
         SizeChanged += (_, _) => MoveCapsuleToMode(SelectedMode, animate: false);
+        ButtonsPanel.SizeChanged += (_, _) => MoveCapsuleToMode(SelectedMode, animate: false);
     }
 
     public DownloadPerformanceMode SelectedMode
@@ -128,15 +137,15 @@ public partial class ModeSwitcherControl : UserControl
 
     private void MoveCapsuleToMode(DownloadPerformanceMode mode, bool animate)
     {
-        if (!IsLoaded)
+        if (!IsLoaded || !IsVisible)
         {
             return;
         }
 
         var targetBtn = GetButtonForMode(mode);
-        if (targetBtn.ActualWidth <= 0)
+        if (targetBtn.ActualWidth <= 0 || TrackGrid.ActualWidth <= 0 || !TrackGrid.IsAncestorOf(targetBtn))
         {
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => MoveCapsuleToMode(mode, animate: false));
+            // Never loop on Dispatcher.BeginInvoke; SizeChanged / IsVisibleChanged will position the capsule once laid out.
             return;
         }
 

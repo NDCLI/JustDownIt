@@ -132,7 +132,6 @@ public sealed class WindowNavigator : IWindowNavigator
     public void ShowSettingsWindow()
     {
         var vm = _services.GetRequiredService<SettingsViewModel>();
-        vm.LoadFromSettings();
 
         var window = new SettingsWindow(vm, _services.GetRequiredService<ThemeManagerService>())
         {

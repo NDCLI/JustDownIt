@@ -19,7 +19,11 @@ public partial class SettingsWindow : AppFluentWindow
 
         _viewModel.CloseRequested += OnCloseRequested;
         SourceInitialized += (_, _) => _themeManager.ApplyToWindow(this);
-        Loaded += (_, _) => _ = _viewModel.CheckMediaToolsCommand.ExecuteAsync(null);
+        Loaded += (_, _) =>
+        {
+            _ = _viewModel.CheckMediaToolsCommand.ExecuteAsync(null);
+            _ = _viewModel.RefreshDetectedBrowsersCommand.ExecuteAsync(null);
+        };
         Closed += (_, _) =>
         {
             _viewModel.CloseRequested -= OnCloseRequested;
@@ -34,11 +38,28 @@ public partial class SettingsWindow : AppFluentWindow
 
     private void OnCloseRequested(object? sender, bool saved)
     {
-        Dispatcher.Invoke(() =>
+        void ApplyClose()
         {
             _saved = saved;
-            DialogResult = saved;
+            try
+            {
+                DialogResult = saved;
+            }
+            catch (InvalidOperationException)
+            {
+                // Window not shown modally or already closing.
+            }
+
             Close();
-        });
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ApplyClose();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(ApplyClose);
+        }
     }
 }

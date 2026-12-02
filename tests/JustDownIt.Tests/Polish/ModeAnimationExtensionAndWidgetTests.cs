@@ -138,6 +138,120 @@ public sealed class ModeAnimationExtensionAndWidgetTests : IDisposable
         Assert.False(bg.TryGetProperty("scripts", out _), "Chromium MV3 rejects background.scripts alongside service_worker.");
     }
 
+    [Fact]
+    public async Task SettingsViewModel_DoesNotBlockUiThreadWithBrowserScan_AndModeSwitcherNeverFreezesDispatcherWhenHidden()
+    {
+        // 1. SettingsViewModel must NOT invoke disk/registry browser scan synchronously during construction/LoadFromSettings
+        var configPath = Path.Combine(_tempDir, "settings_fast.json");
+        var store = new PortableSettingsStore(configPath);
+        var settings = new PortableSettings();
+        var stubInstaller = new TrackingNativeInstaller();
+        using var themeManager = new ThemeManagerService();
+        using var vm = new SettingsViewModel(
+            settings,
+            store,
+            new TokenBucketBandwidthLimiter(),
+            themeManager,
+            new NoOpStartup(),
+            new NoOpClipboard(),
+            nativeMessagingInstaller: stubInstaller);
+
+        Assert.Equal(0, stubInstaller.DetectCallCount);
+        await vm.RefreshDetectedBrowsersCommand.ExecuteAsync(null);
+        Assert.Equal(1, stubInstaller.DetectCallCount);
+
+        // 2. ModeSwitcherControl inside a collapsed container (ActualWidth == 0) must NEVER starve DispatcherPriority.Input
+        Exception? staException = null;
+        var inputProcessed = false;
+        var sta = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            try
+            {
+                var switcher = new ModeSwitcherControl
+                {
+                    Visibility = System.Windows.Visibility.Collapsed
+                };
+                var host = new System.Windows.Window
+                {
+                    Width = 400,
+                    Height = 200,
+                    WindowStyle = System.Windows.WindowStyle.None,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    Left = -20000,
+                    Top = -20000,
+                    Content = switcher
+                };
+
+                host.Show();
+                switcher.SelectedMode = DownloadPerformanceMode.Eco;
+                switcher.SelectedMode = DownloadPerformanceMode.Turbo;
+                switcher.SelectedMode = DownloadPerformanceMode.Auto;
+
+                // Queue an Input-priority callback; before the fix, the infinite Loaded loop starved Input forever!
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+                {
+                    inputProcessed = true;
+                    frame.Continue = false;
+                });
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+                host.Close();
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                dispatcher.InvokeShutdown();
+            }
+        });
+
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(TimeSpan.FromSeconds(5)), "ModeSwitcherControl froze the WPF Dispatcher thread!");
+        Assert.Null(staException);
+        Assert.True(inputProcessed);
+    }
+
+    private sealed class TrackingNativeInstaller : INativeMessagingInstaller
+    {
+        public int DetectCallCount;
+        public string BuildChromiumManifestJson(string nativeHostExePath, string extensionId) => "{}";
+        public string BuildChromiumManifestJson(string nativeHostExePath, IEnumerable<string> extensionIds) => "{}";
+        public string BuildFirefoxManifestJson(string nativeHostExePath, string firefoxAddonId) => "{}";
+        public IReadOnlyList<DetectedBrowserInfo> DetectInstalledBrowsers()
+        {
+            Interlocked.Increment(ref DetectCallCount);
+            return [];
+        }
+
+        public string EnsureExtensionDirectorySynchronized() => string.Empty;
+        public BrowserAutoInstallResult AutoDetectAndInstallAll(string? customExtensionId = null, bool openBrowserExtensionPages = false) =>
+            new([], 0, string.Empty, NativeMessagingInstaller.DefaultDeterministicExtensionId, "OK");
+        public bool SyncExtensionAndHostOnStartup() => true;
+        public IReadOnlyList<string> InstallAll(string chromeExtensionId, string firefoxAddonId = NativeMessagingInstaller.DefaultFirefoxAddonId) => [];
+        public void UninstallAll() { }
+    }
+
+    private sealed class NoOpStartup : IStartupRegistryService
+    {
+        public bool IsEnabled() => false;
+        public void SetEnabled(bool enable, string executablePath) { }
+    }
+
+    private sealed class NoOpClipboard : IClipboardMonitorService
+    {
+        public bool IsMonitoring => false;
+        public event EventHandler<ClipboardUrlDetectedEventArgs>? UrlsDetected { add { } remove { } }
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
     private sealed class AcPowerProvider : ISystemPowerStatusProvider
     {
         public event EventHandler? PowerModeChanged { add { } remove { } }

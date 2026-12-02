@@ -472,7 +472,13 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
 
                 try
                 {
-                    using var stream = new FileStream(prefPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    var fi = new FileInfo(prefPath);
+                    if (fi.Length <= 0 || fi.Length > 16 * 1024 * 1024)
+                    {
+                        continue;
+                    }
+
+                    using var stream = new FileStream(prefPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     using var doc = JsonDocument.Parse(stream);
                     var found = FindJustDownItExtensionIdInPreferencesJson(doc.RootElement);
                     if (!string.IsNullOrWhiteSpace(found))
@@ -633,7 +639,25 @@ public sealed class NativeMessagingInstaller : INativeMessagingInstaller
         foreach (var file in Directory.GetFiles(sourceDir))
         {
             var destFile = Path.Combine(destDir, Path.GetFileName(file));
-            File.Copy(file, destFile, overwrite: true);
+            try
+            {
+                var srcInfo = new FileInfo(file);
+                if (File.Exists(destFile))
+                {
+                    var dstInfo = new FileInfo(destFile);
+                    if (dstInfo.Length == srcInfo.Length &&
+                        dstInfo.LastWriteTimeUtc == srcInfo.LastWriteTimeUtc)
+                    {
+                        continue;
+                    }
+                }
+
+                File.Copy(file, destFile, overwrite: true);
+            }
+            catch (IOException)
+            {
+                // Skip transiently locked files (e.g. browser reading extension assets).
+            }
         }
 
         foreach (var subDir in Directory.GetDirectories(sourceDir))

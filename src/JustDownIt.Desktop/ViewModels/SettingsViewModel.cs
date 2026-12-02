@@ -453,7 +453,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 BrowserExtensionId = NativeMessagingInstaller.DefaultDeterministicExtensionId;
             }
 
-            RefreshDetectedBrowsers();
             AppearanceStatusMessage = string.IsNullOrWhiteSpace(_themeManager.LastEffectiveMaterial)
                 ? string.Empty
                 : _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
@@ -862,18 +861,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void RefreshDetectedBrowsers()
+    private async Task RefreshDetectedBrowsersAsync()
     {
-        DetectedBrowsers.Clear();
-        if (_nativeMessagingInstaller is null)
+        if (_nativeMessagingInstaller is null || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
         try
         {
-            ExtensionDirectoryPath = _nativeMessagingInstaller.EnsureExtensionDirectorySynchronized();
-            var browsers = _nativeMessagingInstaller.DetectInstalledBrowsers();
+            var (extDir, browsers) = await Task.Run(() =>
+            {
+                var dir = _nativeMessagingInstaller.EnsureExtensionDirectorySynchronized();
+                var list = _nativeMessagingInstaller.DetectInstalledBrowsers();
+                return (dir, list);
+            });
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            ExtensionDirectoryPath = extDir;
+            DetectedBrowsers.Clear();
             foreach (var b in browsers)
             {
                 DetectedBrowsers.Add(b);
@@ -886,18 +896,24 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void AutoDetectAndInstallBrowsers()
+    private async Task AutoDetectAndInstallBrowsersAsync()
     {
-        if (_nativeMessagingInstaller is null)
+        if (_nativeMessagingInstaller is null || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
         try
         {
-            var result = _nativeMessagingInstaller.AutoDetectAndInstallAll(
-                customExtensionId: BrowserExtensionId,
-                openBrowserExtensionPages: true);
+            var customId = BrowserExtensionId;
+            var result = await Task.Run(() => _nativeMessagingInstaller.AutoDetectAndInstallAll(
+                customExtensionId: customId,
+                openBrowserExtensionPages: true));
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
 
             ExtensionDirectoryPath = result.ExtensionDirectory;
             if (string.IsNullOrWhiteSpace(BrowserExtensionId))
@@ -940,7 +956,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void InstallBrowserIntegration()
+    private async Task InstallBrowserIntegrationAsync()
     {
         if (_nativeMessagingInstaller is null)
         {
@@ -952,16 +968,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             : BrowserExtensionId.Trim();
         BrowserExtensionId = id;
 
-        var keys = _nativeMessagingInstaller.InstallAll(id);
-        RefreshDetectedBrowsers();
+        var keys = await Task.Run(() => _nativeMessagingInstaller.InstallAll(id));
+        await RefreshDetectedBrowsersAsync();
         BrowserIntegrationStatus = $"Registered NativeHost for {keys.Count} browser(s) (Chrome/Edge/Brave/CocCoc/Vivaldi/Firefox).";
     }
 
     [RelayCommand]
-    private void UninstallBrowserIntegration()
+    private async Task UninstallBrowserIntegrationAsync()
     {
-        _nativeMessagingInstaller?.UninstallAll();
-        RefreshDetectedBrowsers();
+        if (_nativeMessagingInstaller is not null)
+        {
+            await Task.Run(_nativeMessagingInstaller.UninstallAll);
+        }
+
+        await RefreshDetectedBrowsersAsync();
         BrowserIntegrationStatus = "Removed browser Native Messaging host entries.";
     }
 
