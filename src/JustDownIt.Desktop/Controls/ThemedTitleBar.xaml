@@ -1,0 +1,314 @@
+<UserControl x:Class="JustDownIt.Desktop.Controls.ThemedTitleBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="RootControl"
+             Height="36"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+        <Style x:Key="CaptionBtnBase" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TitleBarText}" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#24FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3CFFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CaptionCloseBtn" TargetType="Button" BasedOn="{StaticResource CaptionBtnBase}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFE81123" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFC50F1F" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- macOS Traffic Light circular button -->
+        <Style x:Key="MacTrafficBtn" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="13" />
+            <Setter Property="Height" Value="13" />
+            <Setter Property="Margin" Value="0,0,7,0" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#B0000000" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Ellipse Fill="{TemplateBinding Background}"
+                                     Stroke="#40000000"
+                                     StrokeThickness="0.8" />
+                            <ContentPresenter x:Name="Glyph"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="0,-1,0,0"
+                                              Opacity="0" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Glyph" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Windows XP Glossy rounded square button -->
+        <Style x:Key="XpCaptionBtn" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="23" />
+            <Setter Property="Height" Value="23" />
+            <Setter Property="Margin" Value="3,0,0,0" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontFamily" Value="Tahoma" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                CornerRadius="4"
+                                BorderBrush="#DDF0F6FF"
+                                BorderThickness="1.2"
+                                Background="{TemplateBinding Background}">
+                            <Grid>
+                                <Border VerticalAlignment="Top" Height="10" CornerRadius="3,3,0,0" Background="#48FFFFFF" />
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.92" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Windows 98 Classic 3D beveled button -->
+        <Style x:Key="Win98CaptionBtn" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="19" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="Foreground" Value="#111111" />
+            <Setter Property="FontFamily" Value="Tahoma" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Outer" Background="#FFD4D0C8" BorderThickness="1.2" BorderBrush="#FFFFFFFF">
+                            <Border x:Name="Inner" BorderThickness="0,0,1.2,1.2" BorderBrush="#FF404040">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                            </Border>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Outer" Property="BorderBrush" Value="#FF404040" />
+                                <Setter TargetName="Inner" Property="BorderBrush" Value="#FFFFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Linux Adwaita / Ubuntu circular button -->
+        <Style x:Key="LinuxCircleBtn" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TitleBarText}" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="12" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.86" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Border x:Name="BarContainer"
+            Background="{DynamicResource App.TitleBarBg}"
+            BorderBrush="{DynamicResource App.TitleBarBorder}"
+            BorderThickness="0,0,0,1"
+            MouseLeftButtonDown="OnTitleBarMouseDown">
+        <Grid>
+            <!-- Top glass / XP specular gloss overlay -->
+            <Border x:Name="GlossOverlay"
+                    VerticalAlignment="Top"
+                    Height="17"
+                    IsHitTestVisible="False"
+                    Visibility="{DynamicResource App.TitleBarGlossVisibility}">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#4CFFFFFF" Offset="0" />
+                        <GradientStop Color="#12FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Left macOS Traffic Lights cluster -->
+            <StackPanel x:Name="MacTrafficCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Margin="12,0,0,0"
+                        Visibility="Collapsed">
+                <Button x:Name="MacCloseBtn" Style="{StaticResource MacTrafficBtn}" Background="#FFFF5F56" Content="×" Click="OnCloseClicked" ToolTip="Close" />
+                <Button x:Name="MacMinBtn" Style="{StaticResource MacTrafficBtn}" Background="#FFFFBD2E" Content="–" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                <Button x:Name="MacMaxBtn" Style="{StaticResource MacTrafficBtn}" Background="#FF27C93F" Content="+" Click="OnMaximizeClicked" ToolTip="Maximize" />
+            </StackPanel>
+
+            <!-- Title & App Icon (Left-aligned on Windows, Centered on macOS/GNOME) -->
+            <StackPanel x:Name="TitleCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Margin="12,0,12,0"
+                        IsHitTestVisible="False">
+                <Image x:Name="AppIconImg"
+                       Source="pack://application:,,,/Resources/AppIcon.ico"
+                       Width="16"
+                       Height="16"
+                       Margin="0,0,8,0"
+                       VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleText"
+                           Text="{Binding Title, ElementName=RootControl}"
+                           Foreground="{DynamicResource App.TitleBarText}"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <!-- Right Standard Fluent / Metro / Breeze buttons -->
+            <StackPanel x:Name="StandardButtonsCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center">
+                <Button x:Name="StdMinBtn" Style="{StaticResource CaptionBtnBase}" Content="&#xE921;" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                <Button x:Name="StdMaxBtn" Style="{StaticResource CaptionBtnBase}" Content="&#xE922;" Click="OnMaximizeClicked" ToolTip="Maximize / Restore" />
+                <Button x:Name="StdCloseBtn" Style="{StaticResource CaptionCloseBtn}" Content="&#xE8BB;" Click="OnCloseClicked" ToolTip="Close" />
+            </StackPanel>
+
+            <!-- Right Windows XP Glossy buttons -->
+            <StackPanel x:Name="XpButtonsCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,0"
+                        Visibility="Collapsed">
+                <Button x:Name="XpMinBtn" Style="{StaticResource XpCaptionBtn}" Background="#FF2D76E8" Content="_" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                <Button x:Name="XpMaxBtn" Style="{StaticResource XpCaptionBtn}" Background="#FF2D76E8" Content="□" Click="OnMaximizeClicked" ToolTip="Maximize" />
+                <Button x:Name="XpCloseBtn" Style="{StaticResource XpCaptionBtn}" Background="#FFD94425" Content="×" Click="OnCloseClicked" ToolTip="Close" />
+            </StackPanel>
+
+            <!-- Right Windows 7 Aero joined glass pill buttons -->
+            <Border x:Name="AeroButtonsCluster"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,0,8,0"
+                    CornerRadius="0,0,5,5"
+                    BorderBrush="#99FFFFFF"
+                    BorderThickness="1,0,1,1"
+                    Background="#38FFFFFF"
+                    Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="AeroMinBtn" Style="{StaticResource CaptionBtnBase}" Width="30" Height="22" Content="&#xE921;" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                    <Border Width="1" Background="#55FFFFFF" />
+                    <Button x:Name="AeroMaxBtn" Style="{StaticResource CaptionBtnBase}" Width="30" Height="22" Content="&#xE922;" Click="OnMaximizeClicked" ToolTip="Maximize" />
+                    <Border Width="1" Background="#55FFFFFF" />
+                    <Button x:Name="AeroCloseBtn" Style="{StaticResource CaptionCloseBtn}" Width="44" Height="22" Background="#D8C9382B" Foreground="White" Content="&#xE8BB;" Click="OnCloseClicked" ToolTip="Close" />
+                </StackPanel>
+            </Border>
+
+            <!-- Right Windows 98 Classic 3D beveled buttons -->
+            <StackPanel x:Name="Win98ButtonsCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,6,0"
+                        Visibility="Collapsed">
+                <Button x:Name="Win98MinBtn" Style="{StaticResource Win98CaptionBtn}" Content="_" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                <Button x:Name="Win98MaxBtn" Style="{StaticResource Win98CaptionBtn}" Content="□" Click="OnMaximizeClicked" ToolTip="Maximize" />
+                <Button x:Name="Win98CloseBtn" Style="{StaticResource Win98CaptionBtn}" Content="×" Click="OnCloseClicked" ToolTip="Close" />
+            </StackPanel>
+
+            <!-- Right Linux GNOME Adwaita / Ubuntu Yaru circular pill buttons -->
+            <StackPanel x:Name="LinuxButtonsCluster"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,10,0"
+                        Visibility="Collapsed">
+                <Button x:Name="LinuxMinBtn" Style="{StaticResource LinuxCircleBtn}" Background="#24FFFFFF" Content="–" Click="OnMinimizeClicked" ToolTip="Minimize" />
+                <Button x:Name="LinuxMaxBtn" Style="{StaticResource LinuxCircleBtn}" Background="#24FFFFFF" Content="□" Click="OnMaximizeClicked" ToolTip="Maximize" />
+                <Button x:Name="LinuxCloseBtn" Style="{StaticResource LinuxCircleBtn}" Background="#30FFFFFF" Content="×" Click="OnCloseClicked" ToolTip="Close" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

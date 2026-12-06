@@ -24,11 +24,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="{loc:Loc Torrent_Title}" Grid.Row="0" ShowMaximize="True" ShowMinimize="False">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Resources/AppIcon.ico" Width="16" Height="16" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+        <controls:ThemedTitleBar Title="{loc:Loc Torrent_Title}" Grid.Row="0" ShowMaximize="True" ShowMinimize="False" Margin="-16,-16,-16,0" />
 
         <!-- Source & Options Card (visible when adding new Torrent / Magnet) -->
         <Border Style="{StaticResource AppCardStyle}"

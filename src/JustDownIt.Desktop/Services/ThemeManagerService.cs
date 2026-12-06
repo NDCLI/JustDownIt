@@ -45,6 +45,7 @@ public sealed class ThemeManagerService : IDisposable
     public string LastEffectiveMaterial { get; private set; } = string.Empty;
 
     public event EventHandler? AppearanceChanged;
+    public static event EventHandler? GlobalAppearanceChanged;
 
     public static bool ResolveIsDark(string? themeName, Func<bool>? readWindowsIsDark = null)
     {
@@ -166,7 +167,7 @@ public sealed class ThemeManagerService : IDisposable
             CustomCardColorHex = NormalizeOptionalHex(source.CustomCardColorHex),
             CustomProgressColorHex = NormalizeOptionalHex(source.CustomProgressColorHex),
             FontFamilyName = string.IsNullOrWhiteSpace(source.FontFamilyName) ? "Segoe UI" : source.FontFamilyName.Trim(),
-            ButtonCornerRadius = Math.Round(Math.Clamp(source.ButtonCornerRadius, 2.0, 14.0), 0),
+            ButtonCornerRadius = Math.Round(Math.Clamp(source.ButtonCornerRadius, 0.0, 14.0), 0),
             UseSystemAccent = source.UseSystemAccent,
             WindowBackdrop = WindowTransparencyHelper.NormalizeBackdropName(source.WindowBackdrop),
             BackdropBlurStrength = Math.Clamp(source.BackdropBlurStrength, 0, 100),
@@ -174,7 +175,7 @@ public sealed class ThemeManagerService : IDisposable
             TextSize = string.IsNullOrWhiteSpace(source.TextSize) ? "Normal" : source.TextSize,
             BaseFontSize = Math.Round(Math.Clamp(source.BaseFontSize, 11.0, 20.0), 1),
             CardMaxWidth = Math.Round(Math.Clamp(source.CardMaxWidth, 560.0, 1600.0), 0),
-            CardCornerRadius = Math.Round(Math.Clamp(source.CardCornerRadius, 4.0, 20.0), 0),
+            CardCornerRadius = Math.Round(Math.Clamp(source.CardCornerRadius, 0.0, 20.0), 0),
             CardPadding = Math.Round(Math.Clamp(source.CardPadding, 8.0, 28.0), 0),
             SidebarWidth = Math.Round(Math.Clamp(source.SidebarWidth, 210.0, 340.0), 0),
             WindowOpacity = Math.Round(Math.Clamp(source.WindowOpacity, 0.30, 1.00), 2),
@@ -321,6 +322,7 @@ public sealed class ThemeManagerService : IDisposable
         }
 
         AppearanceChanged?.Invoke(this, EventArgs.Empty);
+        GlobalAppearanceChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private static void ApplyDesignTokens(
@@ -336,6 +338,17 @@ public sealed class ThemeManagerService : IDisposable
         SetBrush(resources, "App.CardInnerBg", palette.CardInner);
         SetBrush(resources, "App.CardBorder", palette.CardBorder);
         SetBrush(resources, "App.DividerBrush", palette.CardBorder);
+
+        // Authentic OS Chrome TitleBar dynamic tokens
+        resources["App.ChromeStyle"] = palette.ChromeStyle;
+        var titleBarBrush = BuildTitleBarBrush(palette);
+        resources["App.TitleBarBg"] = titleBarBrush;
+        SetBrush(resources, "App.TitleBarText", palette.EffectiveTitleBarText);
+        SetBrush(resources, "App.TitleBarBorder", palette.ChromeStyle == OsChromeStyle.KdeBreeze
+            ? palette.Accent
+            : palette.CardBorder);
+        resources["App.TitleBarGlossVisibility"] = palette.HasGlossHighlight ? Visibility.Visible : Visibility.Collapsed;
+        resources["App.CardBorderThickness"] = palette.HasClassicBevel ? new Thickness(2) : new Thickness(1);
 
         if (isDark)
         {
@@ -480,6 +493,47 @@ public sealed class ThemeManagerService : IDisposable
         {
             return "#2563EB";
         }
+    }
+
+    public static Brush BuildTitleBarBrush(AppearancePalette palette)
+    {
+        var start = palette.EffectiveTitleBarStart;
+        var end = palette.EffectiveTitleBarEnd;
+
+        if (palette.ChromeStyle is OsChromeStyle.WinXP or OsChromeStyle.WinXPOlive or OsChromeStyle.WinXPRoyale)
+        {
+            var topHighlight = AppearancePaletteBuilder.Mix(end, Colors.White, 0.28);
+            var deepBottom = AppearancePaletteBuilder.Mix(start, Colors.Black, 0.14);
+            var xpBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1)
+            };
+            xpBrush.GradientStops.Add(new GradientStop(topHighlight, 0.0));
+            xpBrush.GradientStops.Add(new GradientStop(end, 0.22));
+            xpBrush.GradientStops.Add(new GradientStop(start, 0.65));
+            xpBrush.GradientStops.Add(new GradientStop(deepBottom, 1.0));
+            xpBrush.Freeze();
+            return xpBrush;
+        }
+
+        if (palette.ChromeStyle == OsChromeStyle.Win98Classic)
+        {
+            var win98Brush = new LinearGradientBrush(start, end, new Point(0, 0.5), new Point(1, 0.5));
+            win98Brush.Freeze();
+            return win98Brush;
+        }
+
+        if (start != end)
+        {
+            var grad = new LinearGradientBrush(start, end, new Point(0, 0), new Point(0, 1));
+            grad.Freeze();
+            return grad;
+        }
+
+        var solid = new SolidColorBrush(start);
+        solid.Freeze();
+        return solid;
     }
 
     private static void SetBrush(ResourceDictionary resources, string key, Color color)

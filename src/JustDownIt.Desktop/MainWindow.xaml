@@ -27,11 +27,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="JustDownIt - From Longtygu with Luv &lt;3" Grid.Row="0">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Resources/AppIcon.ico" Width="18" Height="18" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+        <controls:ThemedTitleBar Title="JustDownIt - From Longtygu with Luv &lt;3" Grid.Row="0" />
 
         <!-- Top Action & Search Toolbar -->
         <Border Grid.Row="1"

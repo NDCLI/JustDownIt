@@ -22,7 +22,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="Remote ZIP — Chọn tệp tải lẻ (HTTP Range)" Grid.Row="0" ShowMaximize="True" ShowMinimize="False" />
+        <controls:ThemedTitleBar Title="Remote ZIP — Chọn tệp tải lẻ (HTTP Range)" Grid.Row="0" ShowMaximize="True" ShowMinimize="False" Margin="-16,-16,-16,0" />
 
         <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,8" Padding="12">
             <StackPanel>

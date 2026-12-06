@@ -19,7 +19,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="{loc:Loc Media_Title}" Grid.Row="0" ShowMaximize="False" />
+        <controls:ThemedTitleBar Title="{loc:Loc Media_Title}" Grid.Row="0" ShowMaximize="False" Margin="-16,-16,-16,0" />
 
         <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,10">
             <StackPanel>

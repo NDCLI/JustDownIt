@@ -9,6 +9,7 @@ using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
 using JustDownIt.Core.Protocols;
 using JustDownIt.Core.Updates;
+using JustDownIt.Desktop.Controls;
 using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.Localization;
 using JustDownIt.Desktop.Services;
@@ -143,6 +144,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _selectedThemePreset = "Default";
+
+    [ObservableProperty]
+    private string _selectedThemeCategoryFilter = "All";
+
+    [ObservableProperty]
+    private ThemePreviewSnapshot? _liveThemePreview;
+
+    public ObservableCollection<ThemePresetDefinition> FilteredThemePresets { get; } = [];
 
     [ObservableProperty]
     private string _accentColorHex = "#2563EB";
@@ -580,12 +589,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AppearanceStatusMessage = string.IsNullOrWhiteSpace(_themeManager.LastEffectiveMaterial)
                 ? string.Empty
                 : _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
+
+            RefreshFilteredThemePresets();
         }
         finally
         {
             _syncingPercent = false;
             _isLoading = false;
         }
+
+        UpdateLiveThemePreview();
     }
 
     partial void OnSelectedLanguageChanged(string value)
@@ -597,7 +610,48 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     partial void OnSelectedThemeChanged(string value) => PreviewAppearanceIfReady();
-    partial void OnSelectedThemePresetChanged(string value) => PreviewAppearanceIfReady();
+
+    partial void OnSelectedThemePresetChanged(string value)
+    {
+        if (!_isLoading && !string.IsNullOrWhiteSpace(value))
+        {
+            ApplyThemePreset(value);
+        }
+    }
+
+    partial void OnSelectedThemeCategoryFilterChanged(string value) => RefreshFilteredThemePresets();
+
+    partial void OnCustomSurfaceColorHexChanged(string value) => UpdateLiveThemePreview();
+    partial void OnCustomCardColorHexChanged(string value) => UpdateLiveThemePreview();
+    partial void OnCustomProgressColorHexChanged(string value) => UpdateLiveThemePreview();
+    partial void OnAccentColorHexChanged(string value) => UpdateLiveThemePreview();
+
+    [RelayCommand]
+    private void SetThemeCategoryFilter(string? category)
+    {
+        SelectedThemeCategoryFilter = string.IsNullOrWhiteSpace(category) ? "All" : category.Trim();
+    }
+
+    private void RefreshFilteredThemePresets()
+    {
+        var prevSelected = SelectedThemePreset;
+        FilteredThemePresets.Clear();
+        foreach (var preset in ThemePresets)
+        {
+            if (string.Equals(SelectedThemeCategoryFilter, "All", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(preset.Category, SelectedThemeCategoryFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredThemePresets.Add(preset);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(prevSelected) &&
+            !FilteredThemePresets.Any(p => string.Equals(p.Id, prevSelected, StringComparison.OrdinalIgnoreCase)))
+        {
+            var current = AppearancePaletteBuilder.ResolvePreset(prevSelected);
+            FilteredThemePresets.Insert(0, current);
+        }
+    }
     partial void OnSelectedFontFamilyChanged(string value) => PreviewAppearanceIfReady();
     partial void OnButtonCornerRadiusChanged(double value) => PreviewAppearanceIfReady();
     partial void OnUseSystemAccentChanged(bool value) => PreviewAppearanceIfReady();
@@ -743,7 +797,38 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         };
 
         _themeManager.ApplyAppearance(previewSettings);
+        UpdateLiveThemePreview();
         AppearanceStatusMessage = _localization.Format("Settings_LiveAppliedStatus", _themeManager.LastEffectiveMaterial);
+    }
+
+    private void UpdateLiveThemePreview()
+    {
+        var isDark = ThemeManagerService.ResolveIsDark(SelectedTheme);
+        var preset = AppearancePaletteBuilder.ResolvePreset(SelectedThemePreset);
+        var palette = AppearancePaletteBuilder.Build(
+            isDark: isDark,
+            accentHex: string.IsNullOrWhiteSpace(AccentColorHex) ? preset.AccentHex : AccentColorHex.Trim(),
+            windowOpacity: 1.0,
+            backdropType: SelectedBackdrop,
+            cardOpacity: 1.0,
+            cardTintStrength: CardTintStrength,
+            useSystemAccent: UseSystemAccent,
+            backdropBlurStrength: BackdropBlurStrength,
+            themePreset: preset.Id,
+            customSurfaceHex: CustomSurfaceColorHex?.Trim(),
+            customCardHex: CustomCardColorHex?.Trim(),
+            customProgressHex: CustomProgressColorHex?.Trim());
+
+        LiveThemePreview = new ThemePreviewSnapshot(
+            DisplayName: preset.DisplayName,
+            Description: preset.Description,
+            ChromeBadgeLabel: preset.ChromeBadgeLabel,
+            ModeLabel: isDark ? "Tối / Dark" : "Sáng / Light",
+            FontFamilyName: string.IsNullOrWhiteSpace(SelectedFontFamily) ? preset.RecommendedFont : SelectedFontFamily,
+            CardCornerRadius: CardCornerRadius,
+            ButtonCornerRadius: ButtonCornerRadius,
+            IsDark: isDark,
+            Palette: palette);
     }
 
     public void RevertPreview()
@@ -766,8 +851,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             SelectedThemePreset = preset.Id;
+            SelectedTheme = preset.RecommendedMode;
             UseSystemAccent = false;
             AccentColorHex = preset.AccentHex;
+            SelectedFontFamily = preset.RecommendedFont;
             CustomSurfaceColorHex = string.Empty;
             CustomCardColorHex = string.Empty;
             CustomProgressColorHex = string.Empty;
@@ -783,7 +870,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                     WindowOpacity = 0.82;
                 }
             }
-            else if (string.Equals(preset.Id, "HighContrast", StringComparison.OrdinalIgnoreCase))
+            else
             {
                 SelectedBackdrop = "None";
                 WindowTransparencyPercent = 0;
@@ -866,48 +953,49 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Import JustDownIt Theme",
-                Filter = "JustDownIt Theme (*.json)|*.json"
+                Title = "Import Theme (JustDownIt JSON / Base16 YAML / pywal colors.json)",
+                Filter = "All Supported Themes (*.json;*.yaml;*.yml)|*.json;*.yaml;*.yml|JustDownIt / pywal JSON (*.json)|*.json|Base16 YAML (*.yaml;*.yml)|*.yaml;*.yml"
             };
             if (dialog.ShowDialog() != true)
             {
                 return;
             }
 
-            var json = System.IO.File.ReadAllText(dialog.FileName);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            var root = doc.RootElement;
+            var content = System.IO.File.ReadAllText(dialog.FileName);
+            var imported = ExternalThemeImporter.ParseFileContent(dialog.FileName, content);
             _isLoading = true;
             _syncingPercent = true;
             try
             {
-                if (root.TryGetProperty("Theme", out var p) && p.GetString() is { } v1) SelectedTheme = v1;
-                if (root.TryGetProperty("ThemePreset", out p) && p.GetString() is { } v2) SelectedThemePreset = v2;
-                if (root.TryGetProperty(nameof(AccentColorHex), out p) && p.GetString() is { } v3) AccentColorHex = v3;
-                if (root.TryGetProperty(nameof(CustomSurfaceColorHex), out p)) CustomSurfaceColorHex = p.GetString() ?? string.Empty;
-                if (root.TryGetProperty(nameof(CustomCardColorHex), out p)) CustomCardColorHex = p.GetString() ?? string.Empty;
-                if (root.TryGetProperty(nameof(CustomProgressColorHex), out p)) CustomProgressColorHex = p.GetString() ?? string.Empty;
-                if (root.TryGetProperty("FontFamilyName", out p) && p.GetString() is { } v4) SelectedFontFamily = v4;
-                if (root.TryGetProperty(nameof(BaseFontSize), out p) && p.TryGetDouble(out var d1)) BaseFontSize = d1;
-                if (root.TryGetProperty(nameof(CardCornerRadius), out p) && p.TryGetDouble(out var d2)) CardCornerRadius = d2;
-                if (root.TryGetProperty(nameof(ButtonCornerRadius), out p) && p.TryGetDouble(out var d3)) ButtonCornerRadius = d3;
-                if (root.TryGetProperty(nameof(CardPadding), out p) && p.TryGetDouble(out var d4)) CardPadding = d4;
-                if (root.TryGetProperty("WindowBackdrop", out p) && p.GetString() is { } v5) SelectedBackdrop = v5;
-                if (root.TryGetProperty(nameof(BackdropBlurStrength), out p) && p.TryGetInt32(out var i1)) BackdropBlurStrength = i1;
-                if (root.TryGetProperty(nameof(WindowOpacity), out p) && p.TryGetDouble(out var d5))
+                SelectedTheme = imported.ThemeMode;
+                if (!string.IsNullOrWhiteSpace(imported.ThemePreset)) SelectedThemePreset = imported.ThemePreset;
+                if (!string.IsNullOrWhiteSpace(imported.AccentColorHex)) AccentColorHex = imported.AccentColorHex;
+                CustomSurfaceColorHex = imported.CustomSurfaceColorHex ?? string.Empty;
+                CustomCardColorHex = imported.CustomCardColorHex ?? string.Empty;
+                CustomProgressColorHex = imported.CustomProgressColorHex ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(imported.FontFamilyName)) SelectedFontFamily = imported.FontFamilyName;
+                if (imported.BaseFontSize is { } d1) BaseFontSize = d1;
+                if (imported.CardCornerRadius is { } d2) CardCornerRadius = d2;
+                if (imported.ButtonCornerRadius is { } d3) ButtonCornerRadius = d3;
+                if (imported.CardPadding is { } d4) CardPadding = d4;
+                if (!string.IsNullOrWhiteSpace(imported.WindowBackdrop)) SelectedBackdrop = imported.WindowBackdrop;
+                if (imported.BackdropBlurStrength is { } i1) BackdropBlurStrength = i1;
+                if (imported.WindowOpacity is { } d5)
                 {
                     WindowOpacity = d5;
                     var pct = Math.Clamp((int)Math.Round((1.0 - d5) * 100.0), 0, 70);
                     WindowTransparencyPercent = pct;
                     WindowTransparencyInput = pct.ToString(CultureInfo.InvariantCulture);
                 }
-                if (root.TryGetProperty(nameof(CardOpacity), out p) && p.TryGetDouble(out var d6))
+
+                if (imported.CardOpacity is { } d6)
                 {
                     CardOpacity = d6;
                     CardTransparencyPercent = Math.Clamp((int)Math.Round((1.0 - d6) * 100.0), 0, 60);
                 }
-                if (root.TryGetProperty(nameof(CardTintStrength), out p) && p.TryGetDouble(out var d7)) CardTintStrength = d7;
-                if (root.TryGetProperty("UiDensity", out p) && p.GetString() is { } v6) SelectedDensity = v6;
+
+                if (imported.CardTintStrength is { } d7) CardTintStrength = d7;
+                if (!string.IsNullOrWhiteSpace(imported.UiDensity)) SelectedDensity = imported.UiDensity;
                 UseSystemAccent = false;
             }
             finally
@@ -917,7 +1005,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             }
 
             PreviewAppearanceIfReady();
-            AppearanceStatusMessage = $"Imported theme from {System.IO.Path.GetFileName(dialog.FileName)}.";
+            AppearanceStatusMessage = $"Imported theme '{imported.Name}' from {System.IO.Path.GetFileName(dialog.FileName)}.";
         }
         catch (Exception ex)
         {

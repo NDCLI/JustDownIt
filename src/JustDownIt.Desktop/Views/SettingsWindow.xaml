@@ -34,11 +34,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="{loc:Loc Settings_Title}" Grid.Row="0" ShowMaximize="True" ShowMinimize="False">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Resources/AppIcon.ico" Width="16" Height="16" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+        <controls:ThemedTitleBar Title="{loc:Loc Settings_Title}" Grid.Row="0" ShowMaximize="True" ShowMinimize="False" Margin="-16,-16,-16,0" />
 
         <Grid Grid.Row="1" Margin="0,10,0,12">
             <Grid.ColumnDefinitions>
@@ -66,6 +62,12 @@
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Color24" FontSize="16" Margin="0,0,8,0" />
                             <TextBlock Text="{loc:Loc Settings_Tab_Appearance}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="PaintBrush24" FontSize="16" Margin="0,0,8,0" />
+                            <TextBlock Text="Theme &amp; OS Skin" VerticalAlignment="Center" />
                         </StackPanel>
                     </ListBoxItem>
                     <ListBoxItem>
@@ -215,59 +217,10 @@
                                             <controls:SettingHelpBadge Title="{loc:Loc Settings_AppearanceHeader}" Description="{loc:Loc Help_ThemeBackdrop}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                            <ui:Button Content="{loc:Loc Settings_ImportTheme}"
-                                                       Command="{Binding ImportThemeJsonCommand}"
-                                                       Margin="0,0,6,0" />
-                                            <ui:Button Content="{loc:Loc Settings_ExportTheme}"
-                                                       Command="{Binding ExportThemeJsonCommand}"
-                                                       Margin="0,0,6,0" />
                                             <ui:Button Content="{loc:Loc Common_Reset}"
                                                        Command="{Binding ResetAppearanceDefaultsCommand}" />
                                         </StackPanel>
                                     </Grid>
-
-                                    <!-- Curated Theme Presets Gallery -->
-                                    <TextBlock Text="{loc:Loc Settings_ThemePresetsHeader}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource App.TextPrimary}"
-                                               Margin="0,0,0,8" />
-                                    <ItemsControl ItemsSource="{Binding ThemePresets}" Margin="0,0,0,14">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Button Command="{Binding DataContext.ApplyThemePresetCommand, ElementName=SettingsRoot}"
-                                                        CommandParameter="{Binding Id}"
-                                                        ToolTip="{Binding Description}"
-                                                        Padding="10,7"
-                                                        Margin="0,0,8,8"
-                                                        Cursor="Hand"
-                                                        Background="{DynamicResource App.CardInnerBg}"
-                                                        BorderBrush="{DynamicResource App.CardBorder}"
-                                                        BorderThickness="1">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <Border Width="14" Height="14" CornerRadius="3" Margin="0,0,3,0"
-                                                                BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                Background="{Binding DarkSurfaceHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                        <Border Width="14" Height="14" CornerRadius="3" Margin="0,0,3,0"
-                                                                BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                Background="{Binding AccentHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                        <Border Width="14" Height="14" CornerRadius="3" Margin="0,0,8,0"
-                                                                BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                Background="{Binding ProgressHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                        <TextBlock Text="{Binding DisplayName}"
-                                                                   FontSize="12"
-                                                                   FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource App.TextPrimary}"
-                                                                   VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
 
                                     <Grid Margin="0,0,0,14">
                                         <Grid.ColumnDefinitions>
@@ -489,83 +442,6 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- Deep Custom Surface, Card, Progress Color & Typography Overrides -->
-                                    <Border Background="{DynamicResource App.CardInnerBg}"
-                                            BorderBrush="{DynamicResource App.CardBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="{DynamicResource App.CardCornerRadius}"
-                                            Padding="12"
-                                            Margin="0,14,0,0">
-                                        <StackPanel>
-                                            <DockPanel Margin="0,0,0,10">
-                                                <ui:Button DockPanel.Dock="Right"
-                                                           Content="{loc:Loc Settings_ClearCustomColors}"
-                                                           Command="{Binding ClearCustomColorsCommand}"
-                                                           Padding="10,4" />
-                                                <TextBlock Text="{loc:Loc Settings_ThemeDeepCustomHeader}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource App.TextPrimary}"
-                                                           VerticalAlignment="Center" />
-                                            </DockPanel>
-
-                                            <Grid Margin="0,0,0,10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="12" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="12" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <StackPanel Grid.Column="0">
-                                                    <TextBlock Text="{loc:Loc Settings_CustomSurfaceHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
-                                                    <ui:TextBox Text="{Binding CustomSurfaceColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#1B1D22" />
-                                                </StackPanel>
-
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="{loc:Loc Settings_CustomCardHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
-                                                    <ui:TextBox Text="{Binding CustomCardColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#2A2D35" />
-                                                </StackPanel>
-
-                                                <StackPanel Grid.Column="4">
-                                                    <TextBlock Text="{loc:Loc Settings_CustomProgressHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
-                                                    <ui:TextBox Text="{Binding CustomProgressColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#3ECF8E" />
-                                                </StackPanel>
-                                            </Grid>
-
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="16" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="12" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <StackPanel Grid.Column="0">
-                                                    <TextBlock Text="{loc:Loc Settings_FontFamilyLabel}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
-                                                    <ComboBox ItemsSource="{Binding AvailableFontFamilies}"
-                                                              SelectedItem="{Binding SelectedFontFamily}" />
-                                                </StackPanel>
-
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Margin="0,0,0,2" Foreground="{DynamicResource App.TextPrimary}">
-                                                        <Run Text="{loc:Loc Settings_ButtonCornerRadius}" />
-                                                        <Run Text=": " />
-                                                        <Run Text="{Binding ButtonCornerRadius, StringFormat='{}{0:F0} px'}" FontWeight="SemiBold" />
-                                                    </TextBlock>
-                                                    <Slider Minimum="2" Maximum="14" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding ButtonCornerRadius}" />
-                                                </StackPanel>
-
-                                                <ui:Button Grid.Column="4"
-                                                           VerticalAlignment="Bottom"
-                                                           Appearance="Primary"
-                                                           Content="{loc:Loc Settings_ApplyColor}"
-                                                           Command="{Binding ApplyCustomAccentCommand}" />
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
-
                                     <TextBlock Text="{Binding AppearanceStatusMessage}"
                                                Margin="0,10,0,0"
                                                FontSize="{DynamicResource App.FontSize.Xs}"
@@ -621,7 +497,186 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- Tab 2: Downloads & Engine -->
+                <!-- Tab 2: Dedicated Theme & OS Skin Studio (ComboBox + Side-by-Side Live Preview) -->
+                <TabItem Header="ThemeStudio">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="{DynamicResource App.CardMaxWidth}">
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,12">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <ui:Button Content="Nhập (JSON / Base16 / pywal)"
+                                                       Command="{Binding ImportThemeJsonCommand}"
+                                                       Margin="0,0,6,0" />
+                                            <ui:Button Content="{loc:Loc Settings_ExportTheme}"
+                                                       Command="{Binding ExportThemeJsonCommand}"
+                                                       Margin="0,0,6,0" />
+                                            <ui:Button Content="{loc:Loc Common_Reset}"
+                                                       Command="{Binding ResetAppearanceDefaultsCommand}" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ui:SymbolIcon Symbol="PaintBrush24" FontSize="18" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
+                                            <TextBlock Text="Theme &amp; Giả lập Giao diện OS (22 Chủ đề)"
+                                                       FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource App.TextPrimary}" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="385" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left: Category Filter + Theme ComboBox + Mode + Typography & Radii -->
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Lọc danh mục chủ đề" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,6" />
+                                            <WrapPanel Margin="0,0,0,12">
+                                                <ui:Button Content="Tất cả (22)" Command="{Binding SetThemeCategoryFilterCommand}" CommandParameter="All" Padding="10,4" Margin="0,0,6,4" />
+                                                <ui:Button Content="Giả lập OS (12)" Command="{Binding SetThemeCategoryFilterCommand}" CommandParameter="OS Skin" Padding="10,4" Margin="0,0,6,4" />
+                                                <ui:Button Content="Phong cách (10)" Command="{Binding SetThemeCategoryFilterCommand}" CommandParameter="Style" Padding="10,4" Margin="0,0,0,4" />
+                                            </WrapPanel>
+
+                                            <TextBlock Text="Chọn Theme / Hệ điều hành giả lập" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,6" />
+                                            <ComboBox ItemsSource="{Binding FilteredThemePresets}"
+                                                      SelectedValuePath="Id"
+                                                      SelectedValue="{Binding SelectedThemePreset}"
+                                                      MaxDropDownHeight="360"
+                                                      Margin="0,0,0,12">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,2">
+                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,3,0"
+                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                    Background="{Binding LightTitleBarStartHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,3,0"
+                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                    Background="{Binding AccentHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,8,0"
+                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                    Background="{Binding ProgressHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                            <TextBlock Text="{Binding PickerLabel}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+
+                                            <TextBlock Text="Chế độ Sáng / Tối cho Theme đang chọn" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,6" />
+                                            <ComboBox ItemsSource="{Binding ThemeOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedTheme}"
+                                                      Margin="0,0,0,12" />
+
+                                            <TextBlock Text="{loc:Loc Settings_FontFamilyLabel}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,6" />
+                                            <ComboBox ItemsSource="{Binding AvailableFontFamilies}"
+                                                      SelectedItem="{Binding SelectedFontFamily}"
+                                                      Margin="0,0,0,12" />
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="12" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,2">
+                                                        <Run Text="Bo góc thẻ: " />
+                                                        <Run Text="{Binding CardCornerRadius, StringFormat='{}{0:F0} px'}" FontWeight="SemiBold" />
+                                                    </TextBlock>
+                                                    <Slider Minimum="0" Maximum="20" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding CardCornerRadius}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,0,2">
+                                                        <Run Text="Bo góc nút: " />
+                                                        <Run Text="{Binding ButtonCornerRadius, StringFormat='{}{0:F0} px'}" FontWeight="SemiBold" />
+                                                    </TextBlock>
+                                                    <Slider Minimum="0" Maximum="14" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding ButtonCornerRadius}" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <TextBlock Text="Hỗ trợ đầy đủ: Windows XP (Luna Blue / Olive / Royale), Windows 7 Aero Glass, Windows 8 Metro (0px), Windows 98 Classic 3D, macOS Aqua &amp; Graphite (nút đèn giao thông bên trái), GNOME Adwaita, KDE Breeze, Ubuntu Yaru, Tokyo Night, Dracula, Gruvbox, Cyberpunk..."
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource App.TextSecondary}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
+
+                                        <!-- Right: Side-by-Side Live Miniature OS Window Preview -->
+                                        <controls:ThemePreviewCard Grid.Column="2"
+                                                                   VerticalAlignment="Top"
+                                                                   PreviewData="{Binding LiveThemePreview}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Deep Custom Surface, Card, Progress & Accent Color Overrides -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <ui:Button Content="{loc:Loc Settings_ClearCustomColors}"
+                                                       Command="{Binding ClearCustomColorsCommand}"
+                                                       Padding="10,4"
+                                                       Margin="0,0,6,0" />
+                                            <ui:Button Appearance="Primary"
+                                                       Content="{loc:Loc Settings_ApplyColor}"
+                                                       Command="{Binding ApplyCustomAccentCommand}"
+                                                       Padding="12,4" />
+                                        </StackPanel>
+                                        <TextBlock Text="Tùy biến màu nâng cao (Hex Override — cập nhật ngay trên mẫu xem thử)"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextPrimary}"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Màu nhấn (Accent)" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
+                                            <ui:TextBox Text="{Binding AccentColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#2563EB" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{loc:Loc Settings_CustomSurfaceHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
+                                            <ui:TextBox Text="{Binding CustomSurfaceColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#1B1D22" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="{loc:Loc Settings_CustomCardHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
+                                            <ui:TextBox Text="{Binding CustomCardColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#2A2D35" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="6">
+                                            <TextBlock Text="{loc:Loc Settings_CustomProgressHex}" FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" Margin="0,0,0,4" />
+                                            <ui:TextBox Text="{Binding CustomProgressColorHex, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="#3ECF8E" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="{Binding AppearanceStatusMessage}"
+                                               Margin="0,10,0,0"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.AccentVividBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding AppearanceStatusMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Tab 3: Downloads & Engine -->
                 <TabItem Header="Downloads">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="{DynamicResource App.CardMaxWidth}">

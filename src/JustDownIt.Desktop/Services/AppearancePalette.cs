@@ -3,6 +3,22 @@ using System.Windows.Media;
 
 namespace JustDownIt.Desktop.Services;
 
+public enum OsChromeStyle
+{
+    Fluent,
+    WinXP,
+    WinXPOlive,
+    WinXPRoyale,
+    Win7Aero,
+    Win8Metro,
+    Win98Classic,
+    MacOsAqua,
+    MacOsGraphite,
+    GnomeAdwaita,
+    KdeBreeze,
+    UbuntuYaru
+}
+
 public sealed record ThemePresetDefinition(
     string Id,
     string DisplayName,
@@ -20,7 +36,37 @@ public sealed record ThemePresetDefinition(
     string ProgressHex,
     double CardCornerRadius,
     double ButtonCornerRadius,
-    string RecommendedBackdrop);
+    string RecommendedBackdrop,
+    string Category = "Style",
+    OsChromeStyle ChromeStyle = OsChromeStyle.Fluent,
+    string RecommendedFont = "Segoe UI",
+    string DarkTitleBarStartHex = "#1B1D22",
+    string DarkTitleBarEndHex = "#1B1D22",
+    string LightTitleBarStartHex = "#F3F4F7",
+    string LightTitleBarEndHex = "#F3F4F7",
+    string TitleBarTextDarkHex = "#F3F6FC",
+    string TitleBarTextLightHex = "#111827",
+    bool HasGlossHighlight = false,
+    bool HasClassicBevel = false)
+{
+    public string PickerLabel => $"[{Category}] {DisplayName}";
+
+    public string ChromeBadgeLabel => ChromeStyle switch
+    {
+        OsChromeStyle.WinXP => "Windows XP Luna Chrome",
+        OsChromeStyle.WinXPOlive => "Windows XP Olive Chrome",
+        OsChromeStyle.WinXPRoyale => "Windows XP Royale Chrome",
+        OsChromeStyle.Win7Aero => "Windows 7 Aero Glass Chrome",
+        OsChromeStyle.Win8Metro => "Windows 8 Metro Flat Chrome",
+        OsChromeStyle.Win98Classic => "Windows 98 Classic 3D Chrome",
+        OsChromeStyle.MacOsAqua => "macOS Traffic Lights (Left)",
+        OsChromeStyle.MacOsGraphite => "macOS Graphite Traffic Lights",
+        OsChromeStyle.GnomeAdwaita => "GNOME Adwaita HeaderBar",
+        OsChromeStyle.KdeBreeze => "KDE Plasma Breeze Header",
+        OsChromeStyle.UbuntuYaru => "Ubuntu Yaru HeaderBar",
+        _ => "Windows 11 Fluent Chrome"
+    };
+}
 
 public sealed record AppearancePalette(
     Color WindowSurface,
@@ -29,24 +75,33 @@ public sealed record AppearancePalette(
     Color CardInner,
     Color CardBorder,
     Color Accent,
-    Color ProgressFill = default)
+    Color ProgressFill = default,
+    Color TitleBarStart = default,
+    Color TitleBarEnd = default,
+    Color TitleBarText = default,
+    OsChromeStyle ChromeStyle = OsChromeStyle.Fluent,
+    bool HasGlossHighlight = false,
+    bool HasClassicBevel = false)
 {
     public Color EffectiveProgressFill => ProgressFill.A == 0 ? Accent : ProgressFill;
+    public Color EffectiveTitleBarStart => TitleBarStart.A == 0 ? Panel : TitleBarStart;
+    public Color EffectiveTitleBarEnd => TitleBarEnd.A == 0 ? EffectiveTitleBarStart : TitleBarEnd;
+    public Color EffectiveTitleBarText => TitleBarText.A == 0 ? Colors.White : TitleBarText;
 }
 
 /// <summary>
-/// Builds cohesive Light/Dark surface, panel, card, border, accent, and progress colors
-/// supporting curated theme presets (inspired by MDM's multi-theme system), window transparency,
-/// card opacity, custom color overrides, and accent tint blending.
+/// Builds cohesive Light/Dark surface, panel, card, border, accent, progress, and authentic OS titlebar
+/// chrome palettes across 22 built-in OS skins and curated developer themes.
 /// </summary>
 public static class AppearancePaletteBuilder
 {
     public static IReadOnlyList<ThemePresetDefinition> BuiltInPresets { get; } =
     [
+        // ==================== 12 AUTHENTIC OS SKINS ====================
         new(
             Id: "Default",
-            DisplayName: "Fluent Default",
-            Description: "Windows 11 balanced slate & Royal Blue",
+            DisplayName: "Windows 11 — Fluent",
+            Description: "Giao diện Windows 11 hiện đại cân bằng với Royal Blue",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#1B1D22",
             DarkPanelHex: "#22252C",
@@ -60,11 +115,335 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#38BDF8",
             CardCornerRadius: 10,
             ButtonCornerRadius: 8,
-            RecommendedBackdrop: "None"),
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.Fluent,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#1B1D22",
+            DarkTitleBarEndHex: "#1B1D22",
+            LightTitleBarStartHex: "#F3F4F7",
+            LightTitleBarEndHex: "#F3F4F7",
+            TitleBarTextDarkHex: "#F3F6FC",
+            TitleBarTextLightHex: "#111827"),
+
+        new(
+            Id: "WinXP",
+            DisplayName: "Windows XP — Luna Blue",
+            Description: "Thanh tiêu đề xanh dương bóng huyền thoại, nút X đỏ viền trắng, nền kem #ECE9D8 & font Tahoma",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#172030",
+            DarkPanelHex: "#1C2940",
+            DarkCardHex: "#22324F",
+            DarkCardInnerHex: "#2B3F63",
+            LightSurfaceHex: "#ECE9D8",
+            LightPanelHex: "#F3F1E5",
+            LightCardHex: "#FCFBF7",
+            LightCardInnerHex: "#E3DFC8",
+            AccentHex: "#0054E3",
+            ProgressHex: "#25B52A",
+            CardCornerRadius: 4,
+            ButtonCornerRadius: 3,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.WinXP,
+            RecommendedFont: "Tahoma",
+            DarkTitleBarStartHex: "#083194",
+            DarkTitleBarEndHex: "#1F64D6",
+            LightTitleBarStartHex: "#0054E3",
+            LightTitleBarEndHex: "#3D95FF",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF",
+            HasGlossHighlight: true),
+
+        new(
+            Id: "WinXPOlive",
+            DisplayName: "Windows XP — Olive Green",
+            Description: "Phiên bản Windows XP Homestead Olive xanh rêu ấm cổ điển & nút đóng đỏ cam",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#1C2118",
+            DarkPanelHex: "#242B1E",
+            DarkCardHex: "#2D3626",
+            DarkCardInnerHex: "#384330",
+            LightSurfaceHex: "#F1EFE2",
+            LightPanelHex: "#F6F4EA",
+            LightCardHex: "#FDFCF8",
+            LightCardInnerHex: "#E4E2CC",
+            AccentHex: "#7A8C4B",
+            ProgressHex: "#62A936",
+            CardCornerRadius: 4,
+            ButtonCornerRadius: 3,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.WinXPOlive,
+            RecommendedFont: "Tahoma",
+            DarkTitleBarStartHex: "#4D5C2B",
+            DarkTitleBarEndHex: "#718445",
+            LightTitleBarStartHex: "#879A5A",
+            LightTitleBarEndHex: "#B1C185",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF",
+            HasGlossHighlight: true),
+
+        new(
+            Id: "WinXPRoyale",
+            DisplayName: "Windows XP — Royale Energy",
+            Description: "Giao diện Windows XP Media Center Edition xanh sapphire bóng mượt",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#141D2E",
+            DarkPanelHex: "#1A273D",
+            DarkCardHex: "#22324F",
+            DarkCardInnerHex: "#2B3E61",
+            LightSurfaceHex: "#EBEFF5",
+            LightPanelHex: "#F3F6FA",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#DCE5F2",
+            AccentHex: "#1B56BE",
+            ProgressHex: "#1FA643",
+            CardCornerRadius: 5,
+            ButtonCornerRadius: 4,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.WinXPRoyale,
+            RecommendedFont: "Tahoma",
+            DarkTitleBarStartHex: "#0E2D6B",
+            DarkTitleBarEndHex: "#2762C7",
+            LightTitleBarStartHex: "#184CA8",
+            LightTitleBarEndHex: "#4B86EC",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF",
+            HasGlossHighlight: true),
+
+        new(
+            Id: "Aero",
+            DisplayName: "Windows 7 — Aero Glass",
+            Description: "Thanh tiêu đề ánh kính thủy tinh, cụm nút caption phát sáng & thanh tiến độ xanh ngọc Win 7",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#17202A",
+            DarkPanelHex: "#1E2B38",
+            DarkCardHex: "#253445",
+            DarkCardInnerHex: "#2F4257",
+            LightSurfaceHex: "#EAF1F9",
+            LightPanelHex: "#F3F8FD",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#DCE9F7",
+            AccentHex: "#2E74C2",
+            ProgressHex: "#06B025",
+            CardCornerRadius: 5,
+            ButtonCornerRadius: 3,
+            RecommendedBackdrop: "Acrylic",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.Win7Aero,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#1C3550",
+            DarkTitleBarEndHex: "#2F567E",
+            LightTitleBarStartHex: "#9AC3EB",
+            LightTitleBarEndHex: "#D5E8FA",
+            TitleBarTextDarkHex: "#F4F9FF",
+            TitleBarTextLightHex: "#0F243B",
+            HasGlossHighlight: true),
+
+        new(
+            Id: "Win8Metro",
+            DisplayName: "Windows 8 / 8.1 — Metro",
+            Description: "Thiết kế phẳng hoàn toàn với góc vuông sắc cạnh 0px & thanh tiêu đề màu khối đậm",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#141414",
+            DarkPanelHex: "#1E1E1E",
+            DarkCardHex: "#262626",
+            DarkCardInnerHex: "#323232",
+            LightSurfaceHex: "#F2F2F2",
+            LightPanelHex: "#FAFAFA",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#E6E6E6",
+            AccentHex: "#0078D7",
+            ProgressHex: "#0099BC",
+            CardCornerRadius: 0,
+            ButtonCornerRadius: 0,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.Win8Metro,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#005A9E",
+            DarkTitleBarEndHex: "#005A9E",
+            LightTitleBarStartHex: "#0078D7",
+            LightTitleBarEndHex: "#0078D7",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF"),
+
+        new(
+            Id: "Win98Classic",
+            DisplayName: "Windows 98 / 2000 — Classic",
+            Description: "Cổ điển bất hủ: nền xám #D4D0C8, viền nổi 3D bevel & thanh tiêu đề xanh đậm → xanh nhạt",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#1F2226",
+            DarkPanelHex: "#282C32",
+            DarkCardHex: "#31363D",
+            DarkCardInnerHex: "#3B414A",
+            LightSurfaceHex: "#D4D0C8",
+            LightPanelHex: "#DFDBD2",
+            LightCardHex: "#E6E3DC",
+            LightCardInnerHex: "#C9C5BC",
+            AccentHex: "#0A246A",
+            ProgressHex: "#0A246A",
+            CardCornerRadius: 0,
+            ButtonCornerRadius: 0,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.Win98Classic,
+            RecommendedFont: "Tahoma",
+            DarkTitleBarStartHex: "#0A246A",
+            DarkTitleBarEndHex: "#3A6EA5",
+            LightTitleBarStartHex: "#0A246A",
+            LightTitleBarEndHex: "#A6CAF0",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF",
+            HasClassicBevel: true),
+
+        new(
+            Id: "MacOsAqua",
+            DisplayName: "macOS — Aqua / Sonoma",
+            Description: "Cụm 3 nút đèn giao thông (Đỏ/Vàng/Xanh) bên trái, tiêu đề căn giữa & bo tròn mềm chuẩn Apple",
+            RecommendedMode: "Light",
+            DarkSurfaceHex: "#1E1E1F",
+            DarkPanelHex: "#262628",
+            DarkCardHex: "#2D2D30",
+            DarkCardInnerHex: "#38383C",
+            LightSurfaceHex: "#F5F5F7",
+            LightPanelHex: "#ECECEF",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#E5E5EA",
+            AccentHex: "#007AFF",
+            ProgressHex: "#0A84FF",
+            CardCornerRadius: 12,
+            ButtonCornerRadius: 8,
+            RecommendedBackdrop: "Acrylic",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.MacOsAqua,
+            RecommendedFont: "Segoe UI Variable",
+            DarkTitleBarStartHex: "#2B2B2D",
+            DarkTitleBarEndHex: "#242426",
+            LightTitleBarStartHex: "#F2F2F4",
+            LightTitleBarEndHex: "#E5E5E8",
+            TitleBarTextDarkHex: "#F5F5F7",
+            TitleBarTextLightHex: "#1D1D1F"),
+
+        new(
+            Id: "MacOsGraphite",
+            DisplayName: "macOS — Graphite Pro",
+            Description: "Phong cách macOS Pro Studio với 3 nút đèn giao thông đơn sắc Graphite tinh tế",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#191A1D",
+            DarkPanelHex: "#212327",
+            DarkCardHex: "#282A30",
+            DarkCardInnerHex: "#33363E",
+            LightSurfaceHex: "#ECECEE",
+            LightPanelHex: "#E3E4E8",
+            LightCardHex: "#F9F9FB",
+            LightCardInnerHex: "#DCDDE2",
+            AccentHex: "#6E7A8A",
+            ProgressHex: "#8E9AAF",
+            CardCornerRadius: 11,
+            ButtonCornerRadius: 7,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.MacOsGraphite,
+            RecommendedFont: "Segoe UI Variable",
+            DarkTitleBarStartHex: "#25272C",
+            DarkTitleBarEndHex: "#1F2024",
+            LightTitleBarStartHex: "#E6E7EB",
+            LightTitleBarEndHex: "#D8DAE0",
+            TitleBarTextDarkHex: "#ECEEF2",
+            TitleBarTextLightHex: "#23252A"),
+
+        new(
+            Id: "Adwaita",
+            DisplayName: "Linux GNOME — Adwaita",
+            Description: "Thanh tiêu đề Libadwaita căn giữa với nút đóng hình tròn và xanh GNOME chuẩn GTK4",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#242424",
+            DarkPanelHex: "#2A2A2A",
+            DarkCardHex: "#303030",
+            DarkCardInnerHex: "#3A3A3A",
+            LightSurfaceHex: "#FAFAFA",
+            LightPanelHex: "#F0F0F0",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#E8E8E8",
+            AccentHex: "#3584E4",
+            ProgressHex: "#62A0EA",
+            CardCornerRadius: 12,
+            ButtonCornerRadius: 8,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.GnomeAdwaita,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#303030",
+            DarkTitleBarEndHex: "#2A2A2A",
+            LightTitleBarStartHex: "#EBEBEB",
+            LightTitleBarEndHex: "#E2E2E2",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#2E3436"),
+
+        new(
+            Id: "Breeze",
+            DisplayName: "Linux KDE — Breeze",
+            Description: "KDE Plasma Breeze sắc nét với đường nhấn cyan dưới thanh tiêu đề",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#1B1E20",
+            DarkPanelHex: "#232629",
+            DarkCardHex: "#2A2E32",
+            DarkCardInnerHex: "#31363B",
+            LightSurfaceHex: "#EFF0F1",
+            LightPanelHex: "#F7F8F9",
+            LightCardHex: "#FCFCFC",
+            LightCardInnerHex: "#E3E5E7",
+            AccentHex: "#3DAEE9",
+            ProgressHex: "#3DAEE9",
+            CardCornerRadius: 5,
+            ButtonCornerRadius: 4,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.KdeBreeze,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#232629",
+            DarkTitleBarEndHex: "#232629",
+            LightTitleBarStartHex: "#E3E5E7",
+            LightTitleBarEndHex: "#E3E5E7",
+            TitleBarTextDarkHex: "#EFF0F1",
+            TitleBarTextLightHex: "#232629"),
+
+        new(
+            Id: "UbuntuYaru",
+            DisplayName: "Ubuntu — Yaru",
+            Description: "Đậm chất Ubuntu với nút đóng tròn màu cam #E95420 & tông than tím đặc trưng",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#221E22",
+            DarkPanelHex: "#2C272C",
+            DarkCardHex: "#352F35",
+            DarkCardInnerHex: "#413A41",
+            LightSurfaceHex: "#F7F7F7",
+            LightPanelHex: "#EFEFEF",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#E6E1E5",
+            AccentHex: "#E95420",
+            ProgressHex: "#E95420",
+            CardCornerRadius: 8,
+            ButtonCornerRadius: 6,
+            RecommendedBackdrop: "None",
+            Category: "OS Skin",
+            ChromeStyle: OsChromeStyle.UbuntuYaru,
+            RecommendedFont: "Segoe UI",
+            DarkTitleBarStartHex: "#2C242B",
+            DarkTitleBarEndHex: "#241E24",
+            LightTitleBarStartHex: "#2C242B",
+            LightTitleBarEndHex: "#241E24",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF"),
+
+        // ==================== 10 CURATED MODERN & DEVELOPER STYLES ====================
         new(
             Id: "Emerald",
             DisplayName: "Emerald",
-            Description: "Deep charcoal with vivid emerald accents",
+            Description: "Than đá sâu kết hợp điểm nhấn ngọc lục bảo tươi sáng",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#181A19",
             DarkPanelHex: "#1E2220",
@@ -78,29 +457,18 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#3ECF8E",
             CardCornerRadius: 8,
             ButtonCornerRadius: 6,
-            RecommendedBackdrop: "None"),
-        new(
-            Id: "Aero",
-            DisplayName: "Aero Glass",
-            Description: "Classic cool glass with glossy green progress",
-            RecommendedMode: "Dark",
-            DarkSurfaceHex: "#1B222B",
-            DarkPanelHex: "#222B36",
-            DarkCardHex: "#283341",
-            DarkCardInnerHex: "#313F50",
-            LightSurfaceHex: "#EDF2F8",
-            LightPanelHex: "#F6F9FD",
-            LightCardHex: "#FFFFFF",
-            LightCardInnerHex: "#E3ECF7",
-            AccentHex: "#3274C2",
-            ProgressHex: "#06B025",
-            CardCornerRadius: 4,
-            ButtonCornerRadius: 3,
-            RecommendedBackdrop: "Acrylic"),
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#181A19",
+            DarkTitleBarEndHex: "#181A19",
+            LightTitleBarStartHex: "#F4F8F6",
+            LightTitleBarEndHex: "#F4F8F6"),
+
         new(
             Id: "Nord",
             DisplayName: "Nord Frost",
-            Description: "Arctic slate & cool frost cyan",
+            Description: "Xám băng Bắc Cực & xanh băng dịu mắt cho làm việc ban đêm",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#242933",
             DarkPanelHex: "#2E3440",
@@ -114,11 +482,18 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#88C0D0",
             CardCornerRadius: 10,
             ButtonCornerRadius: 8,
-            RecommendedBackdrop: "None"),
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#242933",
+            DarkTitleBarEndHex: "#2E3440",
+            LightTitleBarStartHex: "#E5E9F0",
+            LightTitleBarEndHex: "#ECEFF4"),
+
         new(
             Id: "Dracula",
             DisplayName: "Dracula Neon",
-            Description: "Midnight violet with electric purple & neon green",
+            Description: "Tím đêm huyền bí cùng điểm nhấn tím neon & xanh lá rực rỡ",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#1E1F29",
             DarkPanelHex: "#252734",
@@ -132,11 +507,18 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#50FA7B",
             CardCornerRadius: 12,
             ButtonCornerRadius: 10,
-            RecommendedBackdrop: "None"),
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#1E1F29",
+            DarkTitleBarEndHex: "#282A36",
+            LightTitleBarStartHex: "#EFEBF8",
+            LightTitleBarEndHex: "#F6F4FA"),
+
         new(
             Id: "Catppuccin",
-            DisplayName: "Catppuccin Mocha",
-            Description: "Soft velvet espresso & pastel lavender",
+            DisplayName: "Catppuccin Mocha / Latte",
+            Description: "Tông nhung espresso pastel dịu mắt với sắc tím lavender & xanh mint",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#181825",
             DarkPanelHex: "#1E1E2E",
@@ -150,11 +532,93 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#94E2D5",
             CardCornerRadius: 12,
             ButtonCornerRadius: 9,
-            RecommendedBackdrop: "None"),
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#181825",
+            DarkTitleBarEndHex: "#1E1E2E",
+            LightTitleBarStartHex: "#E6E9EF",
+            LightTitleBarEndHex: "#EFF1F5"),
+
+        new(
+            Id: "TokyoNight",
+            DisplayName: "Tokyo Night",
+            Description: "Xanh chàm đêm Tokyo kết hợp xanh điện #7AA2F7 & cyan #7DCFFF",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#16161E",
+            DarkPanelHex: "#1A1B26",
+            DarkCardHex: "#24283B",
+            DarkCardInnerHex: "#2F3549",
+            LightSurfaceHex: "#E6E7ED",
+            LightPanelHex: "#F0F1F5",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#DFE1EA",
+            AccentHex: "#7AA2F7",
+            ProgressHex: "#7DCFFF",
+            CardCornerRadius: 10,
+            ButtonCornerRadius: 8,
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#16161E",
+            DarkTitleBarEndHex: "#1A1B26",
+            LightTitleBarStartHex: "#DFE1EA",
+            LightTitleBarEndHex: "#E6E7ED"),
+
+        new(
+            Id: "Gruvbox",
+            DisplayName: "Gruvbox Retro",
+            Description: "Bảng màu retro ấm áp (nâu than / giấy cổ) cùng cam đất & xanh lá cổ điển",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#1D2021",
+            DarkPanelHex: "#282828",
+            DarkCardHex: "#32302F",
+            DarkCardInnerHex: "#3C3836",
+            LightSurfaceHex: "#FBF1C7",
+            LightPanelHex: "#F2E5BC",
+            LightCardHex: "#FFFBE6",
+            LightCardInnerHex: "#EBDBB2",
+            AccentHex: "#D65D0E",
+            ProgressHex: "#98971A",
+            CardCornerRadius: 6,
+            ButtonCornerRadius: 4,
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#1D2021",
+            DarkTitleBarEndHex: "#282828",
+            LightTitleBarStartHex: "#EBDBB2",
+            LightTitleBarEndHex: "#F2E5BC"),
+
+        new(
+            Id: "Solarized",
+            DisplayName: "Solarized Precision",
+            Description: "Bảng màu khoa học chuẩn tỷ lệ tương phản cho đọc lâu không mỏi mắt",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#002B36",
+            DarkPanelHex: "#073642",
+            DarkCardHex: "#0C404E",
+            DarkCardInnerHex: "#144C5B",
+            LightSurfaceHex: "#FDF6E3",
+            LightPanelHex: "#EEE8D5",
+            LightCardHex: "#FFFDF5",
+            LightCardInnerHex: "#E5DEC9",
+            AccentHex: "#268BD2",
+            ProgressHex: "#2AA198",
+            CardCornerRadius: 8,
+            ButtonCornerRadius: 6,
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#002B36",
+            DarkTitleBarEndHex: "#073642",
+            LightTitleBarStartHex: "#EEE8D5",
+            LightTitleBarEndHex: "#FDF6E3"),
+
         new(
             Id: "Sunset",
             DisplayName: "Sunset Amber",
-            Description: "Warm obsidian with golden amber glow",
+            Description: "Đá obsidian ấm áp kết hợp ánh hoàng hôn hổ phách",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#191614",
             DarkPanelHex: "#221E1B",
@@ -168,11 +632,46 @@ public static class AppearancePaletteBuilder
             ProgressHex: "#F59E0B",
             CardCornerRadius: 10,
             ButtonCornerRadius: 8,
-            RecommendedBackdrop: "None"),
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Fluent,
+            DarkTitleBarStartHex: "#191614",
+            DarkTitleBarEndHex: "#221E1B",
+            LightTitleBarStartHex: "#F5ECE2",
+            LightTitleBarEndHex: "#FAF6F2"),
+
+        new(
+            Id: "Cyberpunk",
+            DisplayName: "Cyberpunk Neon",
+            Description: "Nền đêm sâu tương lai cùng hồng magenta #FF2A85 & cyan điện #00F0FF",
+            RecommendedMode: "Dark",
+            DarkSurfaceHex: "#0B0816",
+            DarkPanelHex: "#130E24",
+            DarkCardHex: "#1B1433",
+            DarkCardInnerHex: "#251C45",
+            LightSurfaceHex: "#F4F0FA",
+            LightPanelHex: "#FAF7FF",
+            LightCardHex: "#FFFFFF",
+            LightCardInnerHex: "#EAE0F7",
+            AccentHex: "#FF2A85",
+            ProgressHex: "#00F0FF",
+            CardCornerRadius: 4,
+            ButtonCornerRadius: 2,
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Win8Metro,
+            RecommendedFont: "Consolas",
+            DarkTitleBarStartHex: "#150A2B",
+            DarkTitleBarEndHex: "#290F4A",
+            LightTitleBarStartHex: "#36125E",
+            LightTitleBarEndHex: "#5C1B8A",
+            TitleBarTextDarkHex: "#00F0FF",
+            TitleBarTextLightHex: "#FFFFFF"),
+
         new(
             Id: "HighContrast",
             DisplayName: "High Contrast",
-            Description: "Maximum readability pure ink & razor borders",
+            Description: "Độ tương phản cực đại cho khả năng đọc rõ nét tối đa",
             RecommendedMode: "Dark",
             DarkSurfaceHex: "#000000",
             DarkPanelHex: "#0B0D12",
@@ -184,9 +683,17 @@ public static class AppearancePaletteBuilder
             LightCardInnerHex: "#E2E8F0",
             AccentHex: "#38BDF8",
             ProgressHex: "#22D3EE",
-            CardCornerRadius: 4,
-            ButtonCornerRadius: 4,
-            RecommendedBackdrop: "None")
+            CardCornerRadius: 2,
+            ButtonCornerRadius: 2,
+            RecommendedBackdrop: "None",
+            Category: "Style",
+            ChromeStyle: OsChromeStyle.Win8Metro,
+            DarkTitleBarStartHex: "#000000",
+            DarkTitleBarEndHex: "#000000",
+            LightTitleBarStartHex: "#000000",
+            LightTitleBarEndHex: "#000000",
+            TitleBarTextDarkHex: "#FFFFFF",
+            TitleBarTextLightHex: "#FFFFFF")
     ];
 
     public static ThemePresetDefinition ResolvePreset(string? presetId)
@@ -223,6 +730,7 @@ public static class AppearancePaletteBuilder
     {
         var preset = ResolvePreset(themePreset);
         var isHighContrast = string.Equals(preset.Id, "HighContrast", StringComparison.OrdinalIgnoreCase);
+        var isClassicOs = preset.ChromeStyle is OsChromeStyle.WinXP or OsChromeStyle.WinXPOlive or OsChromeStyle.WinXPRoyale or OsChromeStyle.Win98Classic;
 
         var solid = IsSolid(windowOpacity);
         var hasBackdrop = !string.IsNullOrWhiteSpace(backdropType) &&
@@ -233,7 +741,7 @@ public static class AppearancePaletteBuilder
 
         var o = Math.Clamp(windowOpacity, 0.30, 1.0);
         var cardAlpha = Math.Clamp(cardOpacity, 0.40, 1.0);
-        var tint = Math.Clamp(cardTintStrength, 0.0, 0.40);
+        var tint = isClassicOs ? 0.0 : Math.Clamp(cardTintStrength, 0.0, 0.40);
         var accent = useSystemAccent
             ? SystemParameters.WindowGlassColor
             : ParseColor(string.IsNullOrWhiteSpace(accentHex) ? preset.AccentHex : accentHex);
@@ -258,7 +766,7 @@ public static class AppearancePaletteBuilder
                 : ParseColor(preset.ProgressHex));
 
         var frostColor = isDark ? Color.FromRgb(0x2D, 0x34, 0x42) : Color.FromRgb(0xFF, 0xFF, 0xFF);
-        var surfaceRgb = isHighContrast ? baseSurface : Mix(baseSurface, accent, 0.035);
+        var surfaceRgb = (isHighContrast || isClassicOs) ? baseSurface : Mix(baseSurface, accent, 0.035);
         if (blurFactor > 0)
         {
             surfaceRgb = Mix(surfaceRgb, frostColor, blurFactor * 0.16);
@@ -268,16 +776,35 @@ public static class AppearancePaletteBuilder
         var panelAlpha = solid ? 1.0 : Math.Clamp(o * 0.30, 0.08, 0.45);
 
         var windowSurface = WithAlpha(surfaceRgb, surfaceAlpha);
-        var panel = WithAlpha(isHighContrast ? basePanel : Mix(basePanel, accent, tint * 0.45), panelAlpha);
-        var card = WithAlpha(isHighContrast ? baseCard : Mix(baseCard, accent, tint), cardAlpha);
-        var cardInner = WithAlpha(isHighContrast ? baseInner : Mix(baseInner, accent, Math.Min(0.5, tint * 1.4)), Math.Max(0.45, cardAlpha));
+        var panel = WithAlpha((isHighContrast || isClassicOs) ? basePanel : Mix(basePanel, accent, tint * 0.45), panelAlpha);
+        var card = WithAlpha((isHighContrast || isClassicOs) ? baseCard : Mix(baseCard, accent, tint), cardAlpha);
+        var cardInner = WithAlpha((isHighContrast || isClassicOs) ? baseInner : Mix(baseInner, accent, Math.Min(0.5, tint * 1.4)), Math.Max(0.45, cardAlpha));
         var cardBorder = isHighContrast
             ? WithAlpha(isDark ? Colors.White : Colors.Black, 0.72)
-            : WithAlpha(
-                Mix(isDark ? Colors.White : Colors.Black, accent, Math.Min(1.0, tint * 4.0)),
-                (isDark ? 0.16 : 0.10) + tint);
+            : preset.HasClassicBevel
+                ? (isDark ? Color.FromRgb(0x52, 0x58, 0x62) : Color.FromRgb(0x80, 0x80, 0x80))
+                : WithAlpha(
+                    Mix(isDark ? Colors.White : Colors.Black, accent, Math.Min(1.0, tint * 4.0)),
+                    (isDark ? 0.16 : 0.12) + tint);
 
-        return new AppearancePalette(windowSurface, panel, card, cardInner, cardBorder, accent, progressFill);
+        var titleStart = ParseColor(isDark ? preset.DarkTitleBarStartHex : preset.LightTitleBarStartHex);
+        var titleEnd = ParseColor(isDark ? preset.DarkTitleBarEndHex : preset.LightTitleBarEndHex);
+        var titleText = ParseColor(isDark ? preset.TitleBarTextDarkHex : preset.TitleBarTextLightHex);
+
+        return new AppearancePalette(
+            windowSurface,
+            panel,
+            card,
+            cardInner,
+            cardBorder,
+            accent,
+            progressFill,
+            titleStart,
+            titleEnd,
+            titleText,
+            preset.ChromeStyle,
+            preset.HasGlossHighlight,
+            preset.HasClassicBevel);
     }
 
     public static Color Mix(Color a, Color b, double t)
@@ -325,6 +852,6 @@ public static class AppearancePaletteBuilder
         return false;
     }
 
-    public static Color ParseColor(string? hex) =>
+    private static Color ParseColor(string hex) =>
         TryParseColor(hex, out var parsed) ? parsed : Color.FromRgb(0x25, 0x63, 0xEB);
 }
