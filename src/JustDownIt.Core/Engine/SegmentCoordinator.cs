@@ -20,11 +20,32 @@ public sealed class SegmentLease
 public sealed class SegmentCoordinator : ISegmentCoordinator
 {
     public const long MinWorkStealRemainingBytes = 524_288; // 512 KB
+    public const long MinSequentialChunkBytes = 4L * 1024 * 1024; // 4 MB
+    public const long MaxSequentialChunkBytes = 16L * 1024 * 1024; // 16 MB
 
     private readonly object _sync = new();
     private readonly List<SegmentLease> _segments = [];
     private string _downloadId = string.Empty;
     private int _workStealCount;
+    private bool _sequentialMode;
+
+    public bool SequentialMode
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _sequentialMode;
+            }
+        }
+        set
+        {
+            lock (_sync)
+            {
+                _sequentialMode = value;
+            }
+        }
+    }
 
     public int WorkStealCount
     {
@@ -52,7 +73,8 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
         string downloadId,
         long totalBytes,
         int connectionCount,
-        bool supportsRanges)
+        bool supportsRanges,
+        bool sequentialMode = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
 
@@ -76,6 +98,39 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
             ];
         }
 
+        if (sequentialMode)
+        {
+            // Partition into ordered sequential chunks (4-16 MB) so workers pull from byte 0
+            // forward in order, enabling live playback/preview of HTTP media while downloading.
+            var targetChunkSize = totalBytes switch
+            {
+                < MinSequentialChunkBytes * 2 => Math.Max(MinWorkStealRemainingBytes, totalBytes / Math.Max(1, Math.Min(clampedConnections, 4))),
+                <= 256L * 1024 * 1024 => MinSequentialChunkBytes,
+                _ => MaxSequentialChunkBytes
+            };
+
+            var seqChunks = new List<DownloadChunk>();
+            long seqOffset = 0;
+            var index = 0;
+            while (seqOffset < totalBytes)
+            {
+                var end = Math.Min(totalBytes - 1, seqOffset + targetChunkSize - 1);
+                seqChunks.Add(new DownloadChunk
+                {
+                    DownloadId = downloadId,
+                    ChunkIndex = index++,
+                    StartOffset = seqOffset,
+                    EndOffset = end,
+                    CurrentOffset = seqOffset,
+                    State = ChunkState.Pending,
+                    UpdatedAt = now
+                });
+                seqOffset = end + 1;
+            }
+
+            return seqChunks;
+        }
+
         var maxUsefulChunks = Math.Max(1L, totalBytes / MinWorkStealRemainingBytes);
         var chunkCount = (int)Math.Min(clampedConnections, maxUsefulChunks);
         var chunkSize = totalBytes / chunkCount;
@@ -96,6 +151,34 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
                 UpdatedAt = now
             });
             offset = end + 1;
+        }
+
+        return chunks;
+    }
+
+    public static IReadOnlyList<DownloadChunk> CreateRepairChunks(
+        string downloadId,
+        IReadOnlyList<ByteRange> corruptRanges,
+        long totalBytes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ArgumentNullException.ThrowIfNull(corruptRanges);
+
+        var merged = BlockIntegrityVerifier.MergeRanges(corruptRanges, totalBytes);
+        var now = DateTimeOffset.UtcNow;
+        var chunks = new List<DownloadChunk>(merged.Count);
+        for (var i = 0; i < merged.Count; i++)
+        {
+            chunks.Add(new DownloadChunk
+            {
+                DownloadId = downloadId,
+                ChunkIndex = i,
+                StartOffset = merged[i].StartOffset,
+                EndOffset = merged[i].EndOffset,
+                CurrentOffset = merged[i].StartOffset,
+                State = ChunkState.Pending,
+                UpdatedAt = now
+            });
         }
 
         return chunks;
@@ -136,7 +219,13 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
     {
         lock (_sync)
         {
-            var candidate = _segments.FirstOrDefault(static s => s.State is ChunkState.Pending or ChunkState.Failed);
+            var candidate = _sequentialMode
+                ? _segments
+                    .Where(static s => s.State is ChunkState.Pending or ChunkState.Failed)
+                    .OrderBy(static s => s.StartOffset)
+                    .FirstOrDefault()
+                : _segments.FirstOrDefault(static s => s.State is ChunkState.Pending or ChunkState.Failed);
+
             if (candidate is null)
             {
                 lease = null;
@@ -157,18 +246,39 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
             SegmentLease? victim = null;
             long largestRemaining = 0;
 
-            foreach (var segment in _segments)
+            if (_sequentialMode)
             {
-                if (segment.State != ChunkState.Active || segment.EndOffset < 0)
+                foreach (var segment in _segments.OrderBy(static s => s.StartOffset))
                 {
-                    continue;
-                }
+                    if (segment.State != ChunkState.Active || segment.EndOffset < 0)
+                    {
+                        continue;
+                    }
 
-                var remaining = segment.EndOffset - segment.BufferedOffset + 1;
-                if (remaining > largestRemaining)
+                    var remaining = segment.EndOffset - segment.BufferedOffset + 1;
+                    if (remaining > MinWorkStealRemainingBytes)
+                    {
+                        victim = segment;
+                        largestRemaining = remaining;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                foreach (var segment in _segments)
                 {
-                    largestRemaining = remaining;
-                    victim = segment;
+                    if (segment.State != ChunkState.Active || segment.EndOffset < 0)
+                    {
+                        continue;
+                    }
+
+                    var remaining = segment.EndOffset - segment.BufferedOffset + 1;
+                    if (remaining > largestRemaining)
+                    {
+                        largestRemaining = remaining;
+                        victim = segment;
+                    }
                 }
             }
 
@@ -376,6 +486,44 @@ public sealed class SegmentCoordinator : ISegmentCoordinator
             }
 
             return sum;
+        }
+    }
+
+    public long GetContiguousDownloadedPrefixBytes()
+    {
+        lock (_sync)
+        {
+            if (_segments.Count == 0)
+            {
+                return 0;
+            }
+
+            long contiguous = 0;
+            foreach (var segment in _segments.OrderBy(static s => s.StartOffset))
+            {
+                if (segment.StartOffset > contiguous)
+                {
+                    break;
+                }
+
+                var committedEnd = segment.CurrentOffset;
+                if (segment.EndOffset >= 0)
+                {
+                    committedEnd = Math.Min(committedEnd, segment.EndOffset + 1);
+                }
+
+                if (committedEnd > contiguous)
+                {
+                    contiguous = committedEnd;
+                }
+
+                if (segment.EndOffset >= 0 && committedEnd <= segment.EndOffset)
+                {
+                    break;
+                }
+            }
+
+            return contiguous;
         }
     }
 

@@ -19,6 +19,7 @@ namespace JustDownIt.Core.Protocols;
 /// </summary>
 public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 {
+    public const int ResumeOverlapBytes = 64;
     private const int NetworkReadBufferSize = 262_144; // 256 KB
     private const int Http2StreamWindowBytes = 16 * 1024 * 1024; // 16 MB BDP receive window
     private const long DnsCacheTtlMs = 60_000;
@@ -299,6 +300,23 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
             var hostKey = TryGetHostKey(context.GetCurrentUrl());
             var cachedHostCap = GetCachedHostConcurrencyCap(hostKey);
+
+            MirrorPool? mirrorPool = null;
+            var candidateMirrors = context.GetMirrorUrls();
+            if (candidateMirrors.Count > 0 && context.Item.SupportsRanges && context.Item.TotalBytes > 0)
+            {
+                var primaryUri = new Uri(context.GetCurrentUrl(), UriKind.Absolute);
+                mirrorPool = await MirrorPool.VerifyAndBuildAsync(
+                    client,
+                    primaryUri,
+                    context.Item.TotalBytes,
+                    candidateMirrors,
+                    context.GetHeaders(),
+                    context.GetCookies(),
+                    context.GetAuth(),
+                    context.LogAsync,
+                    sessionCts.Token).ConfigureAwait(false);
+            }
             using var scaleSignal = new SemaphoreSlim(0, 1);
             void NotifyScaleReady()
             {
@@ -365,6 +383,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                                 workerBudget,
                                 GetDesiredWorkerCount,
                                 hostKey,
+                                mirrorPool,
                                 sessionCts.Token).ConfigureAwait(false);
                         }
                         catch (RemoteResourceChangedException ex)
@@ -492,6 +511,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         WorkerConcurrencyBudget workerBudget,
         Func<int> desiredWorkerProvider,
         string hostKey,
+        MirrorPool? mirrorPool,
         CancellationToken ct)
     {
         var lease = firstLease;
@@ -505,6 +525,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 workerBudget,
                 desiredWorkerProvider,
                 hostKey,
+                mirrorPool,
                 ct).ConfigureAwait(false);
 
             if (!completedSegment)
@@ -542,6 +563,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         WorkerConcurrencyBudget workerBudget,
         Func<int> desiredWorkerProvider,
         string hostKey,
+        MirrorPool? mirrorPool,
         CancellationToken ct)
     {
         var attempt = 0;
@@ -557,15 +579,38 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
                 return false;
             }
 
+            var primaryUri = new Uri(context.GetCurrentUrl(), UriKind.Absolute);
+            var targetUri = mirrorPool is not null ? mirrorPool.PickSource(workerId, attempt) : primaryUri;
+            var isMirrorTarget = mirrorPool is not null && !mirrorPool.IsPrimary(targetUri);
+
             try
             {
-                await ExecuteSingleSegmentAttemptAsync(workerId, lease, client, context, workerBudget, currentLimit, ct)
-                    .ConfigureAwait(false);
+                await ExecuteSingleSegmentAttemptAsync(
+                    workerId,
+                    lease,
+                    client,
+                    context,
+                    workerBudget,
+                    currentLimit,
+                    primaryUri,
+                    targetUri,
+                    ct).ConfigureAwait(false);
                 return true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (Exception ex) when (isMirrorTarget && mirrorPool is not null)
+            {
+                var dropped = mirrorPool.ReportFailure(targetUri);
+                attempt++;
+                context.Coordinator.ResetUnflushed(lease.ChunkIndex);
+                await context.LogAsync(
+                    "Warning",
+                    $"Mirror {targetUri.Host} failed on chunk {lease.ChunkIndex} ({ex.Message}){(dropped ? " [dropped]" : string.Empty)}; switching source.")
+                    .ConfigureAwait(false);
+                continue;
             }
             catch (RemoteResourceChangedException ex)
             {
@@ -804,6 +849,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         DownloadTaskContext context,
         WorkerConcurrencyBudget workerBudget,
         int currentWorkerLimit,
+        Uri primaryUri,
+        Uri targetUri,
         CancellationToken ct)
     {
         if (!context.Coordinator.TryGetCurrentRange(lease.ChunkIndex, out var startFrom, out var rangeEnd))
@@ -817,23 +864,53 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
             return;
         }
 
-        var uri = new Uri(context.GetCurrentUrl(), UriKind.Absolute);
+        var (safeHeaders, safeCookies, safeAuth) = MirrorPool.FilterCredentialsForTarget(
+            primaryUri,
+            targetUri,
+            context.GetHeaders(),
+            context.GetCookies(),
+            context.GetAuth());
         var sentIfRange = false;
         var useParallelTcpConnections = context.Item.SupportsRanges && context.EffectiveMaxConnections > 1;
+
+        var overlapLength = 0;
+        long requestStart = startFrom;
+        byte[]? expectedOverlap = null;
+
+        if (context.EnableResumeOverlapVerification &&
+            context.Item.SupportsRanges &&
+            rangeEnd >= 0 &&
+            startFrom > lease.StartOffset)
+        {
+            var candidateOverlap = (int)Math.Min(ResumeOverlapBytes, startFrom - lease.StartOffset);
+            if (candidateOverlap > 0 && startFrom >= candidateOverlap)
+            {
+                var diskBytes = new byte[candidateOverlap];
+                if (await context.FileWriter.ReadExactAsync(startFrom - candidateOverlap, diskBytes, ct).ConfigureAwait(false))
+                {
+                    overlapLength = candidateOverlap;
+                    requestStart = startFrom - candidateOverlap;
+                    expectedOverlap = diskBytes;
+                }
+            }
+        }
 
         HttpRequestMessage BuildSegmentRequest()
         {
             var req = CreateRequest(
                 HttpMethod.Get,
-                uri,
-                context.GetHeaders(),
-                context.GetCookies(),
-                context.GetAuth());
+                targetUri,
+                safeHeaders,
+                safeCookies,
+                safeAuth);
 
             if (context.Item.SupportsRanges && rangeEnd >= 0)
             {
-                req.Headers.Range = new RangeHeaderValue(startFrom, rangeEnd);
-                sentIfRange = TryAttachIfRangeHeader(req, context.Item.ETag, context.Item.LastModified);
+                req.Headers.Range = new RangeHeaderValue(requestStart, rangeEnd);
+                if (MirrorPool.IsSameOrigin(primaryUri, targetUri))
+                {
+                    sentIfRange = TryAttachIfRangeHeader(req, context.Item.ETag, context.Item.LastModified);
+                }
             }
 
             return req;
@@ -846,7 +923,7 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         if (response.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable)
         {
             throw new RemoteResourceChangedException(
-                $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}) for range {startFrom}-{rangeEnd}.");
+                $"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}) for range {requestStart}-{rangeEnd}.");
         }
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.Gone or HttpStatusCode.NotFound)
@@ -902,6 +979,40 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
         try
         {
             await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+
+            if (overlapLength > 0 && expectedOverlap is not null && response.StatusCode == HttpStatusCode.PartialContent)
+            {
+                var contentRangeFrom = response.Content.Headers.ContentRange?.From;
+                if (contentRangeFrom is long actualFrom && actualFrom != requestStart && actualFrom != startFrom)
+                {
+                    throw new RemoteResourceChangedException(
+                        $"Server returned unexpected Content-Range start {actualFrom} (expected {requestStart}).");
+                }
+
+                if (!contentRangeFrom.HasValue || contentRangeFrom.Value == requestStart)
+                {
+                    var actualOverlap = new byte[overlapLength];
+                    var filled = 0;
+                    while (filled < overlapLength)
+                    {
+                        var n = await networkStream.ReadAsync(actualOverlap.AsMemory(filled, overlapLength - filled), ct)
+                            .ConfigureAwait(false);
+                        if (n <= 0)
+                        {
+                            throw new IOException(
+                                $"Premature EOF while reading {overlapLength}-byte resume overlap on chunk {lease.ChunkIndex}.");
+                        }
+
+                        filled += n;
+                    }
+
+                    if (!actualOverlap.AsSpan().SequenceEqual(expectedOverlap))
+                    {
+                        throw new RemoteResourceChangedException(
+                            $"Resume {overlapLength}-byte overlap verification failed at offset {startFrom}: remote file content changed silently.");
+                    }
+                }
+            }
             var flushSizeBytes = currentWorkerLimit > 16 && !context.LowImpactMode
                 ? Math.Min(context.BufferFlushSizeBytes, 1_048_576)
                 : context.BufferFlushSizeBytes;

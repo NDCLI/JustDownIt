@@ -50,6 +50,7 @@ public sealed class PortableSettingsStore
         }
 
         loaded.RemoteWebApiKey = SecretProtector.Unprotect(loaded.RemoteWebApiKey) ?? string.Empty;
+        loaded.DebridApiKey = SecretProtector.Unprotect(loaded.DebridApiKey) ?? string.Empty;
         return loaded;
     }
 
@@ -68,6 +69,11 @@ public sealed class PortableSettingsStore
         if (!string.IsNullOrEmpty(settings.RemoteWebApiKey))
         {
             jsonNode["remoteWebApiKey"] = SecretProtector.Protect(settings.RemoteWebApiKey);
+        }
+
+        if (!string.IsNullOrEmpty(settings.DebridApiKey))
+        {
+            jsonNode["debridApiKey"] = SecretProtector.Protect(settings.DebridApiKey);
         }
 
         var tempPath = _configPath + ".tmp";

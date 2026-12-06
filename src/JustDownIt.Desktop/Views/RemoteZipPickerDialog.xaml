@@ -1,0 +1,85 @@
+<controls:AppFluentWindow x:Class="JustDownIt.Desktop.Views.RemoteZipPickerDialog"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                          xmlns:controls="clr-namespace:JustDownIt.Desktop.Controls"
+                          Title="Remote ZIP — Chọn tệp tải lẻ"
+                          Icon="pack://application:,,,/Resources/AppIcon.ico"
+                          Width="780"
+                          Height="580"
+                          MinWidth="640"
+                          MinHeight="460"
+                          WindowStartupLocation="CenterOwner"
+                          ExtendsContentIntoTitleBar="True"
+                          Foreground="{DynamicResource App.TextPrimary}"
+                          Background="{DynamicResource App.WindowBg}">
+    <Grid Margin="16" TextElement.Foreground="{DynamicResource App.TextPrimary}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Title="Remote ZIP — Chọn tệp tải lẻ (HTTP Range)" Grid.Row="0" ShowMaximize="True" ShowMinimize="False" />
+
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,8" Padding="12">
+            <StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox x:Name="UrlBox" Grid.Column="0" PlaceholderText="https://example.com/archive.zip" />
+                    <ui:Button x:Name="InspectBtn" Grid.Column="2" Content="Quét mục lục ZIP" Appearance="Primary" Click="OnInspectClicked" />
+                </Grid>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox x:Name="SaveDirBox" Grid.Column="0" PlaceholderText="Thư mục giải nén" />
+                    <ui:TextBox x:Name="FilterBox" Grid.Column="2" PlaceholderText="Lọc tên tệp..." TextChanged="OnFilterChanged" />
+                    <ui:Button Grid.Column="4" Content="Chọn tất cả" Click="OnSelectAllClicked" />
+                    <ui:Button Grid.Column="6" Content="Bỏ chọn" Click="OnSelectNoneClicked" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="2" Padding="6" Margin="0,0,0,8">
+            <DataGrid x:Name="EntriesGrid"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      HeadersVisibility="Column"
+                      Background="Transparent"
+                      Foreground="{DynamicResource App.TextPrimary}"
+                      BorderThickness="0">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="Tải" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="48" />
+                    <DataGridTextColumn Header="Đường dẫn trong ZIP" Binding="{Binding FullName}" Width="*" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Nén" Binding="{Binding CompressedSizeDisplay}" Width="96" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Gốc" Binding="{Binding UncompressedSizeDisplay}" Width="96" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Phương thức" Binding="{Binding MethodDisplay}" Width="88" IsReadOnly="True" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <StackPanel Grid.Row="3" Margin="0,0,0,8">
+            <TextBlock x:Name="StatusText" Text="Nhập link .zip hỗ trợ HTTP Range rồi nhấn 'Quét mục lục ZIP'." FontSize="12" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+            <ProgressBar x:Name="ExtractProgress" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,6,0,0" Visibility="Collapsed" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <ui:Button Content="Đóng" Click="OnCloseClicked" Margin="0,0,8,0" />
+            <ui:Button x:Name="ExtractBtn" Content="Tải &amp; giải nén tệp đã chọn" Appearance="Primary" IsEnabled="False" Click="OnExtractClicked" />
+        </StackPanel>
+    </Grid>
+</controls:AppFluentWindow>

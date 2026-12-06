@@ -52,6 +52,41 @@ public sealed class DatabaseMigrator
                     cancellationToken: ct)).ConfigureAwait(false);
             }
 
+            if (!applied.Contains(2))
+            {
+                var columns = (await conn.QueryAsync<string>(new CommandDefinition(
+                    "SELECT name FROM pragma_table_info('downloads');",
+                    transaction: tx,
+                    cancellationToken: ct)).ConfigureAwait(false)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                if (!columns.Contains("mirror_urls_json"))
+                {
+                    await conn.ExecuteAsync(new CommandDefinition(
+                        "ALTER TABLE downloads ADD COLUMN mirror_urls_json TEXT NULL;",
+                        transaction: tx,
+                        cancellationToken: ct)).ConfigureAwait(false);
+                }
+
+                if (!columns.Contains("sequential_mode"))
+                {
+                    await conn.ExecuteAsync(new CommandDefinition(
+                        "ALTER TABLE downloads ADD COLUMN sequential_mode INTEGER NOT NULL DEFAULT 0;",
+                        transaction: tx,
+                        cancellationToken: ct)).ConfigureAwait(false);
+                }
+
+                await conn.ExecuteAsync(new CommandDefinition(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (@Version, @Name, @AppliedAt);",
+                    new
+                    {
+                        Version = 2,
+                        Name = "002_MirrorsAndSequential",
+                        AppliedAt = DateTimeOffset.UtcNow.ToString("O")
+                    },
+                    transaction: tx,
+                    cancellationToken: ct)).ConfigureAwait(false);
+            }
+
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }, ct);
     }

@@ -7,6 +7,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Protocols;
 using JustDownIt.Core.Updates;
 using JustDownIt.Desktop.Interop;
 using JustDownIt.Desktop.Localization;
@@ -29,6 +30,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IEcoPowerService? _ecoPowerService;
     private readonly IMediaToolUpdater? _mediaToolUpdater;
     private readonly IAppUpdater? _appUpdater;
+    private readonly IDebridService? _debridService;
+    private readonly ITlsImpersonationService? _tlsImpersonationService;
+    private readonly DiskBackpressureController? _diskBackpressure;
     private AppUpdateInfo? _pendingUpdateInfo;
     private bool _isLoading;
     private bool _syncingPercent;
@@ -286,6 +290,65 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _remoteWebApiStatus;
 
+    // Group A/B/C Advanced Engine & Ecosystem Settings
+    [ObservableProperty]
+    private int _maxWriteBufferRamMb = 128;
+
+    [ObservableProperty]
+    private bool _enableResumeOverlapVerification = true;
+
+    [ObservableProperty]
+    private bool _enableHostResolvers = true;
+
+    [ObservableProperty]
+    private bool _enableHttpSequentialPreview = true;
+
+    [ObservableProperty]
+    private bool _enableAria2Rpc;
+
+    [ObservableProperty]
+    private bool _enableMcpServer;
+
+    [ObservableProperty]
+    private bool _enableTlsImpersonationFallback;
+
+    [ObservableProperty]
+    private string _curlImpersonatePath = string.Empty;
+
+    [ObservableProperty]
+    private string _tlsImpersonationProfile = "chrome131";
+
+    [ObservableProperty]
+    private string _tlsImpersonationStatus = "Chưa phát hiện curl-impersonate";
+
+    [ObservableProperty]
+    private bool _enableDebrid;
+
+    [ObservableProperty]
+    private string _selectedDebridProvider = "RealDebrid";
+
+    [ObservableProperty]
+    private string _debridApiKey = string.Empty;
+
+    [ObservableProperty]
+    private string _debridStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _newSiteRuleDomain = string.Empty;
+
+    [ObservableProperty]
+    private int _newSiteRuleMaxConnections = 4;
+
+    [ObservableProperty]
+    private bool _newSiteRuleSequential;
+
+    [ObservableProperty]
+    private bool _newSiteRuleUseTls;
+
+    public ObservableCollection<SiteRule> SiteRules { get; } = [];
+    public IReadOnlyList<string> DebridProviders { get; } = DebridService.SupportedProviders;
+    public IReadOnlyList<string> TlsProfiles { get; } = ["chrome131", "chrome116", "firefox117", "safari17_0"];
+
     [ObservableProperty]
     private bool _autoCheckForUpdates = true;
 
@@ -326,7 +389,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IWindowNavigator? windowNavigator = null,
         IEcoPowerService? ecoPowerService = null,
         IMediaToolUpdater? mediaToolUpdater = null,
-        IAppUpdater? appUpdater = null)
+        IAppUpdater? appUpdater = null,
+        IDebridService? debridService = null,
+        ITlsImpersonationService? tlsImpersonationService = null,
+        DiskBackpressureController? diskBackpressure = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -341,6 +407,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _ecoPowerService = ecoPowerService;
         _mediaToolUpdater = mediaToolUpdater;
         _appUpdater = appUpdater;
+        _debridService = debridService;
+        _tlsImpersonationService = tlsImpersonationService;
+        _diskBackpressure = diskBackpressure;
         _currentAppVersion = _appUpdater?.CurrentVersion ?? "0.0.1";
         _updateRepositoryUrl = _appUpdater?.RepositoryUrl ?? GitHubAppUpdater.DefaultRepositoryUrl;
         _updateStatusMessage = _localization.Get("Settings_UpdateReadyHint");
@@ -474,6 +543,35 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             RemoteWebApiStatus = _remoteWebHost?.IsRunning == true
                 ? $"Running on {_remoteWebHost.ListeningUrl}"
                 : "Stopped (Disabled by default)";
+
+            MaxWriteBufferRamMb = Math.Clamp(_settings.MaxWriteBufferRamMb, 16, 1024);
+            EnableResumeOverlapVerification = _settings.EnableResumeOverlapVerification;
+            EnableHostResolvers = _settings.EnableHostResolvers;
+            EnableHttpSequentialPreview = _settings.EnableHttpSequentialPreview;
+            EnableAria2Rpc = _settings.EnableAria2Rpc;
+            EnableMcpServer = _settings.EnableMcpServer;
+            EnableTlsImpersonationFallback = _settings.EnableTlsImpersonationFallback;
+            CurlImpersonatePath = _settings.CurlImpersonatePath ?? string.Empty;
+            TlsImpersonationProfile = string.IsNullOrWhiteSpace(_settings.TlsImpersonationProfile)
+                ? "chrome131"
+                : _settings.TlsImpersonationProfile;
+            var detectedCurl = _tlsImpersonationService?.ResolveExecutablePath();
+            TlsImpersonationStatus = !string.IsNullOrWhiteSpace(detectedCurl)
+                ? $"Sẵn sàng: {detectedCurl}"
+                : "Chưa tìm thấy curl-impersonate.exe (đặt trong tools/curl-impersonate/ hoặc chọn đường dẫn)";
+
+            EnableDebrid = _settings.EnableDebrid;
+            SelectedDebridProvider = string.IsNullOrWhiteSpace(_settings.DebridProvider)
+                ? "RealDebrid"
+                : _settings.DebridProvider;
+            DebridApiKey = _settings.DebridApiKey ?? string.Empty;
+            DebridStatusMessage = string.Empty;
+
+            SiteRules.Clear();
+            foreach (var r in _settings.SiteRules)
+            {
+                SiteRules.Add(r);
+            }
             if (string.IsNullOrWhiteSpace(BrowserExtensionId))
             {
                 BrowserExtensionId = NativeMessagingInstaller.DefaultDeterministicExtensionId;
@@ -1016,6 +1114,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ? (_remoteWebHost?.GenerateApiKey() ?? string.Empty)
             : RemoteWebApiKey.Trim();
 
+        _settings.MaxWriteBufferRamMb = Math.Clamp(MaxWriteBufferRamMb, 16, 1024);
+        _settings.EnableResumeOverlapVerification = EnableResumeOverlapVerification;
+        _settings.EnableHostResolvers = EnableHostResolvers;
+        _settings.EnableHttpSequentialPreview = EnableHttpSequentialPreview;
+        _settings.EnableAria2Rpc = EnableAria2Rpc;
+        _settings.EnableMcpServer = EnableMcpServer;
+        _settings.EnableTlsImpersonationFallback = EnableTlsImpersonationFallback;
+        _settings.CurlImpersonatePath = CurlImpersonatePath?.Trim() ?? string.Empty;
+        _settings.TlsImpersonationProfile = string.IsNullOrWhiteSpace(TlsImpersonationProfile)
+            ? "chrome131"
+            : TlsImpersonationProfile.Trim();
+        _settings.EnableDebrid = EnableDebrid;
+        _settings.DebridProvider = string.IsNullOrWhiteSpace(SelectedDebridProvider)
+            ? "RealDebrid"
+            : SelectedDebridProvider.Trim();
+        _settings.DebridApiKey = DebridApiKey?.Trim() ?? string.Empty;
+        _settings.SiteRules = SiteRules.ToList();
+
+        if (_diskBackpressure is not null)
+        {
+            _diskBackpressure.MaxInFlightBytes = _settings.MaxWriteBufferRamMb * 1_048_576L;
+        }
+
         ApplyOverlayVisibility();
         _ecoPowerService?.RefreshPowerStatus();
 
@@ -1215,6 +1336,49 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void GenerateApiKey()
     {
         RemoteWebApiKey = _remoteWebHost?.GenerateApiKey() ?? Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+    }
+
+    [RelayCommand]
+    private void AddSiteRule()
+    {
+        var domain = NewSiteRuleDomain?.Trim();
+        if (string.IsNullOrWhiteSpace(domain))
+        {
+            return;
+        }
+
+        SiteRules.Add(new SiteRule
+        {
+            DomainPattern = domain,
+            MaxConnections = Math.Clamp(NewSiteRuleMaxConnections, 1, 48),
+            SequentialMode = NewSiteRuleSequential,
+            UseTlsImpersonation = NewSiteRuleUseTls,
+            IsEnabled = true
+        });
+        NewSiteRuleDomain = string.Empty;
+    }
+
+    [RelayCommand]
+    private void RemoveSiteRule(SiteRule? rule)
+    {
+        if (rule is not null)
+        {
+            SiteRules.Remove(rule);
+        }
+    }
+
+    [RelayCommand]
+    private async Task VerifyDebridAccountAsync()
+    {
+        if (_debridService is null)
+        {
+            DebridStatusMessage = "Dịch vụ Debrid chưa sẵn sàng.";
+            return;
+        }
+
+        DebridStatusMessage = "Đang xác thực tài khoản Debrid...";
+        var info = await _debridService.VerifyAccountAsync(SelectedDebridProvider, DebridApiKey).ConfigureAwait(true);
+        DebridStatusMessage = info.IsValid ? $"✓ {info.Message}" : $"✕ {info.Message}";
     }
 
     [RelayCommand]

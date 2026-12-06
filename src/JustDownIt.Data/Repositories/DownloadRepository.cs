@@ -70,6 +70,7 @@ public sealed class DownloadRepository : IDownloadRepository
                     auth_type, auth_payload, proxy_json, max_connections, speed_limit_bps,
                     expected_hash_algo, expected_hash_value, actual_hash_value, hash_verified,
                     media_format_id, torrent_info_hash, torrent_selected_files_json,
+                    mirror_urls_json, sequential_mode,
                     share_ratio_limit, upload_limit_bps, error_message, retry_count,
                     created_at, started_at, completed_at, updated_at
                 )
@@ -80,6 +81,7 @@ public sealed class DownloadRepository : IDownloadRepository
                     @AuthType, @AuthPayload, @ProxyJson, @MaxConnections, @SpeedLimitBps,
                     @ExpectedHashAlgo, @ExpectedHashValue, @ActualHashValue, @HashVerified,
                     @MediaFormatId, @TorrentInfoHash, @TorrentSelectedFilesJson,
+                    @MirrorUrlsJson, @SequentialMode,
                     @ShareRatioLimit, @UploadLimitBps, @ErrorMessage, @RetryCount,
                     @CreatedAt, @StartedAt, @CompletedAt, @UpdatedAt
                 )
@@ -114,6 +116,8 @@ public sealed class DownloadRepository : IDownloadRepository
                     media_format_id = excluded.media_format_id,
                     torrent_info_hash = excluded.torrent_info_hash,
                     torrent_selected_files_json = excluded.torrent_selected_files_json,
+                    mirror_urls_json = excluded.mirror_urls_json,
+                    sequential_mode = excluded.sequential_mode,
                     share_ratio_limit = excluded.share_ratio_limit,
                     upload_limit_bps = excluded.upload_limit_bps,
                     error_message = excluded.error_message,

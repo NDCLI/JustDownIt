@@ -8,7 +8,7 @@
   </p>
   <p>
     <a href="https://github.com/longtygu/JustDownIt/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v0.1.0%20Stable-16A34A?style=for-the-badge" alt="Release v0.1.0 Stable" />
+      <img src="https://img.shields.io/badge/Release-v0.2.0-16A34A?style=for-the-badge" alt="Release v0.2.0" />
     </a>
     <img src="https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge" alt=".NET 8.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D4?style=for-the-badge" alt="Windows 10/11" />
@@ -17,7 +17,7 @@
   <p>
     <a href="#-tiếng-việt">🇻🇳 Tiếng Việt</a> •
     <a href="#-english">🇬🇧 English</a> •
-    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.1.0 Stable</a>
+    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.2.0</a>
   </p>
 </div>
 
@@ -51,8 +51,11 @@
 - **Tối đa 48 kết nối song song đa IP:** Phân giải DNS đa IP xoay vòng (Round-Robin Multi-IP) kết hợp HTTP/1.1 song song và dự phòng tự động HTTP/2 & HTTP/3 (QUIC) giúp bão hòa đường truyền tốc độ cao (Google Drive, CDN, S3, GitHub...) vượt **100+ MB/s**.
 - **ACK-Paced Slow-Start & Tự học trần kết nối theo máy chủ:** Tăng luồng êm từ `1 → 2 → 4 → 8 → 16 → 32 → 48` dựa trên phản hồi HTTP 206 thực tế. Tự nhận diện và khóa giới hạn kết nối với các host siết chặt (`limit_conn = 1 / 2 / 8` như **Fshare, 1fichier, Rapidgator**…), rút gọn luồng dư êm đẹp mà không gây bão retry hay `Failed`.
 - **Ưu tiên tốc độ từng tệp (Lead-File Priority Boost) & Elastic Worker Pool:** Khi tải đồng thời nhiều tệp dung lượng lớn (ví dụ 5 tệp × 5 GB), động cơ dồn công suất tối đa cho tệp gần về đích nhất và **tự động mở rộng luồng cho tệp kế tiếp trong `< 400 ms`** ngay khi tệp trước hoàn tất.
-- **Ghi đĩa Zero-Merge & Bảo vệ SSD:** Ghi trực tiếp đúng vị trí byte bằng `System.IO.RandomAccess`, cấp phát trước bằng **NTFS Sparse File** và gom ghi đệm đôi (**Ping-Pong Double-Buffering** `1–4 MB`) — hoàn tất tức thì không cần bước ghép file, giảm mạnh ghi vụn lên SSD.
-- **Tạm dừng / Khôi phục an toàn & Làm mới link hết hạn:** Lưu checkpoint phân đoạn vào **SQLite WAL**; hỗ trợ làm mới URL hết hạn (403/410) mà không mất phần dữ liệu đã tải.
+- **Ghi đĩa Zero-Merge, Slow-Disk Backpressure & Trần RAM động:** Ghi trực tiếp đúng vị trí byte bằng `System.IO.RandomAccess`, cấp phát trước bằng **NTFS Sparse File**, gom ghi đệm đôi (**Ping-Pong Double-Buffering** `1–4 MB`) và tự hãm tốc độ kéo mạng theo trần RAM ghi đĩa (`16–1024 MB`) khi ghi vào HDD/USB/NAS chậm.
+- **Xác thực 64-byte Resume Overlap & Vá đoạn lỗi cục bộ (Targeted Corrupt-Range Repair):** Tự động kéo lùi 64 byte đối chiếu với đĩa mỗi khi resume (phát hiện máy chủ đổi file âm thầm kể cả khi thiếu `ETag`/`If-Range`); cho phép tải bù đúng dải byte hỏng mà không phải tải lại cả tệp lớn.
+- **Tăng tốc đa nguồn (Multi-Mirror `same_bytes`) & Tải lẻ tệp trong ZIP từ xa (Remote ZIP):** Hỗ trợ gán nhiều link mirror cho cùng một tác vụ (xác thực khớp byte đầu/giữa/cuối, tự tước `Cookie`/`Authorization`/`Referer` khác origin, tự loại mirror hỏng); hỗ trợ đọc mục lục **ZIP/ZIP64** qua HTTP `Range` để chọn tải lẻ từng tệp kèm kiểm tra CRC-32.
+- **Tự giải quyết Host & Quy tắc theo tên miền (Per-Site Rules):** Tự vượt trang trung gian trên **Google Drive** (virus-scan confirm), **MediaFire**, **Gofile**, **Archive.org** và hỗ trợ bảng quy tắc bền vững theo tên miền (giới hạn luồng, thư mục, proxy, header, chế độ tuần tự).
+- **Chế độ xem trước video HTTP tuần tự (Sequential Preview):** Tải tuần tự chunk đầu (4–16 MB) và phát trực tiếp tệp `.jdi.part` qua localhost loopback (`127.0.0.1` có token phiên) để xem trước bằng VLC/MPV ngay khi đang tải.
 
 #### 5 chế độ vận hành linh hoạt (Hiệu ứng trượt mượt & phát sáng)
 Chuyển nhanh ngay trên thanh trạng thái cửa sổ chính, cửa sổ Cài đặt hoặc **Taskbar Mini-Widget**:
@@ -69,19 +72,22 @@ Chuyển nhanh ngay trên thanh trạng thái cửa sổ chính, cửa sổ Cài
 - **Thanh công cụ khoa học:** Nhóm điều khiển màu sắc trực quan (**Tiếp tục** xanh lá / **Tạm dừng** cam / **Dừng tất cả** đỏ), ô **Tìm kiếm** mở rộng linh hoạt ở giữa và cụm **Hàng đợi – Quy tắc – Cài đặt** gọn gàng ngoài cùng bên phải.
 - **Phân đoạn động 2 chế độ:** Bấm vào từng hàng để mở khay phân đoạn, chuyển đổi 1 chạm giữa **Kiểu chi tiết** (từng ô phân đoạn + `%`) và **Kiểu rút gọn** (1 thanh ngang xanh lá chia đoạn trực quan) kèm nút dẹt thu gọn khay.
 - **Khu vực giám sát trực tiếp:** Biểu đồ thông lượng độ tương phản cao + bảng **Chi tiết tệp tải** (tên tệp, dung lượng, nguồn, đường dẫn + mở nhanh thư mục, trạng thái, `%` và link tải có nút **Sao chép link**).
-- **Cá nhân hóa sâu & Đa ngôn ngữ EN/VI:** Chủ đề Tối/Sáng/Hệ thống, bảng màu Accent, độ trong suốt cửa sổ & thẻ, hiệu ứng Mica/Acrylic/Blur, **Taskbar Mini-Widget** (có nút đổi nhanh 5 chế độ), **Floating Drop Zone**, và nút `?` giải thích chi tiết từng mục cài đặt.
+- **Cá nhân hóa giao diện sâu (8 Theme Presets + JSON Export/Import) & Đa ngôn ngữ EN/VI:** 8 bộ giao diện chọn sẵn (`Default`, `Emerald`, `Aero`, `Nord`, `Dracula`, `Catppuccin`, `Sunset`, `HighContrast`), tùy biến màu nền/thẻ/thanh tiến độ hex, font chữ, bo góc nút, xuất/nhập theme `.json`, hiệu ứng Mica/Acrylic/Blur, **Taskbar Mini-Widget** (đổi nhanh 5 chế độ) và **Floating Drop Zone**.
 
 #### Tiện ích trình duyệt MV3 thông minh (Chrome, Edge, Brave, Cốc Cốc, Vivaldi, Opera, Firefox)
 - **Tự dò & Cài đặt 1 chạm + Tự động cập nhật theo app:** Trong **Cài đặt → Trình duyệt & Web UI**, bấm **Tự dò & Cài đặt tự động** để quét trình duyệt, đăng ký NativeHost bằng **Extension ID cố định** (`lomdfpfjmjbepcoifmjbanlmkdojcgjh`) và tự đồng bộ mã nguồn Extension mỗi khi cập nhật phần mềm.
-- **Phát hiện Video trực quan (Thumbnail 16:9 + Tên + Thời lượng):** Tự nhận diện video trên YouTube, TikTok, Facebook, Vimeo, Bilibili, Dailymotion, Twitch, HTML5 `<video>`, luồng **HLS (`.m3u8`)** và **DASH (`.mpd`)**.
-- **Tải video thẳng qua `yt-dlp` kèm Cookie trình duyệt:** Bấm **Tải về** trên thẻ video sẽ mở ngay hộp thoại **Tải Media**, tự quét chất lượng (4K/1080p/720p/MP3/FLAC + phụ đề) và truyền phiên cookie để tải cả video cần đăng nhập.
+- **Nút tải video nổi ở góc trình phát (Floating Corner Overlay):** Tự động hiện nút tải gọn gàng ở góc mọi video trên YouTube, TikTok, Facebook, Vimeo, Bilibili, Twitch & HTML5 `<video>` (đóng gói trong Closed Shadow DOM, chọn nhanh `Best` / `1080p` / `720p` / `MP3` / `M4A` hoặc mở hộp thoại chọn chi tiết, đổi góc hiển thị tự do).
+- **Phát hiện Video trực quan (Thumbnail 16:9 + Tên + Thời lượng) & Truyền Cookie sang `yt-dlp`:** Tự nhận diện cả luồng **HLS (`.m3u8`)** và **DASH (`.mpd`)**, truyền phiên cookie trình duyệt để tải video cần đăng nhập.
 - **Kiểm soát linh hoạt & Tự gỡ lỗi:** Có nút gạt bật/tắt thủ công toàn tiện ích, nút **Không tự động quét link trang này**, **Không tự động tải ở trang này**, giữ `Alt`/`Ctrl` khi click để tải bằng trình duyệt gốc, và bảng **Chế độ tự gỡ lỗi (Self-Diagnostics)** tự động bật khi mất kết nối tới app.
 
-#### Đa giao thức, Tự động hóa & Cập nhật GitHub
-- **Đa giao thức:** HTTP/HTTPS, **FTP/FTPS** (`FluentFTP`), **SFTP** (`SSH.NET`), **Media/Video** (`yt-dlp` + `FFmpeg` có trình cập nhật tích hợp), **BitTorrent / Magnet** (`MonoTorrent` có **FastResume + DHT Cache**, chọn tệp ưu tiên, giới hạn Upload & Share Ratio).
-- **Tự động hóa hậu kỳ:** Phân loại tự động theo đuôi file/Regex, Hàng đợi hẹn giờ (chạy giờ vàng, hành động sau khi xong: tắt máy/ngủ/ngủ đông có hộp thoại đếm ngược), Quét Windows Defender CLI, Di chuyển tệp bất đồng bộ (hỗ trợ khác ổ đĩa), Giải nén `.zip/.rar/.7z` an toàn (chống Zip Slip & Zip Bomb), và kiểm tra mã băm MD5/SHA-1/SHA-256/SHA-512.
-- **Web UI điều khiển từ xa (LAN):** Tắt mặc định, bảo vệ bằng API Key (so sánh constant-time + rate limit 20 lần sai/phút) và cập nhật thời gian thực qua SignalR.
-- **Tự động cập nhật qua GitHub Releases:** Kiểm tra bản mới, xác thực SHA-256, tự chọn đúng gói **Inno Setup (`.exe`)** cho bản cài hệ thống hoặc **Portable (`.zip`)** cho bản chạy rời, bảo toàn 100% dữ liệu người dùng (`config.json`, `justdownit.db`, `logs/`, `tools/`, `torrent-cache/`).
+#### Đa giao thức, Hệ sinh thái mở rộng (Debrid, Aria2 RPC, MCP) & Cập nhật GitHub
+- **Đa giao thức:** HTTP/HTTPS, **FTP/FTPS** (`FluentFTP`), **SFTP** (`SSH.NET`), **Media/Video** (`yt-dlp` + `FFmpeg` có trình cập nhật tích hợp), **BitTorrent / Magnet** (`MonoTorrent` có **FastResume + DHT Cache**, **chọn tệp tải lẻ file-by-file** hỗ trợ tìm kiếm/lọc loại tệp, tải tuần tự và chỉnh sửa danh sách tệp đang tải).
+- **Tự động hóa hậu kỳ:** Phân loại tự động theo đuôi file/Regex, Hàng đợi hẹn giờ (chạy giờ vàng, tắt máy/ngủ/ngủ đông có đếm ngược), Quét Windows Defender CLI, Di chuyển tệp bất đồng bộ (khác ổ đĩa), Giải nén `.zip/.rar/.7z` an toàn (chống Zip Slip & Zip Bomb), và kiểm tra mã băm MD5/SHA-1/SHA-256/SHA-512.
+- **Hệ sinh thái tùy chọn (mặc định tắt, bảo mật tối đa):**
+  - **Web UI LAN + Aria2 JSON-RPC (`/jsonrpc`) + MCP Server (`/mcp`):** Điều khiển từ xa qua SignalR, tương thích extension/script Aria2 (`token:<apiKey>`), và giao tiếp trực tiếp với AI Agents qua Model Context Protocol (`X-Api-Key`).
+  - **Debrid Providers:** Hỗ trợ **Real-Debrid**, **AllDebrid**, **Premiumize**, **TorBox** (API Key mã hóa cục bộ bằng Windows DPAPI).
+  - **TLS/HTTP2 Impersonation Fallback (`curl-impersonate`):** Tùy chọn dự phòng BoringSSL khi host chặn HTTP `403`/`412` do TLS fingerprint (truyền cookie/header qua stdin, không vượt CAPTCHA).
+- **Tự động cập nhật qua GitHub Releases:** Kiểm tra bản mới, xác thực SHA-256, tự chọn đúng gói **Inno Setup (`.exe`)** hoặc **Portable (`.zip`)**, bảo toàn 100% dữ liệu người dùng.
 
 ---
 
@@ -170,8 +176,8 @@ flowchart LR
 | **Media & Torrent** | `yt-dlp` + `FFmpeg` (tự cập nhật), `MonoTorrent 3.0.2` | Bắt & ghép video 4K/HLS/DASH kèm cookie; tải BitTorrent/Magnet có FastResume |
 | **Hậu kỳ & Nén** | `SharpCompress 1.0`, Windows Defender `MpCmdRun.exe` | Giải nén `.zip/.rar/.7z` chống Zip Slip/Zip Bomb, quét virus tự động |
 | **Bảo mật & Log** | `Windows DPAPI (ProtectedData)`, `Serilog 4.4` (Rolling Daily Logs) | Mã hóa cookie/proxy/mật khẩu tại chỗ theo tài khoản Windows, ghi log gọn nhẹ |
-| **Remote Web UI** | `ASP.NET Core Kestrel` + `SignalR` + `ApiKeyAuthMiddleware` | Điều khiển từ xa qua LAN (tắt mặc định, so sánh API key constant-time + rate limit) |
-| **Đóng gói & Kiểm thử** | **Inno Setup 6** (`LZMA2 Ultra64` solid), **xUnit** (`117/117` automated tests) | Bộ cài chỉ ~63 MB, kiểm thử tự động toàn bộ Core, IPC, UI STA & Updater |
+| **Remote Web UI, Aria2 & MCP** | `ASP.NET Core Kestrel` + `SignalR` + `/jsonrpc` + `/mcp` | Điều khiển từ xa qua LAN, tương thích Aria2 JSON-RPC và MCP Server cho AI Agents |
+| **Đóng gói & Kiểm thử** | **Inno Setup 6** (`LZMA2 Ultra64` solid), **xUnit** (`131/131` automated tests) | Bộ cài chỉ ~63 MB, kiểm thử tự động Core, Chaos Lab, Fuzz parsers, IPC, UI STA & Updater |
 
 ---
 
@@ -179,8 +185,8 @@ flowchart LR
 
 Chọn 1 trong 2 gói tại [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) *(cả 2 đều tích hợp sẵn .NET 8 Runtime, không cần cài thêm thành phần phụ)*:
 
-- **Bản cài đặt nhẹ (Khuyên dùng):** Tải **`JustDownIt-0.1.0-win-x64-setup.exe`** (`~63 MB`, nén `LZMA2 Ultra` bằng Inno Setup 6) → chạy cài đặt nhanh, tự tạo shortcut Desktop/Start Menu, hỗ trợ cài cho riêng user (không cần Admin) hoặc toàn máy (`Program Files`).
-- **Bản Portable:** Tải **`JustDownIt-0.1.0-win-x64-portable.zip`** (`~87 MB`) → giải nén vào thư mục bất kỳ → chạy **`JustDownIt.exe`**.
+- **Bản cài đặt nhẹ (Khuyên dùng):** Tải **`JustDownIt-0.2.0-win-x64-setup.exe`** (`~63 MB`, nén `LZMA2 Ultra` bằng Inno Setup 6) → chạy cài đặt nhanh, tự tạo shortcut Desktop/Start Menu, hỗ trợ cài cho riêng user (không cần Admin) hoặc toàn máy (`Program Files`).
+- **Bản Portable:** Tải **`JustDownIt-0.2.0-win-x64-portable.zip`** (`~87 MB`) → giải nén vào thư mục bất kỳ → chạy **`JustDownIt.exe`**.
 - **Cài Tiện ích trình duyệt (1 chạm):**
   1. Mở **JustDownIt → Cài đặt → Trình duyệt & Web UI → Tự dò & Cài đặt tự động**.
   2. Nếu trình duyệt chưa cài Extension lần đầu, app sẽ mở sẵn trang quản lý Extension và thư mục `extension/` → bật **Developer mode** → bấm **Load unpacked** → chọn thư mục `extension/`.
@@ -236,7 +242,7 @@ JustDownIt/ (Portable)  hoặc  %LOCALAPPDATA%\JustDownIt\ (khi cài vào Progra
 - Do ứng dụng mã nguồn mở chưa mua chứng chỉ ký số thương mại (Code Signing Certificate), Windows SmartScreen có thể hiện thông báo *"Windows protected your PC"*.
 - Bạn có thể tự đối chiếu mã toàn vẹn **SHA-256** với tệp `SHA256SUMS.txt` trên GitHub Releases bằng PowerShell:
   ```powershell
-  Get-FileHash .\JustDownIt-0.1.0-win-x64-setup.exe -Algorithm SHA256
+  Get-FileHash .\JustDownIt-0.2.0-win-x64-setup.exe -Algorithm SHA256
   ```
 - Sau khi xác nhận khớp mã băm, bấm **More info → Run anyway** để cài đặt bình thường.
 
@@ -291,8 +297,8 @@ JustDownIt/ (Portable)  hoặc  %LOCALAPPDATA%\JustDownIt\ (khi cài vào Progra
 
 Choose either self-contained package from [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) *(no external `.NET` runtime required)*:
 
-- **Lightweight Installer (Recommended):** Download **`JustDownIt-0.1.0-win-x64-setup.exe`** (`~63 MB`, LZMA2 Ultra via Inno Setup 6) for one-click installation with Desktop/Start Menu shortcuts and per-user or system-wide (`Program Files`) support.
-- **Portable ZIP:** Download **`JustDownIt-0.1.0-win-x64-portable.zip`** (`~87 MB`), extract anywhere, and launch **`JustDownIt.exe`**.
+- **Lightweight Installer (Recommended):** Download **`JustDownIt-0.2.0-win-x64-setup.exe`** (`~63 MB`, LZMA2 Ultra via Inno Setup 6) for one-click installation with Desktop/Start Menu shortcuts and per-user or system-wide (`Program Files`) support.
+- **Portable ZIP:** Download **`JustDownIt-0.2.0-win-x64-portable.zip`** (`~87 MB`), extract anywhere, and launch **`JustDownIt.exe`**.
 - **Browser Extension:** Open **Settings → Browser & Web UI → Auto-Detect & Install**.
 
 ### Common Troubleshooting
@@ -308,12 +314,12 @@ Choose either self-contained package from [**GitHub Releases**](https://github.c
 ### Build & Package from Source
 
 ```powershell
-# Build & run all 117 automated tests (Debug / Release)
+# Build & run all 131 automated tests (Debug / Release)
 dotnet build JustDownIt.sln -c Release
 dotnet test JustDownIt.sln -c Release --no-build
 
 # Build lightweight Inno Setup 6 installer (requires ISCC.exe)
-ISCC.exe /DAppVersion=0.1.0 /DSourceDir=artifacts\publish\win-x64 /DOutputDir=artifacts\release installer\JustDownIt.iss
+ISCC.exe /DAppVersion=0.2.0 /DSourceDir=artifacts\publish\win-x64 /DOutputDir=artifacts\release installer\JustDownIt.iss
 ```
 
 ---

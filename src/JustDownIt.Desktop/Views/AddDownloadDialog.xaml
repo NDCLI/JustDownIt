@@ -26,7 +26,15 @@
                 <Border Style="{StaticResource AppCardStyle}">
                     <StackPanel>
                         <TextBlock Text="{loc:Loc Add_UrlLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ui:TextBox Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="https://example.com/file.zip" Margin="0,0,0,10" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox Grid.Column="0" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="https://example.com/file.zip" />
+                            <ui:Button Grid.Column="2" Content="ZIP từ xa..." ToolTip="Đọc mục lục tệp bên trong .zip từ xa qua HTTP Range và tải lẻ" Click="OnInspectRemoteZipClicked" />
+                        </Grid>
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
@@ -103,7 +111,7 @@
                                 <ui:NumberBox Grid.Column="4" Value="{Binding ProxyPort}" Minimum="1" Maximum="65535" />
                             </Grid>
 
-                            <Grid>
+                            <Grid Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="8" />
@@ -112,11 +120,18 @@
                                 <ComboBox Grid.Column="0" ItemsSource="{Binding HashAlgorithms}" SelectedItem="{Binding ExpectedHashAlgo}" />
                                 <ui:TextBox Grid.Column="2" Text="{Binding ExpectedHashValue}" PlaceholderText="Expected Checksum (Hex)" />
                             </Grid>
+
+                            <TextBlock Text="Link Mirror phụ (mỗi dòng 1 URL, tự đối chiếu cùng tệp)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ui:TextBox Text="{Binding MirrorUrlsRaw, UpdateSourceTrigger=PropertyChanged}"
+                                        AcceptsReturn="True"
+                                        Height="52"
+                                        PlaceholderText="https://mirror1.example.com/file.bin" />
                         </StackPanel>
                     </Border>
                 </Expander>
 
-                <CheckBox Content="{loc:Loc Add_AutoStart}" IsChecked="{Binding AutoStart}" Margin="0,4,0,4" />
+                <CheckBox Content="Tải tuần tự từ đầu (cho phép xem trước video HTTP khi đang tải)" IsChecked="{Binding SequentialMode}" Margin="0,4,0,4" />
+                <CheckBox Content="{loc:Loc Add_AutoStart}" IsChecked="{Binding AutoStart}" Margin="0,0,0,4" />
                 <TextBlock Text="{Binding ValidationError}" Foreground="#EF4444" Visibility="{Binding ValidationError, Converter={StaticResource NullToVisibilityConverter}}" />
             </StackPanel>
         </ScrollViewer>

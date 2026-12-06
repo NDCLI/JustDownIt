@@ -53,6 +53,14 @@ internal sealed class ApiKeyAuthMiddleware
 
         if (string.IsNullOrEmpty(provided))
         {
+            // Aria2 JSON-RPC clients authenticate via params[0] = "token:<secret>" inside the JSON body;
+            // let /jsonrpc reach Aria2JsonRpcHandler where fixed-time token validation runs.
+            if (string.Equals(path, "/jsonrpc", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context).ConfigureAwait(false);
+                return;
+            }
+
             RecordFailure(clientKey);
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(new { error = "Missing API key." }).ConfigureAwait(false);
@@ -70,6 +78,7 @@ internal sealed class ApiKeyAuthMiddleware
         }
 
         _failedAttempts.TryRemove(clientKey, out _);
+        context.Items["JustDownIt.ApiKeyAuthenticated"] = true;
         await _next(context).ConfigureAwait(false);
     }
 

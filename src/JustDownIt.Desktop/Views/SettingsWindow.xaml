@@ -742,6 +742,90 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Core Reliability, Slow-Disk Backpressure & Host Resolvers -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Lõi tin cậy, Bộ đệm RAM &amp; Tự giải quyết Host"
+                                               FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,10" />
+
+                                    <CheckBox Content="Xác thực 64-byte Resume Overlap (tự phát hiện server đổi file âm thầm)"
+                                              IsChecked="{Binding EnableResumeOverlapVerification}"
+                                              Margin="0,0,0,8" />
+
+                                    <CheckBox Content="Tự động giải quyết trang trung gian (Google Drive, MediaFire, Gofile, Archive.org)"
+                                              IsChecked="{Binding EnableHostResolvers}"
+                                              Margin="0,0,0,8" />
+
+                                    <CheckBox Content="Cho phép chế độ xem trước video HTTP tuần tự (localhost .part preview)"
+                                              IsChecked="{Binding EnableHttpSequentialPreview}"
+                                              Margin="0,0,0,10" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="180" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="Trần RAM bộ đệm ghi đĩa (Slow-Disk Backpressure, MB)"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextPrimary}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="Wrap" />
+                                        <ui:NumberBox Grid.Column="2" Value="{Binding MaxWriteBufferRamMb}" Minimum="16" Maximum="1024" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Per-Site Rules Card -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Quy tắc theo tên miền (Per-Site Rules)"
+                                               FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               Margin="0,0,0,8" />
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:TextBox Grid.Column="0" Text="{Binding NewSiteRuleDomain, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="*.example.com hoặc cdn.site.net" />
+                                        <ui:NumberBox Grid.Column="2" Value="{Binding NewSiteRuleMaxConnections}" Minimum="1" Maximum="48" ToolTip="Số luồng tối đa" />
+                                        <ui:Button Grid.Column="4" Content="Thêm luật" Appearance="Primary" Command="{Binding AddSiteRuleCommand}" />
+                                    </Grid>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <CheckBox Content="Tải tuần tự" IsChecked="{Binding NewSiteRuleSequential}" Margin="0,0,14,0" />
+                                        <CheckBox Content="Bật TLS Impersonation fallback" IsChecked="{Binding NewSiteRuleUseTls}" />
+                                    </WrapPanel>
+                                    <ItemsControl ItemsSource="{Binding SiteRules}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource App.CardInnerBg}" CornerRadius="6" Padding="8,5" Margin="0,0,0,4">
+                                                    <DockPanel>
+                                                        <ui:Button DockPanel.Dock="Right"
+                                                                   Content="Xóa"
+                                                                   Padding="8,2"
+                                                                   Command="{Binding DataContext.RemoveSiteRuleCommand, ElementName=SettingsRoot}"
+                                                                   CommandParameter="{Binding}" />
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DomainPattern}" FontWeight="SemiBold" Margin="0,0,10,0" />
+                                                            <TextBlock Text="{Binding MaxConnections, StringFormat='Max: {0} luồng'}" FontSize="11" Foreground="{DynamicResource App.TextSecondary}" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
                             <Border Style="{StaticResource AppCardStyle}">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -991,7 +1075,66 @@
                                     </Grid>
                                     <TextBlock Text="{Binding RemoteWebApiStatus}"
                                                FontSize="{DynamicResource App.FontSize.Xs}"
-                                               Foreground="{DynamicResource App.TextSecondary}" />
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               Margin="0,0,0,8" />
+
+                                    <CheckBox Content="Bật cổng tương thích Aria2 JSON-RPC (/jsonrpc)"
+                                              IsChecked="{Binding EnableAria2Rpc}"
+                                              IsEnabled="{Binding RemoteWebApiEnabled}"
+                                              Margin="0,0,0,6" />
+                                    <CheckBox Content="Bật MCP Server cho AI Agents (/mcp, yêu cầu X-Api-Key)"
+                                              IsChecked="{Binding EnableMcpServer}"
+                                              IsEnabled="{Binding RemoteWebApiEnabled}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Debrid Providers Card (Opt-in, DPAPI-encrypted key) -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <CheckBox Content="Bật tích hợp Debrid (Real-Debrid, AllDebrid, Premiumize, TorBox)"
+                                              IsChecked="{Binding EnableDebrid}"
+                                              FontWeight="SemiBold"
+                                              Margin="0,0,0,10" />
+                                    <Grid Margin="0,0,0,6" IsEnabled="{Binding EnableDebrid}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Grid.Column="0" ItemsSource="{Binding DebridProviders}" SelectedItem="{Binding SelectedDebridProvider}" />
+                                        <ui:TextBox Grid.Column="2" Text="{Binding DebridApiKey, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="API Key (lưu mã hóa DPAPI cục bộ)" />
+                                        <ui:Button Grid.Column="4" Content="Kiểm tra" Command="{Binding VerifyDebridAccountCommand}" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding DebridStatusMessage}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="#60A5FA"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding DebridStatusMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Browser-Like TLS/HTTP2 Impersonation Fallback (Opt-in curl-impersonate sidecar) -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <CheckBox Content="Bật TLS/HTTP2 Impersonation Fallback (curl-impersonate khi bị chặn HTTP 403/412)"
+                                              IsChecked="{Binding EnableTlsImpersonationFallback}"
+                                              FontWeight="SemiBold"
+                                              Margin="0,0,0,10" />
+                                    <Grid Margin="0,0,0,6" IsEnabled="{Binding EnableTlsImpersonationFallback}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="130" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Grid.Column="0" ItemsSource="{Binding TlsProfiles}" SelectedItem="{Binding TlsImpersonationProfile}" />
+                                        <ui:TextBox Grid.Column="2" Text="{Binding CurlImpersonatePath, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Đường dẫn curl-impersonate.exe (để trống để tự tìm trong tools/curl-impersonate/)" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding TlsImpersonationStatus}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

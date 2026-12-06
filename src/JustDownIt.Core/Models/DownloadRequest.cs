@@ -15,6 +15,8 @@ public sealed class DownloadRequest
     public ProxyConfig? Proxy { get; init; }
     public HashAlgorithmType? ExpectedHashAlgo { get; init; }
     public string? ExpectedHashValue { get; init; }
+    public IReadOnlyList<string>? MirrorUrls { get; init; }
+    public bool SequentialMode { get; init; }
     public bool AutoStart { get; init; } = true;
 }
 

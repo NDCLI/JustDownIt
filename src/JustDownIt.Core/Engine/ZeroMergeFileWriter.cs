@@ -15,11 +15,13 @@ public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
     private const long SparseThresholdBytes = 4 * 1024 * 1024; // 4 MB
 
     private readonly SafeFileHandle _handle;
+    private readonly DiskBackpressureController? _backpressure;
     private int _disposed;
 
-    public ZeroMergeFileWriter(string filePath, long totalBytes)
+    public ZeroMergeFileWriter(string filePath, long totalBytes, DiskBackpressureController? backpressure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        _backpressure = backpressure;
 
         var directory = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(directory))
@@ -78,6 +80,37 @@ public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
     }
 
     public string FilePath { get; }
+    public DiskBackpressureController? Backpressure => _backpressure;
+
+    public long GetLength()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        return RandomAccess.GetLength(_handle);
+    }
+
+    public async ValueTask<bool> ReadExactAsync(long offset, Memory<byte> buffer, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (offset < 0 || buffer.IsEmpty)
+        {
+            return false;
+        }
+
+        var totalRead = 0;
+        while (totalRead < buffer.Length)
+        {
+            var read = await RandomAccess.ReadAsync(_handle, buffer.Slice(totalRead), offset + totalRead, ct)
+                .ConfigureAwait(false);
+            if (read <= 0)
+            {
+                return false;
+            }
+
+            totalRead += read;
+        }
+
+        return true;
+    }
 
     public ValueTask WriteAsync(long offset, ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
     {
@@ -88,7 +121,8 @@ public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
     public ChunkBufferedWriter CreateBufferedWriter(int flushThresholdBytes, Action<long> onFlushed)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        return new ChunkBufferedWriter(this, flushThresholdBytes, onFlushed);
+        var effectiveFlush = _backpressure?.RecommendFlushSize(flushThresholdBytes) ?? flushThresholdBytes;
+        return new ChunkBufferedWriter(this, effectiveFlush, onFlushed);
     }
 
     private static void TryMarkSparse(SafeFileHandle handle)
@@ -222,19 +256,36 @@ public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
             var length = _bufferedLength;
             var startOffset = _bufferStartOffset;
 
+            // Reserve RAM write budget before launching async disk I/O (slow-disk backpressure).
+            var lease = _owner._backpressure is not null
+                ? await _owner._backpressure.AcquireAsync(length, ct).ConfigureAwait(false)
+                : default;
+
             // Swap ping-pong buffers so the network worker can immediately fill the other buffer.
             (_activeBuffer, _flushingBuffer) = (_flushingBuffer, _activeBuffer);
             _bufferedLength = 0;
             _bufferStartOffset = -1;
 
             var writeBuffer = _flushingBuffer;
-            _pendingFlushTask = WriteAndNotifyAsync(writeBuffer, startOffset, length, ct);
+            _pendingFlushTask = WriteAndNotifyAsync(writeBuffer, startOffset, length, lease, ct);
         }
 
-        private async Task WriteAndNotifyAsync(byte[] buffer, long startOffset, int length, CancellationToken ct)
+        private async Task WriteAndNotifyAsync(
+            byte[] buffer,
+            long startOffset,
+            int length,
+            DiskBackpressureController.WriteBudgetLease lease,
+            CancellationToken ct)
         {
-            await _owner.WriteAsync(startOffset, buffer.AsMemory(0, length), ct).ConfigureAwait(false);
-            _onFlushed(startOffset + length);
+            try
+            {
+                await _owner.WriteAsync(startOffset, buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+                _onFlushed(startOffset + length);
+            }
+            finally
+            {
+                lease.Dispose();
+            }
         }
 
         private async ValueTask AwaitPendingFlushAsync()
@@ -263,6 +314,10 @@ public sealed partial class ZeroMergeFileWriter : IAsyncDisposable, IDisposable
 
             var length = _bufferedLength;
             var startOffset = _bufferStartOffset;
+
+            using var lease = _owner._backpressure is not null
+                ? await _owner._backpressure.AcquireAsync(length, ct).ConfigureAwait(false)
+                : default;
 
             await _owner.WriteAsync(startOffset, _activeBuffer.AsMemory(0, length), ct).ConfigureAwait(false);
 

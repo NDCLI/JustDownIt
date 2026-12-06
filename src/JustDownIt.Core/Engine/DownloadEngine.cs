@@ -4,7 +4,9 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Automation;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Protocols;
 using Microsoft.Extensions.Logging;
 
 namespace JustDownIt.Core.Engine;
@@ -22,6 +24,11 @@ public sealed class DownloadEngine : IDownloadEngine
     private readonly PortableSettings _settings;
     private readonly IEcoPowerService? _ecoPowerService;
     private readonly IPostProcessor? _postProcessor;
+    private readonly DiskBackpressureController _diskBackpressure;
+    private readonly ISiteRulesService? _siteRulesService;
+    private readonly IHostResolverService? _hostResolver;
+    private readonly IDebridService? _debridService;
+    private readonly ITlsImpersonationService? _tlsImpersonationService;
     private readonly ILogger<DownloadEngine> _logger;
 
     private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new(StringComparer.Ordinal);
@@ -43,7 +50,12 @@ public sealed class DownloadEngine : IDownloadEngine
         PortableSettings? settings,
         ILogger<DownloadEngine> logger,
         IEcoPowerService? ecoPowerService = null,
-        IPostProcessor? postProcessor = null)
+        IPostProcessor? postProcessor = null,
+        DiskBackpressureController? diskBackpressure = null,
+        ISiteRulesService? siteRulesService = null,
+        IHostResolverService? hostResolver = null,
+        IDebridService? debridService = null,
+        ITlsImpersonationService? tlsImpersonationService = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _protocolHandlers = (protocolHandlers ?? throw new ArgumentNullException(nameof(protocolHandlers))).ToList();
@@ -53,6 +65,12 @@ public sealed class DownloadEngine : IDownloadEngine
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _ecoPowerService = ecoPowerService;
         _postProcessor = postProcessor;
+        _diskBackpressure = diskBackpressure ?? new DiskBackpressureController(
+            Math.Clamp(_settings.MaxWriteBufferRamMb, 16, 1024) * 1_048_576L);
+        _siteRulesService = siteRulesService;
+        _hostResolver = hostResolver;
+        _debridService = debridService;
+        _tlsImpersonationService = tlsImpersonationService;
 
         _bandwidthLimiter.GlobalLimitBytesPerSecond = _settings.GlobalSpeedLimitBps;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
@@ -106,6 +124,11 @@ public sealed class DownloadEngine : IDownloadEngine
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (_siteRulesService is not null)
+        {
+            request = _siteRulesService.ApplyRule(request);
+        }
+
         var uri = new Uri(request.Url, UriKind.Absolute);
         var handler = ResolveHandler(uri);
         var saveDir = Path.GetFullPath(request.SaveDirectory);
@@ -146,6 +169,10 @@ public sealed class DownloadEngine : IDownloadEngine
             SpeedLimitBps = Math.Max(0, request.SpeedLimitBps),
             ExpectedHashAlgo = request.ExpectedHashAlgo?.ToString(),
             ExpectedHashValue = request.ExpectedHashValue,
+            MirrorUrlsJson = request.MirrorUrls is { Count: > 0 }
+                ? JsonSerializer.Serialize(request.MirrorUrls.Where(static u => !string.IsNullOrWhiteSpace(u)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+                : null,
+            SequentialMode = request.SequentialMode,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -390,6 +417,118 @@ public sealed class DownloadEngine : IDownloadEngine
         return _completedWorkStealCounts.TryGetValue(downloadId, out var count) ? count : null;
     }
 
+    public DiskBackpressureController DiskBackpressure => _diskBackpressure;
+
+    public async Task RepairRangesAsync(string downloadId, IReadOnlyList<ByteRange> ranges, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ArgumentNullException.ThrowIfNull(ranges);
+
+        await PauseAsync(downloadId, ct).ConfigureAwait(false);
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Download '{downloadId}' not found.");
+
+        if (!item.SupportsRanges || item.TotalBytes <= 0)
+        {
+            throw new InvalidOperationException("Targeted range repair requires a completed or range-capable download with known size.");
+        }
+
+        var repairChunks = SegmentCoordinator.CreateRepairChunks(item.Id, ranges, item.TotalBytes);
+        if (repairChunks.Count == 0)
+        {
+            return;
+        }
+
+        if (!File.Exists(item.TempPath) && File.Exists(item.FinalPath))
+        {
+            File.Move(item.FinalPath, item.TempPath, overwrite: true);
+        }
+
+        if (!File.Exists(item.TempPath))
+        {
+            throw new FileNotFoundException("Cannot repair missing download file.", item.TempPath);
+        }
+
+        var totalRepairBytes = repairChunks.Sum(static c => (c.EndOffset - c.StartOffset) + 1);
+        await _repository.SaveChunksAsync(item.Id, repairChunks, ct).ConfigureAwait(false);
+
+        item.Status = DownloadStatus.Paused;
+        item.ErrorMessage = null;
+        item.HashVerified = null;
+        item.ActualHashValue = null;
+        item.UpdatedAt = DateTimeOffset.UtcNow;
+        await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+        await _repository.AppendLogAsync(
+            item.Id,
+            "Info",
+            $"Targeted repair scheduled for {repairChunks.Count} range(s) ({totalRepairBytes:N0} bytes).",
+            ct).ConfigureAwait(false);
+
+        await StartAsync(item.Id, ct).ConfigureAwait(false);
+    }
+
+    public async Task AddMirrorUrlsAsync(string downloadId, IReadOnlyList<string> mirrorUrls, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ArgumentNullException.ThrowIfNull(mirrorUrls);
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Download '{downloadId}' not found.");
+
+        var existing = DeserializeMirrorUrls(item.MirrorUrlsJson).ToList();
+        var merged = existing
+            .Concat(mirrorUrls)
+            .Where(static u => !string.IsNullOrWhiteSpace(u) && Uri.TryCreate(u.Trim(), UriKind.Absolute, out _))
+            .Select(static u => u.Trim())
+            .Where(u => !string.Equals(u, item.Url, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        item.MirrorUrlsJson = merged.Count > 0 ? JsonSerializer.Serialize(merged) : null;
+        item.UpdatedAt = DateTimeOffset.UtcNow;
+        await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            session.UpdateMirrorUrls(merged);
+        }
+
+        await _repository.AppendLogAsync(downloadId, "Info", $"Updated mirrors ({merged.Count} total).", ct).ConfigureAwait(false);
+    }
+
+    public async Task SetSequentialModeAsync(string downloadId, bool sequentialMode, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
+        var item = await _repository.GetByIdAsync(downloadId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Download '{downloadId}' not found.");
+
+        item.SequentialMode = sequentialMode;
+        item.UpdatedAt = DateTimeOffset.UtcNow;
+        await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            session.Coordinator.SequentialMode = sequentialMode;
+        }
+    }
+
+    public long GetContiguousPreviewBytes(string downloadId)
+    {
+        if (string.IsNullOrWhiteSpace(downloadId))
+        {
+            return 0;
+        }
+
+        if (_activeSessions.TryGetValue(downloadId, out var session))
+        {
+            return session.Coordinator.GetContiguousDownloadedPrefixBytes();
+        }
+
+        return 0;
+    }
+
     private async Task ExecuteSessionAsync(ActiveSession session, IDownloadProtocolHandler handler)
     {
         var item = session.Item;
@@ -418,10 +557,148 @@ public sealed class DownloadEngine : IDownloadEngine
                     item.UpdatedAt = DateTimeOffset.UtcNow;
                     await _repository.UpsertAsync(item, ct).ConfigureAwait(false);
 
-                    var probeRequest = BuildProbeRequest(item, session);
-                    var probe = await handler.ProbeAsync(probeRequest, ct).ConfigureAwait(false);
+                    // Resolve intermediate file-host landing pages (GDrive, MediaFire, Gofile, Archive.org) when enabled.
+                    if (_settings.EnableHostResolvers &&
+                        _hostResolver is not null &&
+                        Uri.TryCreate(session.GetUrl(), UriKind.Absolute, out var currentUri) &&
+                        _hostResolver.CanResolve(currentUri))
+                    {
+                        var resolvedHost = await _hostResolver.ResolveAsync(
+                            currentUri,
+                            session.GetHeaders(),
+                            session.GetCookies(),
+                            DeserializeProxy(item.ProxyJson),
+                            ct).ConfigureAwait(false);
 
-                    item.Url = probe.FinalUrl;
+                        if (resolvedHost is not null && !string.IsNullOrWhiteSpace(resolvedHost.ResolvedUrl))
+                        {
+                            Dictionary<string, string>? mergedHeaders = null;
+                            if (resolvedHost.AdditionalHeaders is { Count: > 0 })
+                            {
+                                mergedHeaders = session.GetHeaders() is { } existingHeaders
+                                    ? new Dictionary<string, string>(existingHeaders, StringComparer.OrdinalIgnoreCase)
+                                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                                foreach (var (hk, hv) in resolvedHost.AdditionalHeaders)
+                                {
+                                    mergedHeaders[hk] = hv;
+                                }
+
+                                item.HeadersJson = JsonSerializer.Serialize(mergedHeaders);
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(resolvedHost.Cookies))
+                            {
+                                item.CookiesJson = resolvedHost.Cookies;
+                            }
+
+                            item.Url = resolvedHost.ResolvedUrl;
+                            session.UpdateLiveSource(resolvedHost.ResolvedUrl, mergedHeaders, resolvedHost.Cookies);
+
+                            if (!string.IsNullOrWhiteSpace(resolvedHost.SuggestedFilename))
+                            {
+                                var safeResolvedName = SanitizeLeafFilename(resolvedHost.SuggestedFilename);
+                                var resolvedPath = EnsurePathInsideDirectory(
+                                    item.SaveDirectory,
+                                    GetUniqueFinalPath(Path.Combine(item.SaveDirectory, safeResolvedName)));
+                                item.Filename = Path.GetFileName(resolvedPath);
+                                item.FinalPath = resolvedPath;
+                                item.TempPath = resolvedPath + ".jdi.part";
+                            }
+
+                            await _repository.AppendLogAsync(
+                                item.Id,
+                                "Info",
+                                $"Host resolver ({resolvedHost.ResolverName ?? "Auto"}) resolved direct URL.",
+                                ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    // Opt-in Debrid link unrestricting (Real-Debrid / AllDebrid / Premiumize / TorBox)
+                    if (_debridService is { IsConfigured: true } &&
+                        item.Protocol == DownloadProtocol.Http)
+                    {
+                        var debrid = await _debridService.UnrestrictLinkAsync(session.GetUrl(), ct).ConfigureAwait(false);
+                        if (debrid is not null && !string.IsNullOrWhiteSpace(debrid.DirectUrl))
+                        {
+                            item.Url = debrid.DirectUrl;
+                            session.UpdateLiveSource(debrid.DirectUrl, null, null);
+                            if (!string.IsNullOrWhiteSpace(debrid.Filename))
+                            {
+                                var safeDebridName = SanitizeLeafFilename(debrid.Filename);
+                                var debridPath = EnsurePathInsideDirectory(
+                                    item.SaveDirectory,
+                                    GetUniqueFinalPath(Path.Combine(item.SaveDirectory, safeDebridName)));
+                                item.Filename = Path.GetFileName(debridPath);
+                                item.FinalPath = debridPath;
+                                item.TempPath = debridPath + ".jdi.part";
+                            }
+
+                            await _repository.AppendLogAsync(
+                                item.Id,
+                                "Info",
+                                $"Debrid ({debrid.ProviderName}) unrestricted direct link.",
+                                ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    var usedTlsImpersonation = false;
+                    ProbeResult? probe = null;
+                    try
+                    {
+                        var probeRequest = BuildProbeRequest(item, session);
+                        probe = await handler.ProbeAsync(probeRequest, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception probeEx) when (!ct.IsCancellationRequested && ShouldTryTlsImpersonation(session.GetUrl(), probeEx))
+                    {
+                        await _repository.AppendLogAsync(
+                            item.Id,
+                            "Warning",
+                            $"Probe blocked ({probeEx.Message}); retrying via curl-impersonate TLS profile ({_settings.TlsImpersonationProfile}).",
+                            ct).ConfigureAwait(false);
+
+                        var tlsResult = await _tlsImpersonationService!.DownloadAsync(
+                            session.GetUrl(),
+                            item.TempPath,
+                            session.GetHeaders(),
+                            session.GetCookies(),
+                            DeserializeProxy(item.ProxyJson),
+                            _settings.TlsImpersonationProfile,
+                            ct).ConfigureAwait(false);
+
+                        if (!tlsResult.Succeeded)
+                        {
+                            throw new IOException($"TLS impersonation fallback failed: {tlsResult.DiagnosticMessage}", probeEx);
+                        }
+
+                        item.TotalBytes = tlsResult.BytesDownloaded;
+                        item.DownloadedBytes = tlsResult.BytesDownloaded;
+                        item.SupportsRanges = false;
+                        existingChunks =
+                        [
+                            new DownloadChunk
+                            {
+                                DownloadId = item.Id,
+                                ChunkIndex = 0,
+                                StartOffset = 0,
+                                EndOffset = Math.Max(0, tlsResult.BytesDownloaded - 1),
+                                CurrentOffset = tlsResult.BytesDownloaded,
+                                State = ChunkState.Completed,
+                                UpdatedAt = DateTimeOffset.UtcNow
+                            }
+                        ];
+                        session.Coordinator.InitializeSegments(existingChunks);
+                        await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
+                        await _repository.AppendLogAsync(item.Id, "Info", tlsResult.DiagnosticMessage, ct).ConfigureAwait(false);
+                        usedTlsImpersonation = true;
+                    }
+
+                    if (usedTlsImpersonation)
+                    {
+                        break;
+                    }
+
+                    item.Url = probe!.FinalUrl;
+                    session.UpdateLiveSource(probe.FinalUrl, null, null);
                     item.TotalBytes = probe.TotalBytes;
                     item.SupportsRanges = probe.SupportsRanges;
                     item.ETag = probe.ETag;
@@ -444,7 +721,8 @@ public sealed class DownloadEngine : IDownloadEngine
                         item.Id,
                         item.TotalBytes,
                         effectiveMaxConnections,
-                        item.SupportsRanges);
+                        item.SupportsRanges,
+                        sequentialMode: item.SequentialMode);
 
                     await _repository.SaveChunksAsync(item.Id, existingChunks, ct).ConfigureAwait(false);
                     await _repository.AppendLogAsync(
@@ -454,6 +732,7 @@ public sealed class DownloadEngine : IDownloadEngine
                         ct).ConfigureAwait(false);
                 }
 
+                session.Coordinator.SequentialMode = item.SequentialMode;
                 session.Coordinator.InitializeSegments(existingChunks);
                 if (item.TotalBytes > 0)
                 {
@@ -473,8 +752,9 @@ public sealed class DownloadEngine : IDownloadEngine
 
                 try
                 {
+                    _diskBackpressure.MaxInFlightBytes = Math.Clamp(_settings.MaxWriteBufferRamMb, 16, 1024) * 1_048_576L;
                     var effectiveMode = _ecoPowerService?.ResolveEffectiveMode(item.TotalBytes) ?? _settings.PerformanceMode;
-                    await using var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes);
+                    await using var writer = new ZeroMergeFileWriter(item.TempPath, item.TotalBytes, _diskBackpressure);
                     var context = new DownloadTaskContext(
                         item: item,
                         coordinator: session.Coordinator,
@@ -500,9 +780,51 @@ public sealed class DownloadEngine : IDownloadEngine
                         isAcPower: (_ecoPowerService?.CurrentProfile ?? PowerProfile.AcPower) == PowerProfile.AcPower,
                         performanceMode: effectiveMode,
                         activeDownloadCount: Math.Max(1, _activeSessions.Count),
-                        targetWorkerCountProvider: () => ComputeDynamicTargetWorkers(item.Id));
+                        targetWorkerCountProvider: () => ComputeDynamicTargetWorkers(item.Id),
+                        enableResumeOverlapVerification: _settings.EnableResumeOverlapVerification,
+                        sequentialMode: item.SequentialMode,
+                        mirrorUrlsProvider: session.GetMirrorUrls);
 
                     await handler.DownloadAsync(context, ct).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception dlEx) when (!ct.IsCancellationRequested && ShouldTryTlsImpersonation(session.GetUrl(), dlEx))
+                {
+                    await _repository.AppendLogAsync(
+                        item.Id,
+                        "Warning",
+                        $"HTTP download blocked ({dlEx.Message}); retrying via curl-impersonate TLS profile ({_settings.TlsImpersonationProfile}).",
+                        ct).ConfigureAwait(false);
+
+                    var tlsResult = await _tlsImpersonationService!.DownloadAsync(
+                        session.GetUrl(),
+                        item.TempPath,
+                        session.GetHeaders(),
+                        session.GetCookies(),
+                        DeserializeProxy(item.ProxyJson),
+                        _settings.TlsImpersonationProfile,
+                        ct).ConfigureAwait(false);
+
+                    if (!tlsResult.Succeeded)
+                    {
+                        throw new IOException($"TLS impersonation fallback failed: {tlsResult.DiagnosticMessage}", dlEx);
+                    }
+
+                    item.TotalBytes = tlsResult.BytesDownloaded;
+                    item.DownloadedBytes = tlsResult.BytesDownloaded;
+                    item.SupportsRanges = false;
+                    var completedChunk = new DownloadChunk
+                    {
+                        DownloadId = item.Id,
+                        ChunkIndex = 0,
+                        StartOffset = 0,
+                        EndOffset = Math.Max(0, tlsResult.BytesDownloaded - 1),
+                        CurrentOffset = tlsResult.BytesDownloaded,
+                        State = ChunkState.Completed,
+                        UpdatedAt = DateTimeOffset.UtcNow
+                    };
+                    session.Coordinator.InitializeSegments([completedChunk]);
+                    await _repository.AppendLogAsync(item.Id, "Info", tlsResult.DiagnosticMessage, ct).ConfigureAwait(false);
                     break;
                 }
                 catch (RemoteResourceChangedException ex) when (remoteChangeAttempt == 0 && !ct.IsCancellationRequested)
@@ -531,7 +853,9 @@ public sealed class DownloadEngine : IDownloadEngine
                 throw new InvalidOperationException("Download finished with incomplete segments.");
             }
 
-            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            item.DownloadedBytes = item.TotalBytes > 0 && session.Coordinator.AreAllCompleted()
+                ? item.TotalBytes
+                : session.Coordinator.GetDownloadedBytes();
             await _repository.SaveChunksAsync(item.Id, session.Coordinator.GetSnapshot(), CancellationToken.None).ConfigureAwait(false);
 
             var targetFinalPath = GetUniqueFinalPath(item.FinalPath, checkPartFile: false);
@@ -625,7 +949,9 @@ public sealed class DownloadEngine : IDownloadEngine
         {
             DetachActiveSession(session);
             session.Coordinator.RequeueActiveAsPending();
-            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            item.DownloadedBytes = item.TotalBytes > 0 && session.Coordinator.AreAllCompleted()
+                ? item.TotalBytes
+                : session.Coordinator.GetDownloadedBytes();
             item.Status = session.RequestedStopStatus ?? DownloadStatus.Paused;
             item.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -654,7 +980,9 @@ public sealed class DownloadEngine : IDownloadEngine
             _logger.LogError(ex, "Download {DownloadId} failed.", item.Id);
             DetachActiveSession(session);
             session.Coordinator.RequeueActiveAsPending();
-            item.DownloadedBytes = session.Coordinator.GetDownloadedBytes();
+            item.DownloadedBytes = item.TotalBytes > 0 && session.Coordinator.AreAllCompleted()
+                ? item.TotalBytes
+                : session.Coordinator.GetDownloadedBytes();
             item.Status = DownloadStatus.Failed;
             item.ErrorMessage = ex.Message;
             item.RetryCount++;
@@ -1315,6 +1643,47 @@ public sealed class DownloadEngine : IDownloadEngine
         }
     }
 
+    private bool ShouldTryTlsImpersonation(string url, Exception ex)
+    {
+        if (_tlsImpersonationService is not { IsAvailable: true })
+        {
+            return false;
+        }
+
+        var enabled = _settings.EnableTlsImpersonationFallback;
+        if (!enabled && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            enabled = _siteRulesService?.Match(uri)?.UseTlsImpersonation == true;
+        }
+
+        if (!enabled)
+        {
+            return false;
+        }
+
+        var msg = ex.Message ?? string.Empty;
+        return msg.Contains("403", StringComparison.Ordinal) ||
+               msg.Contains("412", StringComparison.Ordinal) ||
+               msg.Contains("Forbidden", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<string> DeserializeMirrorUrls(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     private sealed class ActiveSession : IDisposable
     {
         private readonly CancellationTokenSource _cts = new();
@@ -1326,12 +1695,15 @@ public sealed class DownloadEngine : IDownloadEngine
         private long _lastSampleTimestamp = Stopwatch.GetTimestamp();
         private double _smoothedSpeed;
 
+        private IReadOnlyList<string> _mirrorUrls;
+
         public ActiveSession(DownloadItem item)
         {
             Item = item;
             _currentUrl = item.Url;
             _headers = DeserializeHeaders(item.HeadersJson);
             _cookies = item.CookiesJson;
+            _mirrorUrls = DeserializeMirrorUrls(item.MirrorUrlsJson);
         }
 
         public DownloadItem Item { get; }
@@ -1364,6 +1736,22 @@ public sealed class DownloadEngine : IDownloadEngine
             lock (_sourceLock)
             {
                 return _cookies;
+            }
+        }
+
+        public IReadOnlyList<string> GetMirrorUrls()
+        {
+            lock (_sourceLock)
+            {
+                return _mirrorUrls;
+            }
+        }
+
+        public void UpdateMirrorUrls(IReadOnlyList<string> mirrorUrls)
+        {
+            lock (_sourceLock)
+            {
+                _mirrorUrls = mirrorUrls;
             }
         }
 

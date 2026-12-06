@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
 using JustDownIt.WebApi.Hubs;
 using Microsoft.AspNetCore.Builder;
@@ -23,6 +24,7 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
     private readonly ICategorizationService _categorizer;
     private readonly IEcoPowerService _ecoPowerService;
     private readonly PortableSettings _settings;
+    private readonly IRemoteZipService? _remoteZipService;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private WebApplication? _app;
@@ -35,13 +37,15 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
         IDownloadRepository downloadRepository,
         ICategorizationService categorizer,
         IEcoPowerService ecoPowerService,
-        PortableSettings settings)
+        PortableSettings settings,
+        IRemoteZipService? remoteZipService = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
         _categorizer = categorizer ?? throw new ArgumentNullException(nameof(categorizer));
         _ecoPowerService = ecoPowerService ?? throw new ArgumentNullException(nameof(ecoPowerService));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _remoteZipService = remoteZipService;
     }
 
     public bool IsRunning => _app is not null;
@@ -186,9 +190,17 @@ public sealed class RemoteWebHostService : IRemoteWebHostService
                     activeCount = snapshots.Count,
                     totalCount = all.Count,
                     aggregateSpeedBps = snapshots.Sum(static s => s.SpeedBytesPerSecond),
-                    powerProfile = _ecoPowerService.CurrentProfile.ToString()
+                    powerProfile = _ecoPowerService.CurrentProfile.ToString(),
+                    aria2RpcEnabled = _settings.EnableAria2Rpc,
+                    mcpServerEnabled = _settings.EnableMcpServer
                 });
             });
+
+            var aria2Handler = new Aria2JsonRpcHandler(_engine, _downloadRepository, _categorizer, _settings, apiKey);
+            app.MapPost("/jsonrpc", (HttpContext ctx, CancellationToken reqCt) => aria2Handler.HandleAsync(ctx, reqCt));
+
+            var mcpHandler = new McpServerHandler(_engine, _downloadRepository, _categorizer, _ecoPowerService, _settings, _remoteZipService);
+            app.MapPost("/mcp", (HttpContext ctx, CancellationToken reqCt) => mcpHandler.HandleAsync(ctx, reqCt));
 
             app.MapHub<DownloadsHub>("/hubs/downloads");
 

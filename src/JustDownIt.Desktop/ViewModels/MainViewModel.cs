@@ -30,6 +30,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly MiniWidgetViewModel _miniWidgetViewModel;
     private readonly Action<Action> _uiDispatcher;
     private readonly ITorrentEngine? _torrentEngine;
+    private readonly IHttpPartPreviewServer? _partPreviewServer;
     private readonly ILocalizationService _localization;
     private readonly PortableSettingsStore? _settingsStore;
     private readonly UiThrottleDispatcher<EngineSnapshot> _snapshotThrottler;
@@ -219,7 +220,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Action<Action>? uiDispatcher = null,
         ITorrentEngine? torrentEngine = null,
         ILocalizationService? localizationService = null,
-        PortableSettingsStore? settingsStore = null)
+        PortableSettingsStore? settingsStore = null,
+        IHttpPartPreviewServer? partPreviewServer = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
@@ -232,6 +234,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _miniWidgetViewModel = miniWidgetViewModel ?? throw new ArgumentNullException(nameof(miniWidgetViewModel));
         _uiDispatcher = uiDispatcher ?? DefaultWpfDispatch;
         _torrentEngine = torrentEngine;
+        _partPreviewServer = partPreviewServer;
         _localization = localizationService ?? LocalizationManager.Instance;
         _settingsStore = settingsStore;
         _selectedPerformanceMode = _settings.PerformanceMode;
@@ -1343,6 +1346,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 // Keep UI toggle responsive even if config file is momentarily busy.
             }
+        }
+    }
+
+    [RelayCommand]
+    private async Task PreviewSelectedHttpVideoAsync()
+    {
+        var selected = SelectedDownload;
+        if (selected is null || _partPreviewServer is null || !_settings.EnableHttpSequentialPreview)
+        {
+            return;
+        }
+
+        try
+        {
+            await _engine.SetSequentialModeAsync(selected.Id, sequentialMode: true).ConfigureAwait(false);
+            var previewUrl = await _partPreviewServer.GetPreviewUrlAsync(selected.Id).ConfigureAwait(false);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(previewUrl)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _notifications.ShowDownloadFailed(selected.Filename, $"Không mở được xem trước HTTP: {ex.Message}");
         }
     }
 

@@ -26,11 +26,22 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ISystemWorkloadDetector, Win32SystemWorkloadDetector>();
         services.AddSingleton<IEcoPowerService, EcoPowerService>();
         services.AddSingleton<IBandwidthLimiter, TokenBucketBandwidthLimiter>();
+        services.AddSingleton(sp =>
+        {
+            var cfg = sp.GetRequiredService<PortableSettings>();
+            return new DiskBackpressureController(Math.Clamp(cfg.MaxWriteBufferRamMb, 16, 1024) * 1_048_576L);
+        });
         services.AddSingleton<IHashVerifier, HashVerifier>();
+        services.AddSingleton<IRemoteZipService, RemoteZipService>();
+        services.AddSingleton<IHostResolverService, HostResolverService>();
+        services.AddSingleton<ISiteRulesService, SiteRulesService>();
+        services.AddSingleton<ITlsImpersonationService, TlsImpersonationService>();
+        services.AddSingleton<IDebridService, DebridService>();
         services.AddSingleton<IDownloadProtocolHandler, HttpProtocolHandler>();
         services.AddSingleton<IDownloadProtocolHandler, FtpProtocolHandler>();
         services.AddSingleton<IDownloadProtocolHandler, SftpProtocolHandler>();
         services.AddSingleton<IDownloadEngine, DownloadEngine>();
+        services.AddSingleton<IHttpPartPreviewServer, HttpPartPreviewServer>();
 
         services.AddSingleton<ICategorizationService, CategorizationService>();
         services.AddSingleton<IBatchUrlExpander, BatchUrlExpander>();

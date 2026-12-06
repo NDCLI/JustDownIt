@@ -69,6 +69,12 @@ public sealed partial class AddDownloadViewModel : ObservableObject
     private bool _autoStart = true;
 
     [ObservableProperty]
+    private bool _sequentialMode;
+
+    [ObservableProperty]
+    private string _mirrorUrlsRaw = string.Empty;
+
+    [ObservableProperty]
     private string? _validationError;
 
     public AddDownloadViewModel(
@@ -199,11 +205,38 @@ public sealed partial class AddDownloadViewModel : ObservableObject
             Proxy = proxy,
             ExpectedHashAlgo = hashAlgo,
             ExpectedHashValue = string.IsNullOrWhiteSpace(ExpectedHashValue) ? null : ExpectedHashValue.Trim(),
+            MirrorUrls = ParseMirrors(MirrorUrlsRaw),
+            SequentialMode = SequentialMode,
             AutoStart = AutoStart
         };
 
         await _engine.EnqueueAsync(request).ConfigureAwait(false);
         CloseRequested?.Invoke(this, true);
+    }
+
+    internal IReadOnlyDictionary<string, string>? GetParsedHeaders() => ParseHeaders(CustomHeadersRaw);
+
+    internal ProxyConfig? GetParsedProxy() =>
+        SelectedProxyType != ProxyType.None && !string.IsNullOrWhiteSpace(ProxyHost)
+            ? new ProxyConfig(SelectedProxyType, ProxyHost.Trim(), ProxyPort, Username, PasswordOrToken)
+            : null;
+
+    private static List<string>? ParseMirrors(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var list = raw
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(static line => Uri.TryCreate(line, UriKind.Absolute, out var u) &&
+                                  (u.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+                                   u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return list.Count > 0 ? list : null;
     }
 
     [RelayCommand]

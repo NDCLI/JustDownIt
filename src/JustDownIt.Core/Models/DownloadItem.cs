@@ -33,6 +33,8 @@ public sealed class DownloadItem
     public string? MediaFormatId { get; set; }
     public string? TorrentInfoHash { get; set; }
     public string? TorrentSelectedFilesJson { get; set; }
+    public string? MirrorUrlsJson { get; set; }
+    public bool SequentialMode { get; set; }
     public double? ShareRatioLimit { get; set; }
     public long UploadLimitBps { get; set; }
     public string? ErrorMessage { get; set; }

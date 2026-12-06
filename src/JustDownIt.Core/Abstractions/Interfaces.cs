@@ -44,6 +44,7 @@ public interface ISegmentCoordinator
 {
     int WorkStealCount { get; }
     int ActiveWorkerCount { get; }
+    bool SequentialMode { get => false; set { } }
     void InitializeSegments(IReadOnlyList<DownloadChunk> initialChunks);
     bool TryAcquireNextSegment(out SegmentLease? lease);
     bool TryStealWork(out SegmentLease? stolenLease);
@@ -56,6 +57,7 @@ public interface ISegmentCoordinator
     void ReleaseToPending(int chunkIndex) => ResetUnflushed(chunkIndex);
     void RequeueActiveAsPending();
     long GetDownloadedBytes();
+    long GetContiguousDownloadedPrefixBytes() => GetDownloadedBytes();
     bool AreAllCompleted();
     IReadOnlyList<DownloadChunk> GetSnapshot();
 }
@@ -95,6 +97,10 @@ public interface IDownloadEngine : IAsyncDisposable
     Task ResumeAsync(string downloadId, CancellationToken ct = default);
     Task CancelAsync(string downloadId, bool deleteFiles = false, CancellationToken ct = default);
     Task RefreshDownloadUrlAsync(string downloadId, string newUrl, IReadOnlyDictionary<string, string>? newHeaders = null, string? cookies = null, CancellationToken ct = default);
+    Task RepairRangesAsync(string downloadId, IReadOnlyList<ByteRange> ranges, CancellationToken ct = default) => Task.CompletedTask;
+    Task AddMirrorUrlsAsync(string downloadId, IReadOnlyList<string> mirrorUrls, CancellationToken ct = default) => Task.CompletedTask;
+    Task SetSequentialModeAsync(string downloadId, bool sequentialMode, CancellationToken ct = default) => Task.CompletedTask;
+    long GetContiguousPreviewBytes(string downloadId) => 0;
     Task<int> RetryDeferredNetworkFailuresAsync(CancellationToken ct = default) => Task.FromResult(0);
     IReadOnlyList<DownloadProgressSnapshot> GetActiveSnapshots();
     int? GetWorkStealCount(string downloadId);
@@ -111,6 +117,7 @@ public sealed class DownloadTaskContext
     private readonly Func<string, string, Task> _logCallback;
     private readonly Func<bool> _isNetworkAvailableProvider;
     private readonly Func<int>? _targetWorkerCountProvider;
+    private readonly Func<IReadOnlyList<string>>? _mirrorUrlsProvider;
 
     public DownloadTaskContext(
         DownloadItem item,
@@ -136,7 +143,10 @@ public sealed class DownloadTaskContext
         bool isAcPower = true,
         DownloadPerformanceMode performanceMode = DownloadPerformanceMode.Turbo,
         int activeDownloadCount = 1,
-        Func<int>? targetWorkerCountProvider = null)
+        Func<int>? targetWorkerCountProvider = null,
+        bool enableResumeOverlapVerification = true,
+        bool sequentialMode = false,
+        Func<IReadOnlyList<string>>? mirrorUrlsProvider = null)
     {
         Item = item;
         Coordinator = coordinator;
@@ -153,6 +163,8 @@ public sealed class DownloadTaskContext
         IsAcPower = isAcPower;
         PerformanceMode = performanceMode;
         ActiveDownloadCount = Math.Max(1, activeDownloadCount);
+        EnableResumeOverlapVerification = enableResumeOverlapVerification;
+        SequentialMode = sequentialMode;
         _urlProvider = urlProvider;
         _headersProvider = headersProvider;
         _cookiesProvider = cookiesProvider;
@@ -162,6 +174,7 @@ public sealed class DownloadTaskContext
         _logCallback = logCallback;
         _isNetworkAvailableProvider = isNetworkAvailableProvider ?? NetworkInterface.GetIsNetworkAvailable;
         _targetWorkerCountProvider = targetWorkerCountProvider;
+        _mirrorUrlsProvider = mirrorUrlsProvider;
     }
 
     public DownloadItem Item { get; }
@@ -179,8 +192,11 @@ public sealed class DownloadTaskContext
     public bool IsAcPower { get; }
     public DownloadPerformanceMode PerformanceMode { get; }
     public int ActiveDownloadCount { get; }
+    public bool EnableResumeOverlapVerification { get; }
+    public bool SequentialMode { get; }
 
     public string GetCurrentUrl() => _urlProvider();
+    public IReadOnlyList<string> GetMirrorUrls() => _mirrorUrlsProvider?.Invoke() ?? [];
     public IReadOnlyDictionary<string, string>? GetHeaders() => _headersProvider();
     public string? GetCookies() => _cookiesProvider();
     public AuthConfig? GetAuth() => _authProvider();

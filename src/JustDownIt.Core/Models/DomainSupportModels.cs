@@ -35,6 +35,25 @@ public sealed class CategoryRule
     public bool IsEnabled { get; set; } = true;
 }
 
+public sealed record ByteRange(long StartOffset, long EndOffset)
+{
+    public long Length => EndOffset >= StartOffset ? (EndOffset - StartOffset) + 1 : 0;
+}
+
+public sealed class SiteRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string DomainPattern { get; set; } = string.Empty;
+    public int? MaxConnections { get; set; }
+    public long? SpeedLimitBps { get; set; }
+    public string? SaveDirectory { get; set; }
+    public ProxyConfig? Proxy { get; set; }
+    public Dictionary<string, string>? CustomHeaders { get; set; }
+    public bool SequentialMode { get; set; }
+    public bool UseTlsImpersonation { get; set; }
+    public bool IsEnabled { get; set; } = true;
+}
+
 public sealed record HashVerificationResult(
     bool IsMatch,
     HashAlgorithmType Algorithm,
@@ -173,4 +192,23 @@ public sealed class PortableSettings
     public string RemoteWebApiBindAddress { get; set; } = "0.0.0.0";
     public int RemoteWebApiPort { get; set; } = 17890;
     public string RemoteWebApiKey { get; set; } = string.Empty;
+
+    // Group A: Engine reliability, slow-disk backpressure, host resolvers & per-site rules
+    public int MaxWriteBufferRamMb { get; set; } = 128;
+    public bool EnableResumeOverlapVerification { get; set; } = true;
+    public bool EnableHostResolvers { get; set; } = true;
+    public List<SiteRule> SiteRules { get; set; } = [];
+
+    // Group B: HTTP sequential streaming preview & multi-mirror
+    public bool EnableHttpSequentialPreview { get; set; } = true;
+
+    // Group C: Opt-in TLS impersonation fallback, Debrid, Aria2 JSON-RPC, and MCP Server
+    public bool EnableTlsImpersonationFallback { get; set; }
+    public string CurlImpersonatePath { get; set; } = string.Empty;
+    public string TlsImpersonationProfile { get; set; } = "chrome131";
+    public bool EnableDebrid { get; set; }
+    public string DebridProvider { get; set; } = "RealDebrid";
+    public string DebridApiKey { get; set; } = string.Empty;
+    public bool EnableAria2Rpc { get; set; }
+    public bool EnableMcpServer { get; set; }
 }
