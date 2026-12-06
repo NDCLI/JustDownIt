@@ -138,7 +138,25 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _selectedTheme = "Dark";
 
     [ObservableProperty]
+    private string _selectedThemePreset = "Default";
+
+    [ObservableProperty]
     private string _accentColorHex = "#2563EB";
+
+    [ObservableProperty]
+    private string _customSurfaceColorHex = string.Empty;
+
+    [ObservableProperty]
+    private string _customCardColorHex = string.Empty;
+
+    [ObservableProperty]
+    private string _customProgressColorHex = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedFontFamily = "Segoe UI";
+
+    [ObservableProperty]
+    private double _buttonCornerRadius = 8.0;
 
     [ObservableProperty]
     private bool _useSystemAccent;
@@ -372,6 +390,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool IsWindows11 => Win32WindowHelper.IsWindows11;
     public IReadOnlyList<string> AvailableThemes { get; } = ["System", "Dark", "Light"];
     public IReadOnlyList<AccentPreset> AccentPresets => ThemeManagerService.AccentPresets;
+    public IReadOnlyList<ThemePresetDefinition> ThemePresets => ThemeManagerService.ThemePresets;
+    public IReadOnlyList<string> AvailableFontFamilies => ThemeManagerService.AvailableFontFamilies;
     public ObservableCollection<LocalizedOptionItem> LanguageOptions { get; }
     public ObservableCollection<LocalizedOptionItem> ThemeOptions { get; }
     public ObservableCollection<LocalizedOptionItem> BackdropOptions { get; }
@@ -404,7 +424,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
             SelectedLanguage = LocalizationManager.NormalizeCode(_settings.Language);
             SelectedTheme = normalized.Theme;
+            SelectedThemePreset = normalized.ThemePreset;
             AccentColorHex = normalized.AccentColorHex;
+            CustomSurfaceColorHex = normalized.CustomSurfaceColorHex;
+            CustomCardColorHex = normalized.CustomCardColorHex;
+            CustomProgressColorHex = normalized.CustomProgressColorHex;
+            SelectedFontFamily = normalized.FontFamilyName;
+            ButtonCornerRadius = normalized.ButtonCornerRadius;
             UseSystemAccent = normalized.UseSystemAccent;
             SelectedBackdrop = normalized.WindowBackdrop;
             BackdropBlurStrength = normalized.BackdropBlurStrength;
@@ -473,6 +499,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     partial void OnSelectedThemeChanged(string value) => PreviewAppearanceIfReady();
+    partial void OnSelectedThemePresetChanged(string value) => PreviewAppearanceIfReady();
+    partial void OnSelectedFontFamilyChanged(string value) => PreviewAppearanceIfReady();
+    partial void OnButtonCornerRadiusChanged(double value) => PreviewAppearanceIfReady();
     partial void OnUseSystemAccentChanged(bool value) => PreviewAppearanceIfReady();
     partial void OnSelectedBackdropChanged(string value) => PreviewAppearanceIfReady();
     partial void OnBackdropBlurStrengthChanged(int value)
@@ -591,7 +620,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             Language = SelectedLanguage,
             Theme = SelectedTheme,
+            ThemePreset = SelectedThemePreset,
             AccentColorHex = string.IsNullOrWhiteSpace(AccentColorHex) ? "#2563EB" : AccentColorHex.Trim(),
+            CustomSurfaceColorHex = CustomSurfaceColorHex?.Trim() ?? string.Empty,
+            CustomCardColorHex = CustomCardColorHex?.Trim() ?? string.Empty,
+            CustomProgressColorHex = CustomProgressColorHex?.Trim() ?? string.Empty,
+            FontFamilyName = SelectedFontFamily,
+            ButtonCornerRadius = ButtonCornerRadius,
             UseSystemAccent = UseSystemAccent,
             WindowBackdrop = SelectedBackdrop,
             BackdropBlurStrength = BackdropBlurStrength,
@@ -617,6 +652,179 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         _localization.SetLanguage(_settings.Language);
         _themeManager.ApplyAppearance(_settings);
+    }
+
+    [RelayCommand]
+    private void ApplyThemePreset(string? presetId)
+    {
+        if (string.IsNullOrWhiteSpace(presetId))
+        {
+            return;
+        }
+
+        var preset = AppearancePaletteBuilder.ResolvePreset(presetId);
+        _isLoading = true;
+        _syncingPercent = true;
+        try
+        {
+            SelectedThemePreset = preset.Id;
+            UseSystemAccent = false;
+            AccentColorHex = preset.AccentHex;
+            CustomSurfaceColorHex = string.Empty;
+            CustomCardColorHex = string.Empty;
+            CustomProgressColorHex = string.Empty;
+            CardCornerRadius = preset.CardCornerRadius;
+            ButtonCornerRadius = preset.ButtonCornerRadius;
+            if (string.Equals(preset.RecommendedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedBackdrop = "Acrylic";
+                if (WindowTransparencyPercent == 0)
+                {
+                    WindowTransparencyPercent = 18;
+                    WindowTransparencyInput = "18";
+                    WindowOpacity = 0.82;
+                }
+            }
+            else if (string.Equals(preset.Id, "HighContrast", StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedBackdrop = "None";
+                WindowTransparencyPercent = 0;
+                WindowTransparencyInput = "0";
+                WindowOpacity = 1.0;
+            }
+        }
+        finally
+        {
+            _syncingPercent = false;
+            _isLoading = false;
+        }
+
+        PreviewAppearanceIfReady();
+        AppearanceStatusMessage = $"Theme '{preset.DisplayName}' applied.";
+    }
+
+    [RelayCommand]
+    private void ClearCustomColors()
+    {
+        CustomSurfaceColorHex = string.Empty;
+        CustomCardColorHex = string.Empty;
+        CustomProgressColorHex = string.Empty;
+        PreviewAppearanceIfReady();
+        AppearanceStatusMessage = "Cleared custom surface/card/progress color overrides.";
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions IndentedThemeJsonOptions = new() { WriteIndented = true };
+
+    [RelayCommand]
+    private void ExportThemeJson()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export JustDownIt Theme",
+                Filter = "JustDownIt Theme (*.json)|*.json",
+                FileName = $"justdownit-theme-{SelectedThemePreset.ToLowerInvariant()}.json"
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            var payload = new
+            {
+                Theme = SelectedTheme,
+                ThemePreset = SelectedThemePreset,
+                AccentColorHex,
+                CustomSurfaceColorHex,
+                CustomCardColorHex,
+                CustomProgressColorHex,
+                FontFamilyName = SelectedFontFamily,
+                BaseFontSize,
+                CardCornerRadius,
+                ButtonCornerRadius,
+                CardPadding,
+                WindowBackdrop = SelectedBackdrop,
+                BackdropBlurStrength,
+                WindowOpacity,
+                CardOpacity,
+                CardTintStrength,
+                UiDensity = SelectedDensity
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(payload, IndentedThemeJsonOptions);
+            System.IO.File.WriteAllText(dialog.FileName, json);
+            AppearanceStatusMessage = $"Exported theme to {System.IO.Path.GetFileName(dialog.FileName)}.";
+        }
+        catch (Exception ex)
+        {
+            AppearanceStatusMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void ImportThemeJson()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import JustDownIt Theme",
+                Filter = "JustDownIt Theme (*.json)|*.json"
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            var json = System.IO.File.ReadAllText(dialog.FileName);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            _isLoading = true;
+            _syncingPercent = true;
+            try
+            {
+                if (root.TryGetProperty("Theme", out var p) && p.GetString() is { } v1) SelectedTheme = v1;
+                if (root.TryGetProperty("ThemePreset", out p) && p.GetString() is { } v2) SelectedThemePreset = v2;
+                if (root.TryGetProperty(nameof(AccentColorHex), out p) && p.GetString() is { } v3) AccentColorHex = v3;
+                if (root.TryGetProperty(nameof(CustomSurfaceColorHex), out p)) CustomSurfaceColorHex = p.GetString() ?? string.Empty;
+                if (root.TryGetProperty(nameof(CustomCardColorHex), out p)) CustomCardColorHex = p.GetString() ?? string.Empty;
+                if (root.TryGetProperty(nameof(CustomProgressColorHex), out p)) CustomProgressColorHex = p.GetString() ?? string.Empty;
+                if (root.TryGetProperty("FontFamilyName", out p) && p.GetString() is { } v4) SelectedFontFamily = v4;
+                if (root.TryGetProperty(nameof(BaseFontSize), out p) && p.TryGetDouble(out var d1)) BaseFontSize = d1;
+                if (root.TryGetProperty(nameof(CardCornerRadius), out p) && p.TryGetDouble(out var d2)) CardCornerRadius = d2;
+                if (root.TryGetProperty(nameof(ButtonCornerRadius), out p) && p.TryGetDouble(out var d3)) ButtonCornerRadius = d3;
+                if (root.TryGetProperty(nameof(CardPadding), out p) && p.TryGetDouble(out var d4)) CardPadding = d4;
+                if (root.TryGetProperty("WindowBackdrop", out p) && p.GetString() is { } v5) SelectedBackdrop = v5;
+                if (root.TryGetProperty(nameof(BackdropBlurStrength), out p) && p.TryGetInt32(out var i1)) BackdropBlurStrength = i1;
+                if (root.TryGetProperty(nameof(WindowOpacity), out p) && p.TryGetDouble(out var d5))
+                {
+                    WindowOpacity = d5;
+                    var pct = Math.Clamp((int)Math.Round((1.0 - d5) * 100.0), 0, 70);
+                    WindowTransparencyPercent = pct;
+                    WindowTransparencyInput = pct.ToString(CultureInfo.InvariantCulture);
+                }
+                if (root.TryGetProperty(nameof(CardOpacity), out p) && p.TryGetDouble(out var d6))
+                {
+                    CardOpacity = d6;
+                    CardTransparencyPercent = Math.Clamp((int)Math.Round((1.0 - d6) * 100.0), 0, 60);
+                }
+                if (root.TryGetProperty(nameof(CardTintStrength), out p) && p.TryGetDouble(out var d7)) CardTintStrength = d7;
+                if (root.TryGetProperty("UiDensity", out p) && p.GetString() is { } v6) SelectedDensity = v6;
+                UseSystemAccent = false;
+            }
+            finally
+            {
+                _syncingPercent = false;
+                _isLoading = false;
+            }
+
+            PreviewAppearanceIfReady();
+            AppearanceStatusMessage = $"Imported theme from {System.IO.Path.GetFileName(dialog.FileName)}.";
+        }
+        catch (Exception ex)
+        {
+            AppearanceStatusMessage = ex.Message;
+        }
     }
 
     [RelayCommand]
@@ -680,7 +888,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             SelectedLanguage = "system";
             SelectedTheme = "Dark";
+            SelectedThemePreset = "Default";
             AccentColorHex = "#2563EB";
+            CustomSurfaceColorHex = string.Empty;
+            CustomCardColorHex = string.Empty;
+            CustomProgressColorHex = string.Empty;
+            SelectedFontFamily = "Segoe UI";
+            ButtonCornerRadius = 8.0;
             UseSystemAccent = false;
             SelectedBackdrop = "None";
             BackdropBlurStrength = 60;
@@ -731,7 +945,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             Language = LocalizationManager.NormalizeCode(SelectedLanguage),
             Theme = SelectedTheme,
+            ThemePreset = SelectedThemePreset,
             AccentColorHex = AccentColorHex,
+            CustomSurfaceColorHex = CustomSurfaceColorHex,
+            CustomCardColorHex = CustomCardColorHex,
+            CustomProgressColorHex = CustomProgressColorHex,
+            FontFamilyName = SelectedFontFamily,
+            ButtonCornerRadius = ButtonCornerRadius,
             UseSystemAccent = UseSystemAccent,
             WindowBackdrop = SelectedBackdrop,
             BackdropBlurStrength = BackdropBlurStrength,
@@ -751,7 +971,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         _settings.Language = normalized.Language;
         _settings.Theme = normalized.Theme;
+        _settings.ThemePreset = normalized.ThemePreset;
         _settings.AccentColorHex = normalized.AccentColorHex;
+        _settings.CustomSurfaceColorHex = normalized.CustomSurfaceColorHex;
+        _settings.CustomCardColorHex = normalized.CustomCardColorHex;
+        _settings.CustomProgressColorHex = normalized.CustomProgressColorHex;
+        _settings.FontFamilyName = normalized.FontFamilyName;
+        _settings.ButtonCornerRadius = normalized.ButtonCornerRadius;
         _settings.UseSystemAccent = normalized.UseSystemAccent;
         _settings.WindowBackdrop = normalized.WindowBackdrop;
         _settings.BackdropBlurStrength = normalized.BackdropBlurStrength;

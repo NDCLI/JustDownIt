@@ -57,7 +57,8 @@ public sealed class BrowserMediaDownloadRequestedEventArgs : EventArgs
         string? cookies,
         string? referer,
         string? userAgent,
-        string? streamType)
+        string? streamType,
+        string? formatPreset = null)
     {
         Url = url;
         Title = title;
@@ -65,6 +66,7 @@ public sealed class BrowserMediaDownloadRequestedEventArgs : EventArgs
         Referer = referer;
         UserAgent = userAgent;
         StreamType = streamType;
+        FormatPreset = formatPreset;
     }
 
     public string Url { get; }
@@ -73,6 +75,7 @@ public sealed class BrowserMediaDownloadRequestedEventArgs : EventArgs
     public string? Referer { get; }
     public string? UserAgent { get; }
     public string? StreamType { get; }
+    public string? FormatPreset { get; }
 }
 
 public interface INamedPipeIpcServer : IAsyncDisposable
@@ -623,7 +626,8 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                             cookies: envelope.Cookies,
                             referer: envelope.Referer,
                             userAgent: envelope.UserAgent,
-                            streamType: envelope.StreamType));
+                            streamType: envelope.StreamType,
+                            formatPreset: envelope.FormatPreset));
 
                     return JsonSerializer.Serialize(new IpcAckPayload(
                         "ack",

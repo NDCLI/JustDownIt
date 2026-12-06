@@ -98,6 +98,9 @@ public sealed class IpcEnvelope
 
     [JsonPropertyName("streamType")]
     public string? StreamType { get; set; }
+
+    [JsonPropertyName("formatPreset")]
+    public string? FormatPreset { get; set; }
 }
 
 public sealed record SniffedMediaIpcPayload(

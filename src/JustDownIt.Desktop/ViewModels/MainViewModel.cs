@@ -1269,6 +1269,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void EditSelectedTorrentFiles()
+    {
+        if (SelectedDownload is null || SelectedDownload.Protocol != DownloadProtocol.Torrent)
+        {
+            return;
+        }
+
+        _navigator.ShowTorrentFilesDialog(SelectedDownload.Id, SelectedDownload.Filename);
+        _ = LoadAsync();
+    }
+
+    [RelayCommand]
     private void OpenBatchDownload()
     {
         _navigator.ShowBatchDownloadDialog();

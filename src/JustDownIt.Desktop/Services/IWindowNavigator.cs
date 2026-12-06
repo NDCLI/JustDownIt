@@ -9,6 +9,7 @@ public interface IWindowNavigator
     void ShowMediaDownloadDialog(string? prefilledUrl = null);
     void ShowMediaDownloadDialog(BrowserMediaDownloadRequestedEventArgs args) => ShowMediaDownloadDialog(args.Url);
     void ShowTorrentSelectionDialog(string? prefilledSource = null);
+    void ShowTorrentFilesDialog(string downloadId, string displayName) { }
     void ShowBatchDownloadDialog();
     void ShowQueueManagerWindow();
     void ShowCategoryRulesWindow();

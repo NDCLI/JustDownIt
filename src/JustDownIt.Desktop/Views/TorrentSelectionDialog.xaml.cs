@@ -18,7 +18,11 @@ public partial class TorrentSelectionDialog : AppFluentWindow
 
         _viewModel.CloseRequested += OnCloseRequested;
         SourceInitialized += (_, _) => themeManager.ApplyToWindow(this);
-        Closed += (_, _) => _viewModel.CloseRequested -= OnCloseRequested;
+        Closed += (_, _) =>
+        {
+            _viewModel.CloseRequested -= OnCloseRequested;
+            _viewModel.Dispose();
+        };
     }
 
     private void OnBrowseClicked(object sender, RoutedEventArgs e)

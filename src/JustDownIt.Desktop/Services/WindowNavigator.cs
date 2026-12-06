@@ -103,6 +103,18 @@ public sealed class WindowNavigator : IWindowNavigator
         dialog.ShowDialog();
     }
 
+    public void ShowTorrentFilesDialog(string downloadId, string displayName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        var vm = _services.GetRequiredService<TorrentSelectionViewModel>();
+        var dialog = new TorrentSelectionDialog(vm, _services.GetRequiredService<ThemeManagerService>())
+        {
+            Owner = GetVisibleOwner()
+        };
+        dialog.Loaded += (_, _) => _ = vm.LoadExistingTorrentFilesAsync(downloadId, displayName);
+        dialog.ShowDialog();
+    }
+
     public void ShowBatchDownloadDialog()
     {
         var vm = _services.GetRequiredService<BatchDownloadViewModel>();

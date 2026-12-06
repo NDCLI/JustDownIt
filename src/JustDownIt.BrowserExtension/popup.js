@@ -3,6 +3,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const extVersionEl = document.getElementById("ext-version");
   const masterToggle = document.getElementById("master-toggle");
   const interceptToggle = document.getElementById("intercept-toggle");
+  const overlayToggle = document.getElementById("overlay-toggle");
   const disableScanToggle = document.getElementById("disable-scan-toggle");
   const disableAutoDlToggle = document.getElementById("disable-autodl-toggle");
   const controlsCard = document.getElementById("controls-card");
@@ -345,8 +346,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const stored = await loadStoredConfig();
     const masterEnabled = stored.extensionEnabled ?? true;
     const interceptEnabled = stored.interceptEnabled ?? true;
+    const overlayEnabled = stored.videoOverlayEnabled ?? true;
     masterToggle.checked = Boolean(masterEnabled);
     interceptToggle.checked = Boolean(interceptEnabled);
+    if (overlayToggle) overlayToggle.checked = Boolean(overlayEnabled);
     applyMasterDimState(Boolean(masterEnabled));
 
     try {
@@ -415,6 +418,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (startEpoch === uiMutationEpoch) {
       masterToggle.checked = Boolean(state.extensionEnabled);
       interceptToggle.checked = Boolean(state.interceptEnabled);
+      if (overlayToggle) overlayToggle.checked = state.videoOverlayEnabled ?? true;
       applyMasterDimState(Boolean(state.extensionEnabled));
     }
 
@@ -505,6 +509,15 @@ document.addEventListener("DOMContentLoaded", () => {
     await patchStoredConfig((c) => { c.interceptEnabled = enabled; });
     await sendBgMessage({ action: "TOGGLE_INTERCEPT", enabled }, 1500);
   });
+
+  if (overlayToggle) {
+    overlayToggle.addEventListener("change", async () => {
+      uiMutationEpoch++;
+      const enabled = overlayToggle.checked;
+      await patchStoredConfig((c) => { c.videoOverlayEnabled = enabled; });
+      await sendBgMessage({ action: "TOGGLE_VIDEO_OVERLAY", enabled }, 1500);
+    });
+  }
 
   disableScanToggle.addEventListener("change", async () => {
     if (!activeHost) return;

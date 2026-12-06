@@ -139,14 +139,33 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         }
         else if (!string.IsNullOrWhiteSpace(request.FormatId))
         {
-            var sanitizedFormat = SanitizeToken(request.FormatId);
-            if (string.IsNullOrWhiteSpace(sanitizedFormat))
+            var rawFmt = request.FormatId.Trim();
+            string formatExpr;
+            if (string.Equals(rawFmt, "best", StringComparison.OrdinalIgnoreCase))
             {
-                throw new ArgumentException("Invalid media format ID.", nameof(request));
+                formatExpr = "bestvideo+bestaudio/best";
+            }
+            else if (string.Equals(rawFmt, "1080p", StringComparison.OrdinalIgnoreCase))
+            {
+                formatExpr = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best";
+            }
+            else if (string.Equals(rawFmt, "720p", StringComparison.OrdinalIgnoreCase))
+            {
+                formatExpr = "bestvideo[height<=720]+bestaudio/best[height<=720]/best";
+            }
+            else
+            {
+                var sanitizedFormat = SanitizeToken(rawFmt);
+                if (string.IsNullOrWhiteSpace(sanitizedFormat))
+                {
+                    throw new ArgumentException("Invalid media format ID.", nameof(request));
+                }
+
+                formatExpr = $"{sanitizedFormat}+bestaudio/best";
             }
 
             args.Add("-f");
-            args.Add($"{sanitizedFormat}+bestaudio/best");
+            args.Add(formatExpr);
             args.Add("--merge-output-format");
             args.Add("mkv");
         }

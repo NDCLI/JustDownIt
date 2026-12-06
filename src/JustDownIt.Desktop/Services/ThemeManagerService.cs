@@ -33,6 +33,8 @@ public sealed class ThemeManagerService : IDisposable
     ];
 
     public static IReadOnlyList<string> AvailableBackdrops { get; } = ["None", "Blur", "Acrylic", "Mica", "Tabbed"];
+    public static IReadOnlyList<ThemePresetDefinition> ThemePresets => AppearancePaletteBuilder.BuiltInPresets;
+    public static IReadOnlyList<string> AvailableFontFamilies { get; } = ["Segoe UI", "Segoe UI Variable", "Calibri", "Tahoma", "Consolas"];
 
     private PortableSettings _currentSettings = new();
     private bool? _lastAppliedDarkMode;
@@ -158,7 +160,13 @@ public sealed class ThemeManagerService : IDisposable
                 : string.Equals(source.Theme, "System", StringComparison.OrdinalIgnoreCase)
                     ? "System"
                     : "Dark",
+            ThemePreset = AppearancePaletteBuilder.ResolvePreset(source.ThemePreset).Id,
             AccentColorHex = NormalizeHex(source.AccentColorHex),
+            CustomSurfaceColorHex = NormalizeOptionalHex(source.CustomSurfaceColorHex),
+            CustomCardColorHex = NormalizeOptionalHex(source.CustomCardColorHex),
+            CustomProgressColorHex = NormalizeOptionalHex(source.CustomProgressColorHex),
+            FontFamilyName = string.IsNullOrWhiteSpace(source.FontFamilyName) ? "Segoe UI" : source.FontFamilyName.Trim(),
+            ButtonCornerRadius = Math.Round(Math.Clamp(source.ButtonCornerRadius, 2.0, 14.0), 0),
             UseSystemAccent = source.UseSystemAccent,
             WindowBackdrop = WindowTransparencyHelper.NormalizeBackdropName(source.WindowBackdrop),
             BackdropBlurStrength = Math.Clamp(source.BackdropBlurStrength, 0, 100),
@@ -220,6 +228,10 @@ public sealed class ThemeManagerService : IDisposable
 
         var isDark = ResolveIsDark(_currentSettings.Theme);
         TextElement.SetFontSize(window, _currentSettings.BaseFontSize);
+        if (!string.IsNullOrWhiteSpace(_currentSettings.FontFamilyName))
+        {
+            TextElement.SetFontFamily(window, new FontFamily(_currentSettings.FontFamilyName));
+        }
 
         var palette = BuildCurrentPalette(isDark);
         if (window is AppFluentWindow)
@@ -247,7 +259,11 @@ public sealed class ThemeManagerService : IDisposable
             _currentSettings.CardOpacity,
             _currentSettings.CardTintStrength,
             _currentSettings.UseSystemAccent,
-            _currentSettings.BackdropBlurStrength);
+            _currentSettings.BackdropBlurStrength,
+            _currentSettings.ThemePreset,
+            _currentSettings.CustomSurfaceColorHex,
+            _currentSettings.CustomCardColorHex,
+            _currentSettings.CustomProgressColorHex);
 
     private void ApplyCore()
     {
@@ -347,13 +363,15 @@ public sealed class ThemeManagerService : IDisposable
         }
 
         var vividAccent = EnsureHighContrastAccent(palette.Accent, isDark);
+        var progressColor = EnsureHighContrastAccent(palette.EffectiveProgressFill, isDark);
         SetBrush(resources, "App.AccentBrush", palette.Accent);
         SetBrush(resources, "App.AccentVividBrush", vividAccent);
+        SetBrush(resources, "App.ProgressFillBrush", progressColor);
         SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, vividAccent.R, vividAccent.G, vividAccent.B));
-        SetBrush(resources, "App.GraphStroke", vividAccent);
+        SetBrush(resources, "App.GraphStroke", progressColor);
         var graphFill = new LinearGradientBrush(
-            Color.FromArgb(isDark ? (byte)0x78 : (byte)0x4D, vividAccent.R, vividAccent.G, vividAccent.B),
-            Color.FromArgb(isDark ? (byte)0x0A : (byte)0x06, vividAccent.R, vividAccent.G, vividAccent.B),
+            Color.FromArgb(isDark ? (byte)0x78 : (byte)0x4D, progressColor.R, progressColor.G, progressColor.B),
+            Color.FromArgb(isDark ? (byte)0x0A : (byte)0x06, progressColor.R, progressColor.G, progressColor.B),
             new Point(0, 0),
             new Point(0, 1));
         graphFill.Freeze();
@@ -368,9 +386,11 @@ public sealed class ThemeManagerService : IDisposable
         resources["App.FontSize.Subtitle"] = Math.Round(baseSize + 2.0, 1);
         resources["App.FontSize.Title"] = Math.Round(baseSize + 5.0, 1);
         resources["ControlContentThemeFontSize"] = baseSize;
+        resources["App.FontFamily"] = new FontFamily(string.IsNullOrWhiteSpace(settings.FontFamilyName) ? "Segoe UI" : settings.FontFamilyName);
 
         resources["App.CardMaxWidth"] = settings.CardMaxWidth;
         resources["App.CardCornerRadius"] = new CornerRadius(settings.CardCornerRadius);
+        resources["App.ButtonCornerRadius"] = new CornerRadius(settings.ButtonCornerRadius);
         resources["App.CardPadding"] = new Thickness(settings.CardPadding);
         resources["App.SidebarWidth"] = new GridLength(settings.SidebarWidth);
         resources["App.RowHeight"] = GetRowHeight(settings.UiDensity);
@@ -418,6 +438,24 @@ public sealed class ThemeManagerService : IDisposable
         }
 
         return Color.FromRgb(accent.R, accent.G, accent.B);
+    }
+
+    private static string NormalizeOptionalHex(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = hex.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            trimmed = "#" + trimmed;
+        }
+
+        return AppearancePaletteBuilder.TryParseColor(trimmed, out _)
+            ? trimmed.ToUpperInvariant()
+            : string.Empty;
     }
 
     private static string NormalizeHex(string? hex)

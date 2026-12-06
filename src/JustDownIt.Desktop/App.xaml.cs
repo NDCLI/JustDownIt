@@ -188,6 +188,46 @@ public partial class App : Application, IDisposable
         };
         ipcServer.MediaDownloadRequested += (_, args) =>
         {
+            var preset = args.FormatPreset?.Trim().ToLowerInvariant();
+            var mediaEngine = _serviceProvider?.GetService<IMediaEngine>();
+            var isQuickPreset = preset is "best" or "1080p" or "720p" or "mp3" or "m4a";
+
+            if (isQuickPreset && mediaEngine is not null && mediaEngine.IsYtDlpAvailable)
+            {
+                var notifications = _serviceProvider?.GetService<INotificationService>();
+                var audioFmt = preset is "mp3" or "m4a" ? preset : null;
+                var formatId = audioFmt is null ? preset : null;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var item = await mediaEngine.DownloadMediaAsync(new MediaDownloadRequest(
+                            Url: args.Url,
+                            SaveDirectory: settings.DefaultDownloadDirectory,
+                            FormatId: formatId,
+                            AudioExtractFormat: audioFmt,
+                            Cookies: args.Cookies,
+                            Referer: args.Referer,
+                            UserAgent: args.UserAgent)).ConfigureAwait(false);
+
+                        if (item.Status == DownloadStatus.Completed)
+                        {
+                            notifications?.ShowDownloadCompleted(item.Filename, item.FinalPath);
+                        }
+                        else if (item.Status == DownloadStatus.Failed)
+                        {
+                            notifications?.ShowDownloadFailed(item.Filename, item.ErrorMessage ?? "Media download failed.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Quick overlay media download failed for {Url}", args.Url);
+                        notifications?.ShowDownloadFailed(args.Title ?? "Video", ex.Message);
+                    }
+                });
+                return;
+            }
+
             Dispatcher.InvokeAsync(() => navigator.ShowMediaDownloadDialog(args));
         };
         if (_singleInstanceGuard is not null)

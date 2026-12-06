@@ -11,11 +11,13 @@ const DEFAULT_IGNORED_DOMAINS = ["localhost", "127.0.0.1"];
 let config = {
   extensionEnabled: true,
   interceptEnabled: true,
+  videoOverlayEnabled: true,
   minFileSizeBytes: DEFAULT_MIN_SIZE_BYTES,
   monitoredExtensions: DEFAULT_EXTENSIONS,
   ignoredDomains: DEFAULT_IGNORED_DOMAINS,
   disabledScanDomains: [],
-  disabledAutoDownloadDomains: []
+  disabledAutoDownloadDomains: [],
+  disabledOverlayDomains: []
 };
 
 let configLoaded = false;
@@ -152,11 +154,13 @@ function applyStoredConfig(s) {
   }
   config.extensionEnabled = s.extensionEnabled ?? true;
   config.interceptEnabled = s.interceptEnabled ?? true;
+  config.videoOverlayEnabled = s.videoOverlayEnabled ?? true;
   config.minFileSizeBytes = s.minFileSizeBytes ?? DEFAULT_MIN_SIZE_BYTES;
   if (Array.isArray(s.monitoredExtensions)) config.monitoredExtensions = s.monitoredExtensions;
   if (Array.isArray(s.ignoredDomains)) config.ignoredDomains = s.ignoredDomains;
   if (Array.isArray(s.disabledScanDomains)) config.disabledScanDomains = s.disabledScanDomains;
   if (Array.isArray(s.disabledAutoDownloadDomains)) config.disabledAutoDownloadDomains = s.disabledAutoDownloadDomains;
+  if (Array.isArray(s.disabledOverlayDomains)) config.disabledOverlayDomains = s.disabledOverlayDomains;
 }
 
 async function ensureConfigLoaded() {
@@ -753,9 +757,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           extensionVersion: chrome.runtime.getManifest()?.version || "0.0.1",
           extensionEnabled: config.extensionEnabled,
           interceptEnabled: config.interceptEnabled,
+          videoOverlayEnabled: config.videoOverlayEnabled,
           currentHost,
           isSiteScanDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledScanDomains)),
           isSiteAutoDownloadDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledAutoDownloadDomains)),
+          isSiteOverlayDisabled: Boolean(currentHost && isHostInList(currentHost, config.disabledOverlayDomains)),
           streams
         });
       } catch (err) {
@@ -889,6 +895,71 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true });
     setTimeout(() => chrome.runtime.reload(), 120);
     return false;
+  }
+
+  if (msg.action === "GET_TAB_STREAMS") {
+    const tabId = sender?.tab?.id;
+    const streams = typeof tabId === "number" && tabId >= 0
+      ? getCombinedMediaForTab(tabId, sender?.tab?.url || "")
+      : [];
+    sendResponse({ streams });
+    return false;
+  }
+
+  if (msg.action === "TOGGLE_VIDEO_OVERLAY") {
+    (async () => {
+      try {
+        await ensureConfigLoaded();
+        config.videoOverlayEnabled = Boolean(msg.enabled);
+        await persistConfig();
+        sendResponse({ ok: true, videoOverlayEnabled: config.videoOverlayEnabled });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.action === "DISABLE_OVERLAY_SITE") {
+    (async () => {
+      try {
+        await ensureConfigLoaded();
+        const host = normalizeHost(msg.host);
+        config.disabledOverlayDomains = toggleHostInList(config.disabledOverlayDomains, host, true);
+        await persistConfig();
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.action === "DOWNLOAD_VIDEO_OVERLAY") {
+    (async () => {
+      try {
+        const cached = getCachedHeaderMetadata(msg.url);
+        const cookies = await getCookieHeaderForUrl(msg.url);
+        const isDirect = msg.formatPreset === "direct";
+        const ack = await sendToDesktop({
+          type: isDirect ? "add_download" : "download_media",
+          requestId: crypto.randomUUID(),
+          url: msg.url,
+          pageTitle: msg.title || "",
+          streamType: msg.streamType || (isDirect ? "video" : "media"),
+          formatPreset: msg.formatPreset || "picker",
+          filename: msg.title ? `${msg.title}.mp4` : ((cached && cached.filename) || ""),
+          cookies,
+          userAgent: navigator.userAgent,
+          referer: msg.referer || "",
+          mimeType: (cached && cached.mime) || ""
+        });
+        sendResponse(ack);
+      } catch (err) {
+        sendResponse({ ok: false, message: String(err) });
+      }
+    })();
+    return true;
   }
 
   if (msg.action === "DOWNLOAD_STREAM") {

@@ -4,24 +4,37 @@
                           xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                           xmlns:controls="clr-namespace:JustDownIt.Desktop.Controls"
                           xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                          xmlns:vm="clr-namespace:JustDownIt.Desktop.ViewModels"
                           Title="{loc:Loc Torrent_Title}"
                           Icon="pack://application:,,,/Resources/AppIcon.ico"
-                          Width="660"
-                          Height="560"
+                          Width="820"
+                          Height="640"
+                          MinWidth="680"
+                          MinHeight="520"
                           WindowStartupLocation="CenterOwner"
                           ExtendsContentIntoTitleBar="True"
+                          Foreground="{DynamicResource App.TextPrimary}"
                           Background="{DynamicResource App.WindowBg}">
-    <Grid Margin="16">
+    <Grid Margin="16" TextElement.Foreground="{DynamicResource App.TextPrimary}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="{loc:Loc Torrent_Title}" Grid.Row="0" ShowMaximize="False" />
+        <ui:TitleBar Title="{loc:Loc Torrent_Title}" Grid.Row="0" ShowMaximize="True" ShowMinimize="False">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/Resources/AppIcon.ico" Width="16" Height="16" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
 
-        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,10">
+        <!-- Source & Options Card (visible when adding new Torrent / Magnet) -->
+        <Border Style="{StaticResource AppCardStyle}"
+                Grid.Row="1"
+                Margin="0,10,0,8"
+                Visibility="{Binding IsNewTorrentMode, Converter={StaticResource BoolToVisibilityConverter}}">
             <StackPanel>
                 <TextBlock Text="{loc:Loc Torrent_SourceLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
                 <Grid Margin="0,0,0,8">
@@ -31,10 +44,20 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="6" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ui:TextBox Grid.Column="0" Text="{Binding SourceInput, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="magnet:?xt=urn:btih:... or C:\file.torrent" />
                     <ui:Button Grid.Column="2" Content="{loc:Loc Common_Browse}" Click="OnBrowseClicked" />
-                    <ui:Button Grid.Column="4" Content="{loc:Loc Torrent_Inspect}" Appearance="Primary" Command="{Binding InspectCommand}" />
+                    <ui:Button Grid.Column="4"
+                               Content="{loc:Loc Torrent_Inspect}"
+                               Appearance="Primary"
+                               Command="{Binding InspectCommand}"
+                               IsEnabled="{Binding IsFetchingMetadata, Converter={StaticResource InverseBoolConverter}}" />
+                    <ui:Button Grid.Column="6"
+                               Content="{loc:Loc Torrent_CancelFetch}"
+                               Command="{Binding CancelMagnetFetchCommand}"
+                               Visibility="{Binding IsFetchingMetadata, Converter={StaticResource BoolToVisibilityConverter}}" />
                 </Grid>
 
                 <Grid Margin="0,0,0,8">
@@ -59,24 +82,60 @@
                     </StackPanel>
                 </Grid>
 
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <ui:Button Content="{loc:Loc Torrent_SelectAll}" Command="{Binding SelectAllCommand}" Margin="0,0,6,0" />
-                        <ui:Button Content="{loc:Loc Torrent_SelectNone}" Command="{Binding SelectNoneCommand}" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding TorrentName}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" VerticalAlignment="Center" />
-                </DockPanel>
+                <CheckBox Content="{loc:Loc Torrent_SequentialOrder}" IsChecked="{Binding SequentialDownload}" />
             </StackPanel>
         </Border>
 
-        <DataGrid Grid.Row="2"
+        <!-- File-by-File Filter, Quick-Select Chips & Summary Bar -->
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="2" Padding="10,8" Margin="0,0,0,8">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding SelectionSummary}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource App.AccentVividBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding TorrentName}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource App.TextPrimary}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ui:TextBox Grid.Column="0"
+                                Icon="Search24"
+                                PlaceholderText="{loc:Loc Torrent_SearchPlaceholder}"
+                                Text="{Binding FileSearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+                        <ui:Button Content="{loc:Loc Torrent_SelectAll}" Command="{Binding SelectAllCommand}" Padding="8,4" Margin="0,0,4,0" />
+                        <ui:Button Content="{loc:Loc Torrent_SelectNone}" Command="{Binding SelectNoneCommand}" Padding="8,4" Margin="0,0,4,0" />
+                        <ui:Button Content="{loc:Loc Torrent_InvertSelection}" Command="{Binding InvertSelectionCommand}" Padding="8,4" Margin="0,0,4,0" />
+                        <ui:Button Content="{loc:Loc Torrent_OnlyVideo}" Command="{Binding SelectVideoOnlyCommand}" Padding="8,4" Margin="0,0,4,0" />
+                        <ui:Button Content="{loc:Loc Torrent_OnlyAudio}" Command="{Binding SelectAudioOnlyCommand}" Padding="8,4" Margin="0,0,4,0" />
+                        <ui:Button Content="{loc:Loc Torrent_OnlySubtitles}" Command="{Binding SelectSubtitlesOnlyCommand}" Padding="8,4" />
+                    </WrapPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Interactive File-by-File Selection Grid -->
+        <DataGrid Grid.Row="3"
                   ItemsSource="{Binding Files}"
                   Style="{StaticResource ModernDataGridStyle}"
                   AutoGenerateColumns="False"
                   CanUserAddRows="False"
                   Margin="0,0,0,10">
             <DataGrid.Columns>
-                <DataGridTemplateColumn Width="64">
+                <DataGridTemplateColumn Width="54">
                     <DataGridTemplateColumn.Header><TextBlock Text="{loc:Loc Torrent_ColGet}" /></DataGridTemplateColumn.Header>
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -89,18 +148,43 @@
                 <DataGridTextColumn Binding="{Binding RelativePath}" IsReadOnly="True" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Torrent_ColFile}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding SizeDisplay}" IsReadOnly="True" Width="110" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                <DataGridTextColumn Binding="{Binding ExtensionDisplay}" IsReadOnly="True" Width="68" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Torrent_ColExt}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding SizeDisplay}" IsReadOnly="True" Width="96" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Col_Size}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTemplateColumn Width="126">
+                    <DataGridTemplateColumn.Header><TextBlock Text="{loc:Loc Torrent_ColPriority}" /></DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ComboBox ItemsSource="{x:Static vm:TorrentFileOptionViewModel.AvailablePriorities}"
+                                      SelectedItem="{Binding Priority, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      FontSize="11.5"
+                                      Padding="6,2"
+                                      VerticalAlignment="Center" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Binding="{Binding ProgressDisplay}" IsReadOnly="True" Width="68" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Torrent_ColProgress}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 
-        <DockPanel Grid.Row="3">
+        <DockPanel Grid.Row="4">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="{loc:Loc Torrent_Start}" Appearance="Primary" Command="{Binding StartCommand}" />
+                <ui:Button Content="{loc:Loc Torrent_Start}"
+                           Appearance="Primary"
+                           Command="{Binding StartCommand}"
+                           Visibility="{Binding IsNewTorrentMode, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <ui:Button Content="{loc:Loc Torrent_ApplySelection}"
+                           Appearance="Primary"
+                           Command="{Binding StartCommand}"
+                           Visibility="{Binding IsEditingExistingTorrent, Converter={StaticResource BoolToVisibilityConverter}}" />
             </StackPanel>
-            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" />
+            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" TextTrimming="CharacterEllipsis" />
         </DockPanel>
     </Grid>
 </controls:AppFluentWindow>

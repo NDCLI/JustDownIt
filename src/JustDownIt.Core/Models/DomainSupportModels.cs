@@ -127,7 +127,13 @@ public sealed class PortableSettings
     // UI, Appearance & Localization preferences
     public string Language { get; set; } = "system";
     public string Theme { get; set; } = "Dark";
+    public string ThemePreset { get; set; } = "Default";
     public string AccentColorHex { get; set; } = "#2563EB";
+    public string CustomSurfaceColorHex { get; set; } = string.Empty;
+    public string CustomCardColorHex { get; set; } = string.Empty;
+    public string CustomProgressColorHex { get; set; } = string.Empty;
+    public string FontFamilyName { get; set; } = "Segoe UI";
+    public double ButtonCornerRadius { get; set; } = 8.0;
     public bool UseSystemAccent { get; set; }
     public string WindowBackdrop { get; set; } = "None";
     public int BackdropBlurStrength { get; set; } = 60;

@@ -110,7 +110,7 @@ public sealed class MonoTorrentEngine : ITorrentEngine
         for (var i = 0; i < torrent.Files.Count; i++)
         {
             var f = torrent.Files[i];
-            files.Add(new TorrentFileEntry(i, f.Path, f.Length, Selected: true));
+            files.Add(new TorrentFileEntry(i, f.Path, f.Length, Selected: true, TorrentFilePriority.Normal, 0.0));
         }
 
         return new TorrentMetadata(
@@ -121,6 +121,214 @@ public sealed class MonoTorrentEngine : ITorrentEngine
             TotalBytes: files.Sum(static f => f.LengthBytes),
             Files: files);
     }
+
+    public async Task<TorrentMetadata> InspectMagnetMetadataAsync(
+        string magnetUri,
+        IProgress<string>? statusProgress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(magnetUri);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        var trimmed = magnetUri.Trim();
+        if (!trimmed.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase))
+        {
+            return await InspectAsync(trimmed, ct).ConfigureAwait(false);
+        }
+
+        if (!MagnetLink.TryParse(trimmed, out var magnet) || magnet is null)
+        {
+            throw new ArgumentException("Invalid magnet URI.", nameof(magnetUri));
+        }
+
+        var hex = magnet.InfoHashes.V1OrV2.ToHex();
+        var cachedTorrentPath = GetCachedMetadataPath(hex);
+        if (File.Exists(cachedTorrentPath))
+        {
+            var cached = await MonoTorrent.Torrent.LoadAsync(cachedTorrentPath).ConfigureAwait(false);
+            return BuildMetadataFromTorrent(trimmed, cached, isMagnet: true);
+        }
+
+        statusProgress?.Report("Connecting to DHT & peers to fetch file list...");
+        var engine = await EnsureEngineAsync(ct).ConfigureAwait(false);
+        var rawBytes = await engine.DownloadMetadataAsync(magnet, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        var parsed = MonoTorrent.Torrent.Load(rawBytes.Span);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(cachedTorrentPath)!);
+            await File.WriteAllBytesAsync(cachedTorrentPath, rawBytes.ToArray(), ct).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // Best-effort metadata cache write.
+        }
+
+        statusProgress?.Report($"Loaded {parsed.Files.Count} file(s).");
+        return BuildMetadataFromTorrent(trimmed, parsed, isMagnet: true);
+    }
+
+    public async Task<IReadOnlyList<TorrentFileEntry>> GetTorrentFilesAsync(string downloadId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+
+        if (_sessions.TryGetValue(downloadId, out var session) && session.Manager.Files.Count > 0)
+        {
+            var liveFiles = new List<TorrentFileEntry>(session.Manager.Files.Count);
+            for (var i = 0; i < session.Manager.Files.Count; i++)
+            {
+                var f = session.Manager.Files[i];
+                var prio = MapFromMonoPriority(f.Priority);
+                var pct = Math.Clamp(f.BitField.PercentComplete, 0.0, 100.0);
+                liveFiles.Add(new TorrentFileEntry(
+                    i,
+                    f.Path,
+                    f.Length,
+                    Selected: prio != TorrentFilePriority.DoNotDownload,
+                    Priority: prio,
+                    ProgressPercent: pct));
+            }
+
+            return liveFiles;
+        }
+
+        var item = await _downloadRepository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        if (item is null || item.Protocol != DownloadProtocol.Torrent)
+        {
+            return [];
+        }
+
+        var selectedSet = ParseSelectedIndices(item.TorrentSelectedFilesJson);
+        string? torrentPath = null;
+        if (!string.IsNullOrWhiteSpace(item.Url) && File.Exists(item.Url))
+        {
+            torrentPath = item.Url;
+        }
+        else if (!string.IsNullOrWhiteSpace(item.TorrentInfoHash))
+        {
+            var cached = GetCachedMetadataPath(item.TorrentInfoHash);
+            if (File.Exists(cached))
+            {
+                torrentPath = cached;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(torrentPath))
+        {
+            return [];
+        }
+
+        var loaded = await MonoTorrent.Torrent.LoadAsync(torrentPath).ConfigureAwait(false);
+        var entries = new List<TorrentFileEntry>(loaded.Files.Count);
+        for (var i = 0; i < loaded.Files.Count; i++)
+        {
+            var f = loaded.Files[i];
+            var isSelected = selectedSet is null || selectedSet.Contains(i);
+            entries.Add(new TorrentFileEntry(
+                i,
+                f.Path,
+                f.Length,
+                Selected: isSelected,
+                Priority: isSelected ? TorrentFilePriority.Normal : TorrentFilePriority.DoNotDownload,
+                ProgressPercent: item.Status == DownloadStatus.Completed && isSelected ? 100.0 : 0.0));
+        }
+
+        return entries;
+    }
+
+    public async Task UpdateTorrentFileSelectionAsync(
+        string downloadId,
+        IReadOnlyDictionary<int, TorrentFilePriority> filePriorities,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);
+        ArgumentNullException.ThrowIfNull(filePriorities);
+
+        var selectedIndices = filePriorities
+            .Where(static kv => kv.Value != TorrentFilePriority.DoNotDownload)
+            .Select(static kv => kv.Key)
+            .OrderBy(static i => i)
+            .ToArray();
+
+        if (_sessions.TryGetValue(downloadId, out var session) && session.Manager.Files.Count > 0)
+        {
+            for (var i = 0; i < session.Manager.Files.Count; i++)
+            {
+                var target = filePriorities.TryGetValue(i, out var p)
+                    ? MapToMonoPriority(p)
+                    : Priority.DoNotDownload;
+                await session.Manager.SetFilePriorityAsync(session.Manager.Files[i], target).ConfigureAwait(false);
+            }
+
+            session.Item.TorrentSelectedFilesJson = JsonSerializer.Serialize(selectedIndices);
+            session.Item.UpdatedAt = DateTimeOffset.UtcNow;
+            await _downloadRepository.UpsertAsync(session.Item, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var item = await _downloadRepository.GetByIdAsync(downloadId, ct).ConfigureAwait(false);
+        if (item is not null && item.Protocol == DownloadProtocol.Torrent)
+        {
+            item.TorrentSelectedFilesJson = JsonSerializer.Serialize(selectedIndices);
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            await _downloadRepository.UpsertAsync(item, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static TorrentMetadata BuildMetadataFromTorrent(string source, MonoTorrent.Torrent torrent, bool isMagnet)
+    {
+        var files = new List<TorrentFileEntry>(torrent.Files.Count);
+        for (var i = 0; i < torrent.Files.Count; i++)
+        {
+            var f = torrent.Files[i];
+            files.Add(new TorrentFileEntry(i, f.Path, f.Length, Selected: true, TorrentFilePriority.Normal, 0.0));
+        }
+
+        return new TorrentMetadata(
+            Source: source,
+            IsMagnet: isMagnet,
+            Name: torrent.Name,
+            InfoHash: torrent.InfoHashes.V1OrV2.ToHex(),
+            TotalBytes: files.Sum(static f => f.LengthBytes),
+            Files: files);
+    }
+
+    private static string GetCachedMetadataPath(string infoHashHex) =>
+        Path.Combine(AppPaths.GetBaseDirectory(), "torrent-cache", "metadata", $"{infoHashHex.ToLowerInvariant()}.torrent");
+
+    private static HashSet<int>? ParseSelectedIndices(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<int[]>(json)?.ToHashSet();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static Priority MapToMonoPriority(TorrentFilePriority priority) => priority switch
+    {
+        TorrentFilePriority.DoNotDownload => Priority.DoNotDownload,
+        TorrentFilePriority.Low => Priority.Low,
+        TorrentFilePriority.High => Priority.High,
+        _ => Priority.Normal
+    };
+
+    private static TorrentFilePriority MapFromMonoPriority(Priority priority) => priority switch
+    {
+        Priority.DoNotDownload => TorrentFilePriority.DoNotDownload,
+        Priority.Lowest or Priority.Low => TorrentFilePriority.Low,
+        Priority.High or Priority.Highest or Priority.Immediate => TorrentFilePriority.High,
+        _ => TorrentFilePriority.Normal
+    };
 
     public async Task<DownloadItem> StartTorrentAsync(TorrentStartRequest request, CancellationToken ct = default)
     {
@@ -168,24 +376,49 @@ public sealed class MonoTorrentEngine : ITorrentEngine
         }.ToSettings();
 
         TorrentManager manager;
-        if (metadata.IsMagnet)
+        var cachedMagnetMetaPath = metadata.IsMagnet ? GetCachedMetadataPath(metadata.InfoHash) : null;
+        if (metadata.IsMagnet && !string.IsNullOrWhiteSpace(cachedMagnetMetaPath) && File.Exists(cachedMagnetMetaPath))
+        {
+            var cachedTorrent = await MonoTorrent.Torrent.LoadAsync(cachedMagnetMetaPath).ConfigureAwait(false);
+            manager = request.SequentialDownload
+                ? await engine.AddStreamingAsync(cachedTorrent, saveDir, torrentSettings).ConfigureAwait(false)
+                : await engine.AddAsync(cachedTorrent, saveDir, torrentSettings).ConfigureAwait(false);
+        }
+        else if (metadata.IsMagnet)
         {
             var magnet = MagnetLink.Parse(metadata.Source);
-            manager = await engine.AddAsync(magnet, saveDir, torrentSettings).ConfigureAwait(false);
+            manager = request.SequentialDownload
+                ? await engine.AddStreamingAsync(magnet, saveDir, torrentSettings).ConfigureAwait(false)
+                : await engine.AddAsync(magnet, saveDir, torrentSettings).ConfigureAwait(false);
         }
         else
         {
             var torrent = await MonoTorrent.Torrent.LoadAsync(metadata.Source).ConfigureAwait(false);
-            manager = await engine.AddAsync(torrent, saveDir, torrentSettings).ConfigureAwait(false);
+            manager = request.SequentialDownload
+                ? await engine.AddStreamingAsync(torrent, saveDir, torrentSettings).ConfigureAwait(false)
+                : await engine.AddAsync(torrent, saveDir, torrentSettings).ConfigureAwait(false);
         }
 
-        if (request.SelectedFileIndices is not null && manager.Files.Count > 0)
+        if (manager.Files.Count > 0)
         {
-            var selected = request.SelectedFileIndices.ToHashSet();
-            for (var i = 0; i < manager.Files.Count; i++)
+            if (request.FilePriorities is { Count: > 0 })
             {
-                var priority = selected.Contains(i) ? Priority.Normal : Priority.DoNotDownload;
-                await manager.SetFilePriorityAsync(manager.Files[i], priority).ConfigureAwait(false);
+                for (var i = 0; i < manager.Files.Count; i++)
+                {
+                    var prio = request.FilePriorities.TryGetValue(i, out var p)
+                        ? MapToMonoPriority(p)
+                        : Priority.DoNotDownload;
+                    await manager.SetFilePriorityAsync(manager.Files[i], prio).ConfigureAwait(false);
+                }
+            }
+            else if (request.SelectedFileIndices is not null)
+            {
+                var selected = request.SelectedFileIndices.ToHashSet();
+                for (var i = 0; i < manager.Files.Count; i++)
+                {
+                    var priority = selected.Contains(i) ? Priority.Normal : Priority.DoNotDownload;
+                    await manager.SetFilePriorityAsync(manager.Files[i], priority).ConfigureAwait(false);
+                }
             }
         }
 

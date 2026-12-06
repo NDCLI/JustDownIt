@@ -16,6 +16,8 @@
     <SolidColorBrush x:Key="App.TextMuted" Color="#FF6D798C" />
     <SolidColorBrush x:Key="App.AccentBrush" Color="#FF2563EB" />
     <SolidColorBrush x:Key="App.AccentVividBrush" Color="#FF38BDF8" />
+    <SolidColorBrush x:Key="App.ProgressFillBrush" Color="#FF38BDF8" />
+    <CornerRadius x:Key="App.ButtonCornerRadius">8</CornerRadius>
     <SolidColorBrush x:Key="App.AccentSubtleBrush" Color="#382563EB" />
     <SolidColorBrush x:Key="App.GraphBg" Color="#FF11161F" />
     <SolidColorBrush x:Key="App.GraphStroke" Color="#FF38BDF8" />
