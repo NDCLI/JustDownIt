@@ -148,6 +148,24 @@
     return true;
   }
 
+  function normalizeDirectStreamUrl(url) {
+    if (!url) return "";
+    try {
+      const parsed = new URL(url);
+      const h = parsed.hostname.toLowerCase();
+      if (h.endsWith(".fbcdn.net") || h.endsWith(".cdninstagram.com")) {
+        if (parsed.searchParams.has("bytestart") || parsed.searchParams.has("byteend")) {
+          parsed.searchParams.delete("bytestart");
+          parsed.searchParams.delete("byteend");
+          return parsed.toString();
+        }
+      }
+    } catch {
+      // Keep original URL.
+    }
+    return url;
+  }
+
   function pickBestSniffedStream(streams, pageUrl) {
     if (!Array.isArray(streams) || streams.length === 0) return null;
     const valid = streams.filter((s) => s && typeof s.url === "string" && /^https?:\/\//i.test(s.url) && s.url !== pageUrl);
@@ -159,6 +177,7 @@
       if (s.type === "hls" || u.includes(".m3u8")) return 100;
       if (s.type === "dash" || u.includes(".mpd")) return 95;
       if (/\.(ts|m4s)(\?|$)/i.test(u)) return 10;
+      if (u.includes(".fbcdn.net/") && u.includes(".mp4")) return 88;
       if (s.type === "video" || /\.(mp4|webm|mkv)(\?|$)/i.test(u)) {
         return 70 + (typeof s.fileSize === "number" && s.fileSize > 1_000_000 ? 15 : 0);
       }
@@ -331,17 +350,18 @@
       }
       for (const cand of candidates) {
         if (typeof cand === "string" && /^https?:\/\//i.test(cand) && !cand.startsWith("blob:")) {
-          directUrl = cand;
+          directUrl = normalizeDirectStreamUrl(cand);
           break;
         }
       }
     }
 
+    const isFacebookStory = /(?:^|\.)facebook\.com$/i.test(host) && /\/stories\//i.test(pageUrl);
     const isKnownVideoSite = isYouTube || KNOWN_VIDEO_SITE_RE.test(host);
-    const hasSpecificPageUrl = isSpecificPlatformVideoUrl(pageUrl, host);
+    const hasSpecificPageUrl = !isFacebookStory && isSpecificPlatformVideoUrl(pageUrl, host);
 
     let canonicalPlatformUrl = hasSpecificPageUrl ? pageUrl : "";
-    if (isKnownVideoSite && !hasSpecificPageUrl) {
+    if (isKnownVideoSite && !hasSpecificPageUrl && !isFacebookStory) {
       const card = resolveFeedCardContext(el, pageUrl, host);
       if (card.resolvedUrl) {
         canonicalPlatformUrl = card.resolvedUrl;
@@ -843,8 +863,9 @@
 
   mainBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    const payload = extractMediaPayload(activeTarget);
-    triggerDownload(payload.isDirectFile ? "direct" : "picker");
+    // Pass empty formatPreset so triggerDownload first refreshes sniffed streams (e.g. Facebook Stories fbcdn MP4)
+    // and automatically picks "direct" for direct MP4/CDN streams or "picker" for platform pages.
+    triggerDownload("");
   });
 
   caretBtn.addEventListener("click", (e) => {

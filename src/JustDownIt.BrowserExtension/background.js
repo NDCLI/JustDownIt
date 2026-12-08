@@ -364,13 +364,48 @@ async function syncConfigWithDesktop() {
   }
 }
 
+function getRootDomain(hostname) {
+  const parts = (hostname || "").toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) {
+    return parts.join(".");
+  }
+  const lastTwo = parts.slice(-2).join(".");
+  // Handle common 2-label public suffixes like .co.uk, .com.vn, .com.au
+  if (/^(?:co|com|org|net|gov|edu)\.[a-z]{2}$/i.test(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join(".");
+  }
+  return lastTwo;
+}
+
 async function getCookieHeaderForUrl(url) {
   try {
-    const cookies = await chrome.cookies.getAll({ url });
-    if (!cookies || cookies.length === 0) {
+    const cookieMap = new Map();
+    const urlCookies = await chrome.cookies.getAll({ url });
+    for (const c of urlCookies || []) {
+      if (c && c.name) {
+        cookieMap.set(c.name, c.value);
+      }
+    }
+
+    try {
+      const parsed = new URL(url);
+      const rootDomain = getRootDomain(parsed.hostname);
+      if (rootDomain) {
+        const domainCookies = await chrome.cookies.getAll({ domain: rootDomain });
+        for (const c of domainCookies || []) {
+          if (c && c.name && !cookieMap.has(c.name)) {
+            cookieMap.set(c.name, c.value);
+          }
+        }
+      }
+    } catch {
+      // Ignore invalid URL domain extraction.
+    }
+
+    if (cookieMap.size === 0) {
       return "";
     }
-    return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    return Array.from(cookieMap.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
   } catch {
     return "";
   }
@@ -543,9 +578,33 @@ if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
   });
 }
 
+function normalizeDirectStreamUrl(url) {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    // Facebook/Instagram CDN delivers progressive/DASH video chunks with bytestart & byteend query params;
+    // stripping them yields the clean full video URL.
+    if (host.endsWith(".fbcdn.net") || host.endsWith(".cdninstagram.com")) {
+      if (parsed.searchParams.has("bytestart") || parsed.searchParams.has("byteend")) {
+        parsed.searchParams.delete("bytestart");
+        parsed.searchParams.delete("byteend");
+        return parsed.toString();
+      }
+    }
+  } catch {
+    // Keep original URL if parsing fails.
+  }
+  return url;
+}
+
 function detectStreamType(url, contentType) {
   const lowerUrl = (url || "").toLowerCase();
   const lowerMime = (contentType || "").toLowerCase();
+
+  if (/\.(jpg|jpeg|png|webp|gif|svg|ico|css|js|woff2?)(\?|$)/i.test(lowerUrl)) {
+    return null;
+  }
 
   if (lowerUrl.includes(".m3u8") || lowerMime.includes("mpegurl")) {
     return "hls";
@@ -555,8 +614,14 @@ function detectStreamType(url, contentType) {
     return "dash";
   }
 
+  const isFbCdnVideo =
+    (lowerUrl.includes(".fbcdn.net/") || lowerUrl.includes(".cdninstagram.com/")) &&
+    (lowerUrl.includes(".mp4") || lowerMime.startsWith("video/")) &&
+    !lowerMime.startsWith("audio/");
+
   if (
     lowerMime.startsWith("video/") ||
+    isFbCdnVideo ||
     /\.(mp4|mkv|webm|ts)(\?|$)/i.test(lowerUrl) ||
     lowerUrl.includes("mime_type=video_mp4") ||
     lowerUrl.includes("/video/tos/")
@@ -627,7 +692,10 @@ function getCombinedMediaForTab(tabId, tabUrlFallback = "") {
   }
 
   // 3. Known video platforms (YouTube, Vimeo, TikTok, Facebook, Bilibili...) -> show video card with thumbnail & title
-  if (meta && meta.isKnownVideoPage && meta.pageUrl && !seenUrls.has(meta.pageUrl)) {
+  // Skip prepending facebook.com/stories/ when we already sniffed direct fbcdn/MP4 video streams,
+  // since yt-dlp redirects /stories/ URLs to login.php.
+  const isFbStoryPage = Boolean(meta?.pageUrl && /facebook\.com\/stories\//i.test(meta.pageUrl));
+  if (meta && meta.isKnownVideoPage && meta.pageUrl && !seenUrls.has(meta.pageUrl) && !(isFbStoryPage && results.length > 0)) {
     results.unshift({
       url: meta.pageUrl,
       type: meta.isYouTube ? "youtube" : "video",
@@ -668,7 +736,8 @@ chrome.webRequest.onHeadersReceived.addListener(
       return;
     }
 
-    const streamType = detectStreamType(details.url, ctHeader?.value);
+    const normalizedUrl = normalizeDirectStreamUrl(details.url);
+    const streamType = detectStreamType(normalizedUrl, ctHeader?.value);
     if (!streamType) {
       return;
     }
@@ -678,9 +747,9 @@ chrome.webRequest.onHeadersReceived.addListener(
     }
 
     const map = tabStreams.get(details.tabId);
-    if (!map.has(details.url)) {
-      map.set(details.url, {
-        url: details.url,
+    if (!map.has(normalizedUrl)) {
+      map.set(normalizedUrl, {
+        url: normalizedUrl,
         type: streamType,
         mime: ctHeader?.value || "",
         filename: cdFilename || "",
@@ -688,7 +757,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         thumbnail: pageMeta?.thumbnail || "",
         duration: pageMeta?.duration || "",
         pageUrl: pageMeta?.pageUrl || "",
-        fileSize: contentLength > 0 ? contentLength : -1,
+        fileSize: normalizedUrl === details.url && contentLength > 0 ? contentLength : -1,
         detectedAt: Date.now()
       });
 

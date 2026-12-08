@@ -49,7 +49,10 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ISystemPowerActionExecutor, WindowsPowerActionExecutor>();
         services.AddSingleton<IQueueManager, QueueManager>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
-        services.AddSingleton<IMediaEngine, YtDlpMediaEngine>();
+        services.AddSingleton<IMediaEngine>(sp => new YtDlpMediaEngine(
+            sp.GetRequiredService<IDownloadRepository>(),
+            postProcessor: sp.GetRequiredService<IPostProcessor>(),
+            settings: sp.GetRequiredService<PortableSettings>()));
         services.AddSingleton<IMediaToolUpdater, MediaToolUpdaterService>();
         services.AddSingleton<IAppUpdater, GitHubAppUpdater>();
         services.AddSingleton<ITorrentEngine, MonoTorrentEngine>();

@@ -15,7 +15,11 @@ public sealed record PostProcessOptions(
     bool AutoExtractArchives,
     bool ScanWithWindowsDefender,
     string? AutoMoveDirectory,
-    PostCompletionAction CompletionAction);
+    PostCompletionAction CompletionAction,
+    bool AutoConvertMedia = false,
+    string? AutoConvertVideoFormat = null,
+    string? AutoConvertAudioFormat = null,
+    bool AutoConvertOverwriteOriginal = false);
 
 public sealed record PostProcessResult(
     bool Extracted,
@@ -23,7 +27,9 @@ public sealed record PostProcessResult(
     bool VirusScanExecuted,
     bool? VirusScanClean,
     string? FinalPathAfterMove,
-    string? DiagnosticMessage);
+    string? DiagnosticMessage,
+    bool Converted = false,
+    string? ConvertedFilePath = null);
 
 public sealed class QueueCompletedEventArgs : EventArgs
 {

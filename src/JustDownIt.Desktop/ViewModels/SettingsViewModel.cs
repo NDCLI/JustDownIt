@@ -34,6 +34,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IDebridService? _debridService;
     private readonly ITlsImpersonationService? _tlsImpersonationService;
     private readonly DiskBackpressureController? _diskBackpressure;
+    private readonly IDiagnosticsService? _diagnosticsService;
     private AppUpdateInfo? _pendingUpdateInfo;
     private CancellationTokenSource? _mediaToolCts;
     private bool _isLoading;
@@ -281,6 +282,54 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _autoMoveCompletedDirectory = string.Empty;
 
+    // Post-processing: Auto Convert (FFmpeg)
+    [ObservableProperty]
+    private bool _autoConvertMedia;
+
+    [ObservableProperty]
+    private string _autoConvertVideoFormat = "mp4";
+
+    [ObservableProperty]
+    private string _autoConvertAudioFormat = "mp3";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutoConvertSaveAsCopy))]
+    private bool _autoConvertOverwriteOriginal;
+
+    public bool AutoConvertSaveAsCopy
+    {
+        get => !AutoConvertOverwriteOriginal;
+        set
+        {
+            if (value == AutoConvertOverwriteOriginal)
+            {
+                AutoConvertOverwriteOriginal = !value;
+            }
+        }
+    }
+
+    public IReadOnlyList<string> AutoConvertVideoFormats { get; } = ["None", "mp4", "mkv", "webm", "mov", "avi"];
+    public IReadOnlyList<string> AutoConvertAudioFormats { get; } = ["None", "mp3", "m4a", "flac", "wav", "opus", "ogg"];
+
+    // Unified Detailed Activity Logging & Repair / Bug Report
+    [ObservableProperty]
+    private bool _enableDetailedActivityLog;
+
+    [ObservableProperty]
+    private string _activityLogPreview = string.Empty;
+
+    [ObservableProperty]
+    private string _diagnosticReportText = string.Empty;
+
+    [ObservableProperty]
+    private string _diagnosticsStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _bugReportDescription = string.Empty;
+
+    [ObservableProperty]
+    private bool _isRunningDiagnostics;
+
     [ObservableProperty]
     private string _browserExtensionId = string.Empty;
 
@@ -457,7 +506,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IAppUpdater? appUpdater = null,
         IDebridService? debridService = null,
         ITlsImpersonationService? tlsImpersonationService = null,
-        DiskBackpressureController? diskBackpressure = null)
+        DiskBackpressureController? diskBackpressure = null,
+        IDiagnosticsService? diagnosticsService = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -475,6 +525,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _debridService = debridService;
         _tlsImpersonationService = tlsImpersonationService;
         _diskBackpressure = diskBackpressure;
+        _diagnosticsService = diagnosticsService;
         _currentAppVersion = _appUpdater?.CurrentVersion ?? "0.0.1";
         _updateRepositoryUrl = _appUpdater?.RepositoryUrl ?? GitHubAppUpdater.DefaultRepositoryUrl;
         _updateStatusMessage = _localization.Get("Settings_UpdateReadyHint");
@@ -612,6 +663,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AutoExtractArchives = _settings.AutoExtractArchives;
             ScanWithWindowsDefender = _settings.ScanWithWindowsDefender;
             AutoMoveCompletedDirectory = _settings.AutoMoveCompletedDirectory ?? string.Empty;
+            AutoConvertMedia = _settings.AutoConvertMedia;
+            AutoConvertVideoFormat = string.IsNullOrWhiteSpace(_settings.AutoConvertVideoFormat)
+                ? "mp4"
+                : _settings.AutoConvertVideoFormat;
+            AutoConvertAudioFormat = string.IsNullOrWhiteSpace(_settings.AutoConvertAudioFormat)
+                ? "mp3"
+                : _settings.AutoConvertAudioFormat;
+            AutoConvertOverwriteOriginal = _settings.AutoConvertOverwriteOriginal;
+            EnableDetailedActivityLog = _settings.EnableDetailedActivityLog;
+            RefreshActivityLogPreview();
             RemoteWebApiEnabled = _settings.RemoteWebApiEnabled;
             RemoteWebApiPort = _settings.RemoteWebApiPort;
             RemoteWebApiKey = string.IsNullOrWhiteSpace(_settings.RemoteWebApiKey)
@@ -1271,6 +1332,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.AutoMoveCompletedDirectory = string.IsNullOrWhiteSpace(AutoMoveCompletedDirectory)
             ? null
             : AutoMoveCompletedDirectory.Trim();
+        _settings.AutoConvertMedia = AutoConvertMedia;
+        _settings.AutoConvertVideoFormat = string.IsNullOrWhiteSpace(AutoConvertVideoFormat) ? "None" : AutoConvertVideoFormat.Trim();
+        _settings.AutoConvertAudioFormat = string.IsNullOrWhiteSpace(AutoConvertAudioFormat) ? "None" : AutoConvertAudioFormat.Trim();
+        _settings.AutoConvertOverwriteOriginal = AutoConvertOverwriteOriginal;
+        _settings.EnableDetailedActivityLog = EnableDetailedActivityLog;
+        _diagnosticsService?.SetDetailedLogging(EnableDetailedActivityLog);
         _settings.RemoteWebApiEnabled = RemoteWebApiEnabled;
         _settings.RemoteWebApiPort = Math.Clamp(RemoteWebApiPort, 1024, 65535);
         _settings.RemoteWebApiKey = string.IsNullOrWhiteSpace(RemoteWebApiKey)
@@ -2010,6 +2077,165 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         catch
         {
             // Ignore browser launch failures.
+        }
+    }
+
+    partial void OnEnableDetailedActivityLogChanged(bool value)
+    {
+        if (!_isLoading)
+        {
+            _settings.EnableDetailedActivityLog = value;
+            _diagnosticsService?.SetDetailedLogging(value);
+            DiagnosticsStatusMessage = value
+                ? "Đã bật lưu log chi tiết (Debug) tức thì."
+                : "Đã chuyển về chế độ log tiêu chuẩn (Info).";
+            RefreshActivityLogPreview();
+        }
+    }
+
+    [RelayCommand]
+    private void RefreshActivityLogPreview()
+    {
+        var tail = _diagnosticsService?.ReadRecentLogTail(120) ?? string.Empty;
+        ActivityLogPreview = string.IsNullOrWhiteSpace(tail)
+            ? "(Chưa có dòng nhật ký nào trong thư mục logs/)"
+            : tail;
+    }
+
+    [RelayCommand]
+    private void CopyActivityLog()
+    {
+        try
+        {
+            var text = !string.IsNullOrWhiteSpace(ActivityLogPreview)
+                ? ActivityLogPreview
+                : (_diagnosticsService?.ReadRecentLogTail(150) ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                System.Windows.Clipboard.SetText(text);
+                DiagnosticsStatusMessage = "Đã sao chép nhật ký hoạt động vào Clipboard.";
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatusMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenLogsFolder()
+    {
+        try
+        {
+            var dir = _diagnosticsService?.LogsDirectory ?? Core.AppPaths.GetLogsDirectory();
+            System.IO.Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatusMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void ClearOldLogs()
+    {
+        if (_diagnosticsService is null)
+        {
+            return;
+        }
+
+        var count = _diagnosticsService.ClearOldLogs();
+        DiagnosticsStatusMessage = count > 0
+            ? $"Đã dọn dẹp {count} tệp nhật ký cũ."
+            : "Không có tệp nhật ký cũ nào cần dọn dẹp.";
+        RefreshActivityLogPreview();
+    }
+
+    [RelayCommand]
+    private async Task RunQuickDiagnosticsAndRepairAsync()
+    {
+        if (_diagnosticsService is null || IsRunningDiagnostics)
+        {
+            return;
+        }
+
+        IsRunningDiagnostics = true;
+        DiagnosticsStatusMessage = "Đang chạy tự kiểm tra và sửa lỗi nhanh...";
+        try
+        {
+            var report = await _diagnosticsService.RunQuickRepairAsync(_settings);
+            DiagnosticReportText = report.ToDisplayText();
+            DiagnosticsStatusMessage = $"Hoàn tất kiểm tra: {report.PassedCount} OK · {report.FixedCount} đã sửa · {report.WarningCount} cảnh báo.";
+            RefreshActivityLogPreview();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatusMessage = $"Lỗi chẩn đoán: {ex.Message}";
+        }
+        finally
+        {
+            IsRunningDiagnostics = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportDiagnosticBundleAsync()
+    {
+        if (_diagnosticsService is null || IsRunningDiagnostics)
+        {
+            return;
+        }
+
+        var defaultName = $"JustDownIt-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip";
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = defaultName,
+            DefaultExt = ".zip",
+            Filter = "ZIP Diagnostic Bundle (*.zip)|*.zip"
+        };
+
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        IsRunningDiagnostics = true;
+        DiagnosticsStatusMessage = "Đang đóng gói log và cấu hình ẩn mật khẩu (.zip)...";
+        try
+        {
+            var saved = await _diagnosticsService.ExportDiagnosticBundleAsync(dialog.FileName, _settings);
+            DiagnosticsStatusMessage = $"Đã xuất gói chẩn đoán an toàn: {saved}";
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{saved}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatusMessage = $"Không thể xuất gói chẩn đoán: {ex.Message}";
+        }
+        finally
+        {
+            IsRunningDiagnostics = false;
+        }
+    }
+
+    [RelayCommand]
+    private void SendGitHubBugReport()
+    {
+        if (_diagnosticsService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var excerpt = _diagnosticsService.ReadRecentLogTail(25);
+            var url = _diagnosticsService.BuildGitHubBugReportUrl(BugReportDescription, excerpt);
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            DiagnosticsStatusMessage = "Đã mở trang gửi báo lỗi GitHub (đính kèm sẵn thông tin hệ thống & log).";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsStatusMessage = ex.Message;
         }
     }
 

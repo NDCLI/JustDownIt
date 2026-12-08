@@ -165,7 +165,7 @@ public sealed class WindowNavigator : IWindowNavigator
     public void ShowSettingsWindow(int initialTabIndex)
     {
         var vm = _services.GetRequiredService<SettingsViewModel>();
-        vm.SelectedTabIndex = Math.Clamp(initialTabIndex, 0, 5);
+        vm.SelectedTabIndex = Math.Clamp(initialTabIndex, 0, 6);
 
         var window = new SettingsWindow(vm, _services.GetRequiredService<ThemeManagerService>())
         {

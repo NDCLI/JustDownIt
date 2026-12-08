@@ -59,6 +59,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
         services.AddSingleton<INamedPipeIpcServer, NamedPipeIpcServer>();
         services.AddSingleton<INativeMessagingInstaller, NativeMessagingInstaller>();
+        services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<INotificationService, ToastNotificationService>();
         services.AddSingleton<IStartupRegistryService, StartupRegistryService>();

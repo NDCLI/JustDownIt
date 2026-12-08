@@ -3,7 +3,7 @@
 ; optional Windows autostart, browser extension payload, and seamless in-place upgrades.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.3"
+  #define AppVersion "0.2.4"
 #endif
 
 #ifndef SourceDir

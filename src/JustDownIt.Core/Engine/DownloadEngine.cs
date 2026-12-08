@@ -895,6 +895,7 @@ public sealed class DownloadEngine : IDownloadEngine
             if (_postProcessor is not null &&
                 (_settings.ScanWithWindowsDefender ||
                  _settings.AutoExtractArchives ||
+                 _settings.AutoConvertMedia ||
                  !string.IsNullOrWhiteSpace(_settings.AutoMoveCompletedDirectory)))
             {
                 item.Status = DownloadStatus.PostProcessing;
@@ -905,7 +906,11 @@ public sealed class DownloadEngine : IDownloadEngine
                     _settings.AutoExtractArchives,
                     _settings.ScanWithWindowsDefender,
                     _settings.AutoMoveCompletedDirectory,
-                    PostCompletionAction.None);
+                    PostCompletionAction.None,
+                    _settings.AutoConvertMedia,
+                    _settings.AutoConvertVideoFormat,
+                    _settings.AutoConvertAudioFormat,
+                    _settings.AutoConvertOverwriteOriginal);
 
                 var ppResult = await _postProcessor.ExecuteAsync(item, ppOptions, ct).ConfigureAwait(false);
                 if (ppResult.VirusScanClean == false)
@@ -924,7 +929,31 @@ public sealed class DownloadEngine : IDownloadEngine
                 {
                     item.FinalPath = ppResult.FinalPathAfterMove;
                     item.Filename = Path.GetFileName(ppResult.FinalPathAfterMove);
-                    await _repository.AppendLogAsync(item.Id, "Info", $"Moved to: {item.FinalPath}", CancellationToken.None)
+                    if (File.Exists(item.FinalPath))
+                    {
+                        var newLen = new FileInfo(item.FinalPath).Length;
+                        if (newLen > 0)
+                        {
+                            item.TotalBytes = newLen;
+                            item.DownloadedBytes = newLen;
+                        }
+                    }
+
+                    await _repository.AppendLogAsync(item.Id, "Info", $"Post-processed path: {item.FinalPath}", CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+
+                if (ppResult.Converted && !string.IsNullOrWhiteSpace(ppResult.ConvertedFilePath))
+                {
+                    await _repository.AppendLogAsync(
+                        item.Id,
+                        "Info",
+                        $"Auto-converted media ({(_settings.AutoConvertOverwriteOriginal ? "overwrite" : "copy")}): {ppResult.ConvertedFilePath}",
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (_settings.AutoConvertMedia && !string.IsNullOrWhiteSpace(ppResult.DiagnosticMessage))
+                {
+                    await _repository.AppendLogAsync(item.Id, "Warning", ppResult.DiagnosticMessage, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
 

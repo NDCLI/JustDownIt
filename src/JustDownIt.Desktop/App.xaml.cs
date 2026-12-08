@@ -14,6 +14,8 @@ using JustDownIt.WebApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace JustDownIt.Desktop;
 
@@ -92,17 +94,20 @@ public partial class App : Application, IDisposable
         var logsDir = AppPaths.GetLogsDirectory(baseDir);
         System.IO.Directory.CreateDirectory(logsDir);
 
+        var settingsStore = new PortableSettingsStore(AppPaths.GetConfigFilePath(baseDir));
+        var settings = await settingsStore.LoadAsync();
+
+        var loggingLevelSwitch = new LoggingLevelSwitch(
+            settings.EnableDetailedActivityLog ? LogEventLevel.Debug : LogEventLevel.Information);
+
         Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Information()
+            .MinimumLevel.ControlledBy(loggingLevelSwitch)
             .WriteTo.File(
                 System.IO.Path.Combine(logsDir, "justdownit-.log"),
                 rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: 7,
+                retainedFileCountLimit: 14,
                 formatProvider: CultureInfo.InvariantCulture)
             .CreateLogger();
-
-        var settingsStore = new PortableSettingsStore(AppPaths.GetConfigFilePath(baseDir));
-        var settings = await settingsStore.LoadAsync();
 
         var services = new ServiceCollection();
         services.AddLogging(builder =>
@@ -111,6 +116,7 @@ public partial class App : Application, IDisposable
             builder.AddSerilog(Log.Logger, dispose: true);
         });
 
+        services.AddSingleton(loggingLevelSwitch);
         services.AddSingleton(settingsStore);
         services.AddJustDownItCore(settings);
         services.AddJustDownItData(AppPaths.GetDatabaseFilePath(baseDir));
@@ -121,6 +127,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton<IClipboardMonitorService, ClipboardMonitorService>();
         services.AddSingleton<INamedPipeIpcServer, NamedPipeIpcServer>();
         services.AddSingleton<INativeMessagingInstaller, NativeMessagingInstaller>();
+        services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<INotificationService, ToastNotificationService>();
         services.AddSingleton<IStartupRegistryService, StartupRegistryService>();

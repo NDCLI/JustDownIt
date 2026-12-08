@@ -8,17 +8,23 @@ namespace JustDownIt.Core.Media;
 public sealed class YtDlpMediaEngine : IMediaEngine
 {
     private readonly IDownloadRepository _downloadRepository;
+    private readonly IPostProcessor? _postProcessor;
+    private readonly PortableSettings? _settings;
     private readonly string? _explicitYtDlpPath;
     private readonly string? _explicitFfmpegPath;
 
     public YtDlpMediaEngine(
         IDownloadRepository downloadRepository,
         string? ytDlpPath = null,
-        string? ffmpegPath = null)
+        string? ffmpegPath = null,
+        IPostProcessor? postProcessor = null,
+        PortableSettings? settings = null)
     {
         _downloadRepository = downloadRepository ?? throw new ArgumentNullException(nameof(downloadRepository));
         _explicitYtDlpPath = string.IsNullOrWhiteSpace(ytDlpPath) ? null : Path.GetFullPath(ytDlpPath);
         _explicitFfmpegPath = string.IsNullOrWhiteSpace(ffmpegPath) ? null : Path.GetFullPath(ffmpegPath);
+        _postProcessor = postProcessor;
+        _settings = settings;
     }
 
     public bool IsYtDlpAvailable => ResolveExecutablePath(_explicitYtDlpPath, "yt-dlp.exe", AppPaths.GetYtDlpPath()) is not null;
@@ -607,6 +613,60 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             }
             else
             {
+                if (_postProcessor is not null &&
+                    _settings is not null &&
+                    File.Exists(item.FinalPath) &&
+                    (_settings.AutoConvertMedia ||
+                     _settings.ScanWithWindowsDefender ||
+                     !string.IsNullOrWhiteSpace(_settings.AutoMoveCompletedDirectory)))
+                {
+                    item.Status = DownloadStatus.PostProcessing;
+                    item.UpdatedAt = DateTimeOffset.UtcNow;
+                    await _downloadRepository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
+
+                    // Respect explicit AudioExtractFormat chosen in Multimedia Extractor; otherwise run Auto Convert.
+                    var shouldAutoConvert = _settings.AutoConvertMedia && string.IsNullOrWhiteSpace(request.AudioExtractFormat);
+                    var ppOptions = new PostProcessOptions(
+                        AutoExtractArchives: false,
+                        ScanWithWindowsDefender: _settings.ScanWithWindowsDefender,
+                        AutoMoveDirectory: _settings.AutoMoveCompletedDirectory,
+                        CompletionAction: PostCompletionAction.None,
+                        AutoConvertMedia: shouldAutoConvert,
+                        AutoConvertVideoFormat: _settings.AutoConvertVideoFormat,
+                        AutoConvertAudioFormat: _settings.AutoConvertAudioFormat,
+                        AutoConvertOverwriteOriginal: _settings.AutoConvertOverwriteOriginal);
+
+                    var ppResult = await _postProcessor.ExecuteAsync(item, ppOptions, ct).ConfigureAwait(false);
+                    if (ppResult.VirusScanClean == false)
+                    {
+                        item.Status = DownloadStatus.Failed;
+                        item.ErrorMessage = ppResult.DiagnosticMessage ?? "Windows Defender flagged the downloaded media file.";
+                        await _downloadRepository.AppendLogAsync(item.Id, "Error", item.ErrorMessage, CancellationToken.None).ConfigureAwait(false);
+                        return item;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(ppResult.FinalPathAfterMove) &&
+                        !string.Equals(ppResult.FinalPathAfterMove, item.FinalPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.FinalPath = ppResult.FinalPathAfterMove;
+                        item.Filename = Path.GetFileName(ppResult.FinalPathAfterMove);
+                    }
+
+                    if (ppResult.Converted && !string.IsNullOrWhiteSpace(ppResult.ConvertedFilePath))
+                    {
+                        await _downloadRepository.AppendLogAsync(
+                            item.Id,
+                            "Info",
+                            $"Auto-converted media ({(_settings.AutoConvertOverwriteOriginal ? "overwrite" : "copy")}): {ppResult.ConvertedFilePath}",
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (shouldAutoConvert && !string.IsNullOrWhiteSpace(ppResult.DiagnosticMessage))
+                    {
+                        await _downloadRepository.AppendLogAsync(item.Id, "Warning", ppResult.DiagnosticMessage, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                }
+
                 if (File.Exists(item.FinalPath))
                 {
                     var actualLen = new FileInfo(item.FinalPath).Length;
@@ -674,7 +734,13 @@ public sealed class YtDlpMediaEngine : IMediaEngine
 
         if (errorLines.Length > 0)
         {
-            return string.Join(" | ", errorLines.Take(2));
+            var combined = string.Join(" | ", errorLines.Take(2));
+            if (combined.Contains("facebook.com/login.php", StringComparison.OrdinalIgnoreCase))
+            {
+                return combined + " — Gợi ý: Facebook yêu cầu phiên đăng nhập cho Story/video riêng tư. Hãy bấm nút tải trực tiếp ở góc video bằng Extension JustDownIt để bắt luồng MP4 trực tiếp (fbcdn.net).";
+            }
+
+            return combined;
         }
 
         return lines.Length > 0

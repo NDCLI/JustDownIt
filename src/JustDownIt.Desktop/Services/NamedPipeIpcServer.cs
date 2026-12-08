@@ -755,13 +755,20 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
 
         var host = uri.Host.ToLowerInvariant();
         var full = uri.AbsoluteUri;
-        var isTikTokDirectCdn = full.Contains("/video/tos/", StringComparison.OrdinalIgnoreCase) ||
-                                full.Contains("mime_type=video_mp4", StringComparison.OrdinalIgnoreCase);
+        var isDirectCdnVideo = full.Contains("/video/tos/", StringComparison.OrdinalIgnoreCase) ||
+                               full.Contains("mime_type=video_mp4", StringComparison.OrdinalIgnoreCase) ||
+                               host.EndsWith(".fbcdn.net", StringComparison.Ordinal) ||
+                               host.EndsWith(".cdninstagram.com", StringComparison.Ordinal);
+
+        if (isDirectCdnVideo)
+        {
+            return false;
+        }
 
         return host.Contains("youtube.com", StringComparison.Ordinal) ||
                host == "youtu.be" ||
                host.EndsWith(".youtu.be", StringComparison.Ordinal) ||
-               (host.Contains("tiktok.com", StringComparison.Ordinal) && !isTikTokDirectCdn) ||
+               host.Contains("tiktok.com", StringComparison.Ordinal) ||
                host.Contains("vimeo.com", StringComparison.Ordinal) ||
                host.Contains("bilibili.com", StringComparison.Ordinal) ||
                host.Contains("dailymotion.com", StringComparison.Ordinal) ||

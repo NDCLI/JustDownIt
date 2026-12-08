@@ -18,18 +18,41 @@ public sealed class PostProcessor : IPostProcessor
         ".zip", ".rar", ".7z"
     };
 
+    private static readonly HashSet<string> SupportedVideoInputExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".webm", ".mp4", ".mov", ".avi", ".flv", ".ts", ".m4v", ".wmv", ".3gp", ".ogv"
+    };
+
+    private static readonly HashSet<string> SupportedAudioInputExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".m4a", ".mp3", ".opus", ".ogg", ".oga", ".wav", ".flac", ".aac", ".wma", ".aiff", ".weba"
+    };
+
+    private static readonly HashSet<string> AllowedVideoTargetFormats = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp4", "mkv", "webm", "mov", "avi"
+    };
+
+    private static readonly HashSet<string> AllowedAudioTargetFormats = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp3", "m4a", "flac", "wav", "opus", "ogg"
+    };
+
     private readonly ILogger<PostProcessor> _logger;
     private readonly Func<string, string, CancellationToken, Task<int>> _processRunner;
     private readonly Func<string?> _defenderPathResolver;
+    private readonly Func<string?> _ffmpegPathResolver;
 
     public PostProcessor(
         ILogger<PostProcessor> logger,
         Func<string, string, CancellationToken, Task<int>>? processRunner = null,
-        Func<string?>? defenderPathResolver = null)
+        Func<string?>? defenderPathResolver = null,
+        Func<string?>? ffmpegPathResolver = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _processRunner = processRunner ?? RunProcessAsync;
         _defenderPathResolver = defenderPathResolver ?? ResolveDefenderCliPath;
+        _ffmpegPathResolver = ffmpegPathResolver ?? ResolveFfmpegCliPath;
     }
 
     public async Task<PostProcessResult> ExecuteAsync(
@@ -100,13 +123,271 @@ public sealed class PostProcessor : IPostProcessor
             extracted = true;
         }
 
+        var converted = false;
+        string? convertedFilePath = null;
+        string? diagnosticMessage = null;
+
+        if (options.AutoConvertMedia)
+        {
+            var convertOutcome = await TryAutoConvertMediaAsync(currentPath, options, ct).ConfigureAwait(false);
+            converted = convertOutcome.Converted;
+            convertedFilePath = convertOutcome.OutputPath;
+            diagnosticMessage = convertOutcome.Diagnostic;
+            if (converted && options.AutoConvertOverwriteOriginal && !string.IsNullOrWhiteSpace(convertedFilePath))
+            {
+                currentPath = convertedFilePath;
+            }
+        }
+
         return new PostProcessResult(
             Extracted: extracted,
             ExtractedDirectory: extractedDir,
             VirusScanExecuted: virusScanExecuted,
             VirusScanClean: virusScanClean,
             FinalPathAfterMove: currentPath,
-            DiagnosticMessage: null);
+            DiagnosticMessage: diagnosticMessage,
+            Converted: converted,
+            ConvertedFilePath: convertedFilePath);
+    }
+
+    private async Task<(bool Converted, string? OutputPath, string? Diagnostic)> TryAutoConvertMediaAsync(
+        string sourcePath,
+        PostProcessOptions options,
+        CancellationToken ct)
+    {
+        var sourceExt = Path.GetExtension(sourcePath);
+        if (string.IsNullOrWhiteSpace(sourceExt))
+        {
+            return (false, null, null);
+        }
+
+        bool isVideo;
+        string? rawTarget;
+        if (SupportedVideoInputExtensions.Contains(sourceExt))
+        {
+            isVideo = true;
+            rawTarget = options.AutoConvertVideoFormat;
+        }
+        else if (SupportedAudioInputExtensions.Contains(sourceExt))
+        {
+            isVideo = false;
+            rawTarget = options.AutoConvertAudioFormat;
+        }
+        else
+        {
+            return (false, null, null);
+        }
+
+        var targetExt = (rawTarget ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(targetExt) ||
+            string.Equals(targetExt, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, null, null);
+        }
+
+        var allowedSet = isVideo ? AllowedVideoTargetFormats : AllowedAudioTargetFormats;
+        if (!allowedSet.Contains(targetExt))
+        {
+            return (false, null, $"Unsupported Auto Convert target format '{targetExt}'.");
+        }
+
+        if (string.Equals(sourceExt, "." + targetExt, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, null, null);
+        }
+
+        var ffmpegPath = _ffmpegPathResolver();
+        if (string.IsNullOrWhiteSpace(ffmpegPath))
+        {
+            if (_logger.IsEnabled(LogLevel.Warning))
+            {
+                _logger.LogWarning("Auto Convert skipped for {File}: ffmpeg.exe not installed.", sourcePath);
+            }
+
+            return (false, null, "Auto Convert skipped: FFmpeg is not installed.");
+        }
+
+        var fullSource = Path.GetFullPath(sourcePath);
+        var dir = Path.GetDirectoryName(fullSource) ?? AppContext.BaseDirectory;
+        var baseName = Path.GetFileNameWithoutExtension(fullSource);
+        if (string.IsNullOrWhiteSpace(baseName))
+        {
+            baseName = "converted";
+        }
+
+        var tempOutput = Path.Combine(dir, $"{baseName}.jdi_conv_{Guid.NewGuid():N}.{targetExt}");
+        try
+        {
+            var canTryStreamCopy = isVideo && targetExt is "mp4" or "mkv" or "mov";
+            var exitCode = -1;
+
+            if (canTryStreamCopy)
+            {
+                var copyArgs = BuildFfmpegConvertArguments(fullSource, tempOutput, targetExt, isVideo, tryStreamCopy: true);
+                exitCode = await _processRunner(ffmpegPath, copyArgs, ct).ConfigureAwait(false);
+                if (exitCode != 0 || !File.Exists(tempOutput) || new FileInfo(tempOutput).Length == 0)
+                {
+                    TryDeleteFile(tempOutput);
+                    exitCode = -1;
+                }
+            }
+
+            if (exitCode != 0)
+            {
+                var encodeArgs = BuildFfmpegConvertArguments(fullSource, tempOutput, targetExt, isVideo, tryStreamCopy: false);
+                exitCode = await _processRunner(ffmpegPath, encodeArgs, ct).ConfigureAwait(false);
+            }
+
+            if (exitCode != 0 || !File.Exists(tempOutput) || new FileInfo(tempOutput).Length == 0)
+            {
+                TryDeleteFile(tempOutput);
+                return (false, null, $"FFmpeg auto-convert failed (exit code {exitCode}).");
+            }
+
+            var desiredPath = Path.Combine(dir, $"{baseName}.{targetExt}");
+            string finalOutputPath;
+            if (options.AutoConvertOverwriteOriginal)
+            {
+                finalOutputPath = desiredPath;
+                File.Move(tempOutput, finalOutputPath, overwrite: true);
+                if (!string.Equals(fullSource, finalOutputPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteFile(fullSource);
+                }
+            }
+            else
+            {
+                finalOutputPath = GetUniquePath(desiredPath);
+                File.Move(tempOutput, finalOutputPath, overwrite: false);
+            }
+
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                _logger.LogInformation(
+                    "Auto-converted {Source} -> {Output} (overwrite={Overwrite}).",
+                    fullSource,
+                    finalOutputPath,
+                    options.AutoConvertOverwriteOriginal);
+            }
+
+            return (true, finalOutputPath, $"Converted to .{targetExt}");
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteFile(tempOutput);
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            TryDeleteFile(tempOutput);
+            if (_logger.IsEnabled(LogLevel.Warning))
+            {
+                _logger.LogWarning(ex, "Auto Convert failed for {Source}.", fullSource);
+            }
+
+            return (false, null, $"Auto Convert error: {ex.Message}");
+        }
+    }
+
+    internal static string BuildFfmpegConvertArguments(
+        string inputPath,
+        string outputPath,
+        string targetFormat,
+        bool isVideo,
+        bool tryStreamCopy)
+    {
+        var safeInput = Path.GetFullPath(inputPath).Replace("\"", string.Empty, StringComparison.Ordinal);
+        var safeOutput = Path.GetFullPath(outputPath).Replace("\"", string.Empty, StringComparison.Ordinal);
+        var fmt = targetFormat.Trim().TrimStart('.').ToLowerInvariant();
+
+        string codecArgs;
+        if (isVideo)
+        {
+            codecArgs = fmt switch
+            {
+                "mp4" or "mov" when tryStreamCopy => "-map 0:v:0? -map 0:a? -c:v copy -c:a aac -b:a 192k -movflags +faststart",
+                "mp4" or "mov" => "-map 0:v:0? -map 0:a? -c:v libx264 -preset veryfast -crf 21 -c:a aac -b:a 192k -movflags +faststart",
+                "mkv" when tryStreamCopy => "-map 0 -c copy",
+                "mkv" => "-map 0:v:0? -map 0:a? -c:v libx264 -preset veryfast -crf 21 -c:a aac -b:a 192k",
+                "webm" => "-map 0:v:0? -map 0:a? -c:v libvpx-vp9 -crf 30 -b:v 0 -c:a libopus -b:a 128k",
+                "avi" => "-map 0:v:0? -map 0:a? -c:v mpeg4 -q:v 4 -c:a libmp3lame -q:a 2",
+                _ => "-c copy"
+            };
+        }
+        else
+        {
+            codecArgs = fmt switch
+            {
+                "mp3" => "-vn -c:a libmp3lame -q:a 2",
+                "m4a" => "-vn -c:a aac -b:a 192k",
+                "flac" => "-vn -c:a flac",
+                "wav" => "-vn -c:a pcm_s16le",
+                "opus" => "-vn -c:a libopus -b:a 160k",
+                "ogg" => "-vn -c:a libvorbis -q:a 5",
+                _ => "-vn"
+            };
+        }
+
+        return $"-y -hide_banner -loglevel error -i \"{safeInput}\" {codecArgs} \"{safeOutput}\"";
+    }
+
+    public static string? ResolveFfmpegCliPath()
+    {
+        var defaultPath = AppPaths.GetFfmpegPath();
+        if (File.Exists(defaultPath))
+        {
+            return defaultPath;
+        }
+
+        var installDir = AppPaths.GetInstallDirectory();
+        var installBin = Path.Combine(installDir, "bin", "ffmpeg.exe");
+        if (File.Exists(installBin))
+        {
+            return installBin;
+        }
+
+        var installRoot = Path.Combine(installDir, "ffmpeg.exe");
+        if (File.Exists(installRoot))
+        {
+            return installRoot;
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                try
+                {
+                    var candidate = Path.Combine(dir, "ffmpeg.exe");
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    // Skip malformed PATH entries.
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup.
+        }
     }
 
     private static async Task MoveFileAsync(string sourcePath, string destPath, CancellationToken ct)

@@ -195,6 +195,13 @@ public sealed class PortableSettings
     public bool AutoExtractArchives { get; set; }
     public bool ScanWithWindowsDefender { get; set; }
     public string? AutoMoveCompletedDirectory { get; set; }
+    public bool AutoConvertMedia { get; set; }
+    public string AutoConvertVideoFormat { get; set; } = "mp4";
+    public string AutoConvertAudioFormat { get; set; } = "mp3";
+    public bool AutoConvertOverwriteOriginal { get; set; }
+
+    // Diagnostics & detailed activity logging
+    public bool EnableDetailedActivityLog { get; set; }
 
     // Optional LAN Remote Web UI (disabled by default)
     public bool RemoteWebApiEnabled { get; set; }

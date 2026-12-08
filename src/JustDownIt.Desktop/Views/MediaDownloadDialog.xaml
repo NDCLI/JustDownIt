@@ -6,8 +6,10 @@
                           xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
                           Title="{loc:Loc Media_Title}"
                           Icon="pack://application:,,,/Resources/AppIcon.ico"
-                          Width="660"
-                          Height="580"
+                          Width="720"
+                          Height="615"
+                          MinWidth="640"
+                          MinHeight="540"
                           WindowStartupLocation="CenterOwner"
                           ExtendsContentIntoTitleBar="True"
                           Background="{DynamicResource App.WindowBg}">
@@ -64,7 +66,31 @@
                                IsEnabled="{Binding CanDownload}" />
                 </Grid>
 
-                <TextBlock Text="{Binding MediaTitle}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+                <!-- Media title & video thumbnail preview -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="68"
+                            Height="38"
+                            CornerRadius="6"
+                            Margin="0,0,10,0"
+                            ClipToBounds="True"
+                            Background="{DynamicResource App.CardInnerBg}"
+                            BorderBrush="{DynamicResource App.CardBorder}"
+                            BorderThickness="1"
+                            Visibility="{Binding HasMediaThumbnail, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Image Source="{Binding MediaThumbnailUrl}" Stretch="UniformToFill" />
+                    </Border>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding MediaTitle}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource App.TextPrimary}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </Grid>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*" />
@@ -99,19 +125,49 @@
                   IsReadOnly="True"
                   CanUserAddRows="False"
                   SelectionMode="Single"
+                  RowHeight="36"
                   Margin="0,0,0,8">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="75" ElementStyle="{StaticResource DataGridCellTextStyle}" />
-                <DataGridTextColumn Binding="{Binding DisplayLabel}" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
-                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColFormat}" /></DataGridTextColumn.Header>
+                <DataGridTemplateColumn Width="54" CanUserResize="False">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Border Width="40"
+                                    Height="24"
+                                    CornerRadius="5"
+                                    ClipToBounds="True"
+                                    Background="{DynamicResource App.CardInnerBg}"
+                                    BorderBrush="{DynamicResource App.CardBorder}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center">
+                                <Grid>
+                                    <ui:SymbolIcon Symbol="{Binding IconSymbol}"
+                                                   FontSize="14"
+                                                   Foreground="{Binding IconColorHex}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    <Image Source="{Binding ThumbnailUrl}"
+                                           Stretch="UniformToFill"
+                                           Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="74" ElementStyle="{StaticResource DataGridCellTextStyle}" />
+                <DataGridTextColumn Binding="{Binding QualityDisplay}" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColQuality}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
-                <DataGridTextColumn Binding="{Binding Extension}" Width="70" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                <DataGridTextColumn Binding="{Binding SizeDisplay}" Width="96" ElementStyle="{StaticResource DataGridCellTextStyle}">
+                    <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColSize}" /></DataGridTextColumn.Header>
+                </DataGridTextColumn>
+                <DataGridTextColumn Binding="{Binding ExtensionUpper}" Width="66" ElementStyle="{StaticResource DataGridCellTextStyle}">
                     <DataGridTextColumn.Header><TextBlock Text="{loc:Loc Media_ColExt}" /></DataGridTextColumn.Header>
                 </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 
-        <!-- Error banner & Live progress bar -->
+        <!-- Error banner (selectable + 1-click Copy Error) & Live progress bar -->
         <StackPanel Grid.Row="4" Margin="0,0,0,8">
             <Border Padding="10,7"
                     Margin="0,0,0,6"
@@ -120,10 +176,32 @@
                     BorderBrush="#88EF4444"
                     BorderThickness="1"
                     Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}">
-                <TextBlock Text="{Binding ErrorMessage}"
-                           Foreground="#FCA5A5"
-                           FontSize="{DynamicResource App.FontSize.Xs}"
-                           TextWrapping="Wrap" />
+                <DockPanel>
+                    <ui:Button DockPanel.Dock="Right"
+                               Command="{Binding CopyErrorCommand}"
+                               Appearance="Secondary"
+                               Padding="10,5"
+                               Margin="10,0,0,0"
+                               VerticalAlignment="Center"
+                               ToolTip="{loc:Loc Media_CopyErrorTooltip}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Copy24" FontSize="13" Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding CopyErrorButtonText}" FontSize="{DynamicResource App.FontSize.Xs}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:Button>
+                    <TextBox Text="{Binding ErrorMessage, Mode=OneWay}"
+                             IsReadOnly="True"
+                             TextWrapping="Wrap"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="0"
+                             Foreground="#FCA5A5"
+                             SelectionBrush="#66EF4444"
+                             FontSize="{DynamicResource App.FontSize.Xs}"
+                             MaxHeight="74"
+                             VerticalScrollBarVisibility="Auto"
+                             VerticalAlignment="Center" />
+                </DockPanel>
             </Border>
 
             <ProgressBar Height="6"
@@ -136,13 +214,32 @@
         </StackPanel>
 
         <DockPanel Grid.Row="5">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <CheckBox Content="{loc:Loc Media_EmbedSubtitles}" IsChecked="{Binding EmbedSubtitles}" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="{Binding DownloadButtonText}"
-                           Appearance="Primary"
-                           Command="{Binding DownloadCommand}"
-                           IsEnabled="{Binding CanDownload}" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox Content="{loc:Loc Media_EmbedSubtitles}" IsChecked="{Binding EmbedSubtitles}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Button Style="{StaticResource ActionRedButtonStyle}"
+                        Command="{Binding CancelCommand}"
+                        MinHeight="38"
+                        MinWidth="104"
+                        Padding="16,8"
+                        FontSize="14.2"
+                        Margin="0,0,10,0">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Dismiss24" FontSize="15" Foreground="White" Margin="0,0,6,0" />
+                        <TextBlock Text="{loc:Loc Common_Cancel}" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ActionGreenButtonStyle}"
+                        Command="{Binding DownloadCommand}"
+                        IsEnabled="{Binding CanDownload}"
+                        MinHeight="38"
+                        MinWidth="132"
+                        Padding="18,8"
+                        FontSize="14.2">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="15" Foreground="White" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding DownloadButtonText}" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
             <TextBlock Text="{Binding StatusMessage}"
                        VerticalAlignment="Center"

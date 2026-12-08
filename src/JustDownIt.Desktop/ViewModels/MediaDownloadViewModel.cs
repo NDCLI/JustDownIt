@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
@@ -9,11 +10,100 @@ using JustDownIt.Desktop.Services;
 
 namespace JustDownIt.Desktop.ViewModels;
 
+public sealed class MediaFormatRowViewModel
+{
+    public MediaFormatRowViewModel(MediaFormatOption option, string? thumbnailUrl)
+    {
+        Option = option ?? throw new ArgumentNullException(nameof(option));
+        ThumbnailUrl = thumbnailUrl;
+        IsAudioOnly = string.IsNullOrWhiteSpace(option.VideoCodec) ||
+                      string.Equals(option.VideoCodec, "none", StringComparison.OrdinalIgnoreCase);
+        QualityDisplay = BuildQualityDisplay(option, IsAudioOnly);
+        SizeDisplay = option.FileSizeBytes is > 0
+            ? DownloadRowViewModel.FormatBytes(option.FileSizeBytes.Value)
+            : "—";
+        ExtensionUpper = string.IsNullOrWhiteSpace(option.Extension)
+            ? "—"
+            : option.Extension.Trim().TrimStart('.').ToUpperInvariant();
+        IconSymbol = IsAudioOnly ? "MusicNote224" : "Video24";
+        IconColorHex = IsAudioOnly ? "#C084FC" : "#38BDF8";
+        HasThumbnail = !IsAudioOnly && !string.IsNullOrWhiteSpace(thumbnailUrl);
+    }
+
+    public MediaFormatOption Option { get; }
+    public string FormatId => Option.FormatId;
+    public string Extension => Option.Extension;
+    public string ExtensionUpper { get; }
+    public string QualityDisplay { get; }
+    public string SizeDisplay { get; }
+    public bool IsAudioOnly { get; }
+    public string IconSymbol { get; }
+    public string IconColorHex { get; }
+    public string? ThumbnailUrl { get; }
+    public bool HasThumbnail { get; }
+
+    internal static string BuildQualityDisplay(MediaFormatOption opt, bool isAudioOnly)
+    {
+        var parts = new List<string>();
+        if (isAudioOnly)
+        {
+            parts.Add("Audio");
+        }
+        else if (opt.Height is > 0)
+        {
+            var res = opt.Fps is >= 48
+                ? $"{opt.Height}p{(int)Math.Round(opt.Fps.Value)}"
+                : $"{opt.Height}p";
+            parts.Add(res);
+        }
+        else
+        {
+            parts.Add("Video");
+        }
+
+        if (!string.IsNullOrWhiteSpace(opt.DynamicRange) &&
+            !string.Equals(opt.DynamicRange, "SDR", StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(opt.DynamicRange.Trim());
+        }
+
+        var codecs = new List<string>();
+        if (!isAudioOnly && !string.IsNullOrWhiteSpace(opt.VideoCodec))
+        {
+            codecs.Add(ShortCodec(opt.VideoCodec));
+        }
+
+        if (!string.IsNullOrWhiteSpace(opt.AudioCodec) &&
+            !string.Equals(opt.AudioCodec, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            codecs.Add(ShortCodec(opt.AudioCodec));
+        }
+        else if (!isAudioOnly)
+        {
+            codecs.Add("video-only");
+        }
+
+        if (codecs.Count > 0)
+        {
+            parts.Add(string.Join(" / ", codecs));
+        }
+
+        return parts.Count > 0 ? string.Join(" · ", parts) : opt.DisplayLabel;
+    }
+
+    private static string ShortCodec(string codec)
+    {
+        var dot = codec.IndexOf('.', StringComparison.Ordinal);
+        return dot > 0 ? codec[..dot] : codec;
+    }
+}
+
 public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposable
 {
     private readonly IMediaEngine _mediaEngine;
     private readonly PortableSettings _settings;
     private readonly IMediaToolUpdater? _mediaToolUpdater;
+    private readonly Action<string> _clipboardSetter;
     private string? _browserCookies;
     private string? _browserReferer;
     private string? _browserUserAgent;
@@ -28,10 +118,14 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
     private string _mediaTitle = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMediaThumbnail))]
+    private string? _mediaThumbnailUrl;
+
+    [ObservableProperty]
     private string _saveDirectory = string.Empty;
 
     [ObservableProperty]
-    private MediaFormatOption? _selectedFormat;
+    private MediaFormatRowViewModel? _selectedFormat;
 
     [ObservableProperty]
     private string _selectedAudioExtract = "None";
@@ -78,26 +172,66 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
     [ObservableProperty]
     private string? _errorMessage;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopyErrorButtonText))]
+    private bool _errorCopied;
+
     public MediaDownloadViewModel(
         IMediaEngine mediaEngine,
         PortableSettings settings,
-        IMediaToolUpdater? mediaToolUpdater = null)
+        IMediaToolUpdater? mediaToolUpdater = null,
+        Action<string>? clipboardSetter = null)
     {
         _mediaEngine = mediaEngine ?? throw new ArgumentNullException(nameof(mediaEngine));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _mediaToolUpdater = mediaToolUpdater;
+        _clipboardSetter = clipboardSetter ?? Clipboard.SetText;
         _saveDirectory = _settings.DefaultDownloadDirectory;
         RefreshToolAvailability();
     }
 
-    public ObservableCollection<MediaFormatOption> Formats { get; } = [];
+    public ObservableCollection<MediaFormatRowViewModel> Formats { get; } = [];
     public IReadOnlyList<string> AudioExtractOptions { get; } = ["None", "mp3", "flac", "m4a"];
 
+    public bool HasMediaThumbnail => !string.IsNullOrWhiteSpace(MediaThumbnailUrl);
     public bool ShowProgressBar => IsBusy || IsDownloading || IsInstallingTools;
     public bool CanDownload => !IsDownloading && !IsInstallingTools;
+    public string CopyErrorButtonText => ErrorCopied ? "Đã chép ✓" : "Sao chép lỗi";
     public string DownloadButtonText => IsInstallingTools
         ? "Đang cài công cụ..."
         : (IsDownloading ? "Đang tải..." : "Tải xuống");
+
+    partial void OnErrorMessageChanged(string? value)
+    {
+        ErrorCopied = false;
+    }
+
+    partial void OnUrlChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(MediaThumbnailUrl))
+        {
+            MediaThumbnailUrl = DownloadRowViewModel.TryExtractYouTubeThumbnailUrl(value);
+        }
+    }
+
+    [RelayCommand]
+    private void CopyError()
+    {
+        if (string.IsNullOrWhiteSpace(ErrorMessage))
+        {
+            return;
+        }
+
+        try
+        {
+            _clipboardSetter(ErrorMessage);
+            ErrorCopied = true;
+        }
+        catch
+        {
+            // Clipboard temporarily locked by another Windows process.
+        }
+    }
 
     public event EventHandler<bool>? CloseRequested;
     public event EventHandler? DownloadsListChanged;
@@ -279,13 +413,18 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
                 ct);
 
             MediaTitle = info.Title;
+            var resolvedThumb = !string.IsNullOrWhiteSpace(info.ThumbnailUrl)
+                ? info.ThumbnailUrl
+                : DownloadRowViewModel.TryExtractYouTubeThumbnailUrl(Url);
+            MediaThumbnailUrl = resolvedThumb;
+
             Formats.Clear();
             foreach (var f in info.Formats)
             {
-                Formats.Add(f);
+                Formats.Add(new MediaFormatRowViewModel(f, resolvedThumb));
             }
 
-            SelectedFormat = PickInitialFormat(info.Formats, _preferredPreset);
+            SelectedFormat = PickInitialFormat(Formats, _preferredPreset);
             StatusMessage = Formats.Count > 0
                 ? $"Đã tìm thấy {Formats.Count} định dạng."
                 : "Sẵn sàng tải (chế độ tự động chọn chất lượng tốt nhất).";
@@ -306,7 +445,7 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
         }
     }
 
-    private static MediaFormatOption? PickInitialFormat(IReadOnlyList<MediaFormatOption> formats, string? preset)
+    private static MediaFormatRowViewModel? PickInitialFormat(ObservableCollection<MediaFormatRowViewModel> formats, string? preset)
     {
         if (formats.Count == 0)
         {
@@ -315,12 +454,12 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
 
         if (preset == "1080p")
         {
-            return formats.FirstOrDefault(static f => f.Height is > 0 and <= 1080) ?? formats[0];
+            return formats.FirstOrDefault(static f => f.Option.Height is > 0 and <= 1080) ?? formats[0];
         }
 
         if (preset == "720p")
         {
-            return formats.FirstOrDefault(static f => f.Height is > 0 and <= 720) ?? formats[0];
+            return formats.FirstOrDefault(static f => f.Option.Height is > 0 and <= 720) ?? formats[0];
         }
 
         return formats[0];
