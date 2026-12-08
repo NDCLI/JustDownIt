@@ -73,14 +73,14 @@ public sealed class UiAppearanceAndLocalizationTests : IDisposable
         {
             mgr.SetLanguage("en");
             Assert.Equal("Add URL", mgr["Nav_AddUrl"]);
-            Assert.Equal("Appearance & Language", mgr["Settings_Tab_Appearance"]);
+            Assert.Equal("Appearance & Theme", mgr["Settings_Tab_Appearance"]);
 
             indexerChanged = false;
             mgr.SetLanguage("vi");
             Assert.True(indexerChanged);
             Assert.Equal("vi", mgr.EffectiveLanguage);
             Assert.Equal("Thêm URL", mgr["Nav_AddUrl"]);
-            Assert.Equal("Giao diện & Ngôn ngữ", mgr["Settings_Tab_Appearance"]);
+            Assert.Equal("Giao diện & Theme", mgr["Settings_Tab_Appearance"]);
         }
         finally
         {

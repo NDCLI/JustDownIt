@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using JustDownIt.Core.Models;
+using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.ViewModels;
 
@@ -83,6 +85,132 @@ public sealed partial class DownloadRowViewModel : ObservableObject
     public string StatusDisplay => Status.ToString();
 
     public string ProgressDisplay => $"{ProgressPercent.ToString("0.0", CultureInfo.InvariantCulture)}%";
+
+    public string? ThumbnailUrl => TryExtractYouTubeThumbnailUrl(Url);
+
+    public bool HasThumbnail => !string.IsNullOrWhiteSpace(ThumbnailUrl);
+
+    public SymbolRegular FileTypeSymbol
+    {
+        get
+        {
+            if (Protocol == DownloadProtocol.Torrent) return SymbolRegular.Globe24;
+            if (Protocol == DownloadProtocol.Media) return SymbolRegular.Video24;
+
+            return Category?.ToLowerInvariant() switch
+            {
+                "video" => SymbolRegular.Video24,
+                "audio" => SymbolRegular.MusicNote224,
+                "archives" => SymbolRegular.FolderZip24,
+                "documents" => SymbolRegular.Document24,
+                "programs" => SymbolRegular.Apps24,
+                _ => GuessSymbolFromExtension(Filename)
+            };
+        }
+    }
+
+    public string FileTypeBadgeText
+    {
+        get
+        {
+            if (Protocol == DownloadProtocol.Torrent) return "TOR";
+            if (!string.IsNullOrWhiteSpace(ThumbnailUrl)) return "YT";
+
+            var ext = System.IO.Path.GetExtension(Filename)?.TrimStart('.').ToUpperInvariant();
+            if (!string.IsNullOrWhiteSpace(ext) && ext.Length <= 4)
+            {
+                return ext;
+            }
+
+            if (Protocol == DownloadProtocol.Media) return "VID";
+            return Category?.ToLowerInvariant() switch
+            {
+                "video" => "VID",
+                "audio" => "AUD",
+                "archives" => "ZIP",
+                "documents" => "DOC",
+                "programs" => "APP",
+                _ => "FILE"
+            };
+        }
+    }
+
+    public string FileTypeBadgeColorHex
+    {
+        get
+        {
+            if (Protocol == DownloadProtocol.Torrent) return "#14B8A6";
+            if (Protocol == DownloadProtocol.Media || string.Equals(Category, "Video", StringComparison.OrdinalIgnoreCase)) return "#EF4444";
+            if (string.Equals(Category, "Audio", StringComparison.OrdinalIgnoreCase)) return "#A855F7";
+            if (string.Equals(Category, "Archives", StringComparison.OrdinalIgnoreCase)) return "#F59E0B";
+            if (string.Equals(Category, "Documents", StringComparison.OrdinalIgnoreCase)) return "#3B82F6";
+            if (string.Equals(Category, "Programs", StringComparison.OrdinalIgnoreCase)) return "#10B981";
+            return "#64748B";
+        }
+    }
+
+    private static SymbolRegular GuessSymbolFromExtension(string filename)
+    {
+        var ext = System.IO.Path.GetExtension(filename)?.ToLowerInvariant();
+        return ext switch
+        {
+            ".mp4" or ".mkv" or ".webm" or ".avi" or ".mov" => SymbolRegular.Video24,
+            ".mp3" or ".flac" or ".wav" or ".m4a" or ".ogg" => SymbolRegular.MusicNote224,
+            ".zip" or ".rar" or ".7z" or ".tar" or ".gz" or ".iso" => SymbolRegular.FolderZip24,
+            ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".txt" or ".md" => SymbolRegular.Document24,
+            ".exe" or ".msi" or ".msix" => SymbolRegular.Apps24,
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => SymbolRegular.Image24,
+            _ => SymbolRegular.ArrowDownload24
+        };
+    }
+
+    private static readonly Regex YouTubeShortOrEmbedRegex = new(
+        @"/(?:shorts|embed|live)/([A-Za-z0-9_-]{6,})",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static string? TryExtractYouTubeThumbnailUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        string? videoId = null;
+        if (host.Contains("youtube.com", StringComparison.Ordinal))
+        {
+            var query = uri.Query.TrimStart('?');
+            foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (pair.StartsWith("v=", StringComparison.OrdinalIgnoreCase))
+                {
+                    videoId = Uri.UnescapeDataString(pair[2..]).Trim();
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(videoId))
+            {
+                var match = YouTubeShortOrEmbedRegex.Match(uri.AbsolutePath);
+                if (match.Success)
+                {
+                    videoId = match.Groups[1].Value;
+                }
+            }
+        }
+        else if (host == "youtu.be")
+        {
+            var seg = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(seg))
+            {
+                videoId = seg;
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(videoId) && videoId.Length >= 6
+            ? $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg"
+            : null;
+    }
 
     public string SourceDisplay
     {
@@ -262,6 +390,11 @@ public sealed partial class DownloadRowViewModel : ObservableObject
         OnPropertyChanged(nameof(SaveDirectory));
         OnPropertyChanged(nameof(HasChunks));
         OnPropertyChanged(nameof(ChunksSummary));
+        OnPropertyChanged(nameof(ThumbnailUrl));
+        OnPropertyChanged(nameof(HasThumbnail));
+        OnPropertyChanged(nameof(FileTypeSymbol));
+        OnPropertyChanged(nameof(FileTypeBadgeText));
+        OnPropertyChanged(nameof(FileTypeBadgeColorHex));
     }
 
     public static string FormatBytes(long bytes)

@@ -210,8 +210,15 @@ public sealed partial class AddDownloadViewModel : ObservableObject
             AutoStart = AutoStart
         };
 
-        await _engine.EnqueueAsync(request).ConfigureAwait(false);
-        CloseRequested?.Invoke(this, true);
+        try
+        {
+            await _engine.EnqueueAsync(request);
+            CloseRequested?.Invoke(this, true);
+        }
+        catch (Exception ex)
+        {
+            ValidationError = ex.Message;
+        }
     }
 
     internal IReadOnlyDictionary<string, string>? GetParsedHeaders() => ParseHeaders(CustomHeadersRaw);

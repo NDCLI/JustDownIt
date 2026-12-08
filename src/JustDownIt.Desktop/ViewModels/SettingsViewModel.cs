@@ -46,6 +46,27 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _defaultDownloadDirectory = string.Empty;
 
     [ObservableProperty]
+    private bool _enablePerTypeDefaultFolders;
+
+    [ObservableProperty]
+    private string _defaultVideoFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _defaultAudioFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _defaultDocumentsFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _defaultArchivesFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _defaultProgramsFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _defaultOtherFolder = string.Empty;
+
+    [ObservableProperty]
     private int _defaultMaxConnections = 16;
 
     [ObservableProperty]
@@ -282,10 +303,32 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _ffmpegStatusText = "-";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(YtDlpButtonLabel))]
+    private bool _isYtDlpInstalled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FfmpegButtonLabel))]
+    private bool _isFfmpegInstalled;
+
+    [ObservableProperty]
+    private double _mediaToolDownloadProgress;
+
+    [ObservableProperty]
+    private bool _isMediaToolProgressIndeterminate;
+
+    [ObservableProperty]
     private string? _mediaToolsFeedback;
 
     [ObservableProperty]
     private bool _isUpdatingMediaTools;
+
+    public string YtDlpButtonLabel => IsYtDlpInstalled
+        ? _localization.Get("Settings_MediaToolsUpdateYtDlp")
+        : _localization.Get("Settings_MediaToolsDownloadYtDlp");
+
+    public string FfmpegButtonLabel => IsFfmpegInstalled
+        ? _localization.Get("Settings_MediaToolsUpdateFfmpeg")
+        : _localization.Get("Settings_MediaToolsDownloadFfmpeg");
 
     [ObservableProperty]
     private bool _remoteWebApiEnabled;
@@ -427,7 +470,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         [
             new("system", "Settings_Lang_System", _localization.Get("Settings_Lang_System")),
             new("en", "Settings_Lang_En", _localization.Get("Settings_Lang_En")),
-            new("vi", "Settings_Lang_Vi", _localization.Get("Settings_Lang_Vi"))
+            new("vi", "Settings_Lang_Vi", _localization.Get("Settings_Lang_Vi")),
+            new("ru", "Settings_Lang_Ru", _localization.Get("Settings_Lang_Ru")),
+            new("ja", "Settings_Lang_Ja", _localization.Get("Settings_Lang_Ja")),
+            new("ko", "Settings_Lang_Ko", _localization.Get("Settings_Lang_Ko")),
+            new("th", "Settings_Lang_Th", _localization.Get("Settings_Lang_Th")),
+            new("de", "Settings_Lang_De", _localization.Get("Settings_Lang_De"))
         ];
 
         ThemeOptions =
@@ -490,6 +538,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             var normalized = ThemeManagerService.NormalizeAppearance(_settings);
             DefaultDownloadDirectory = _settings.DefaultDownloadDirectory;
+            EnablePerTypeDefaultFolders = _settings.EnablePerTypeDefaultFolders;
+            DefaultVideoFolder = _settings.DefaultVideoFolder ?? string.Empty;
+            DefaultAudioFolder = _settings.DefaultAudioFolder ?? string.Empty;
+            DefaultDocumentsFolder = _settings.DefaultDocumentsFolder ?? string.Empty;
+            DefaultArchivesFolder = _settings.DefaultArchivesFolder ?? string.Empty;
+            DefaultProgramsFolder = _settings.DefaultProgramsFolder ?? string.Empty;
+            DefaultOtherFolder = _settings.DefaultOtherFolder ?? string.Empty;
             DefaultMaxConnections = _settings.DefaultMaxConnections;
             GlobalSpeedLimitKbps = _settings.GlobalSpeedLimitBps / 1024L;
             ReadTimeoutSeconds = _settings.ReadTimeoutSeconds;
@@ -1117,6 +1172,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.DefaultDownloadDirectory = string.IsNullOrWhiteSpace(DefaultDownloadDirectory)
             ? _settings.DefaultDownloadDirectory
             : DefaultDownloadDirectory.Trim();
+        _settings.EnablePerTypeDefaultFolders = EnablePerTypeDefaultFolders;
+        _settings.DefaultVideoFolder = DefaultVideoFolder?.Trim() ?? string.Empty;
+        _settings.DefaultAudioFolder = DefaultAudioFolder?.Trim() ?? string.Empty;
+        _settings.DefaultDocumentsFolder = DefaultDocumentsFolder?.Trim() ?? string.Empty;
+        _settings.DefaultArchivesFolder = DefaultArchivesFolder?.Trim() ?? string.Empty;
+        _settings.DefaultProgramsFolder = DefaultProgramsFolder?.Trim() ?? string.Empty;
+        _settings.DefaultOtherFolder = DefaultOtherFolder?.Trim() ?? string.Empty;
         _settings.DefaultMaxConnections = Math.Clamp(DefaultMaxConnections, 1, 48);
         _settings.GlobalSpeedLimitBps = Math.Max(0, GlobalSpeedLimitKbps) * 1024L;
         _settings.ReadTimeoutSeconds = Math.Clamp(ReadTimeoutSeconds, 5, 120);
@@ -1478,18 +1540,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
 
         IsUpdatingMediaTools = true;
+        MediaToolDownloadProgress = 0;
+        IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Get("Settings_MediaToolChecking");
         try
         {
             var ytStatus = await _mediaToolUpdater.GetYtDlpStatusAsync();
             var ffStatus = await _mediaToolUpdater.GetFfmpegStatusAsync();
 
+            IsYtDlpInstalled = ytStatus.IsInstalled;
+            IsFfmpegInstalled = ffStatus.IsInstalled;
             YtDlpStatusText = FormatToolStatus(ytStatus);
             FfmpegStatusText = FormatToolStatus(ffStatus);
             MediaToolsFeedback = string.Empty;
         }
         finally
         {
+            IsMediaToolProgressIndeterminate = false;
             IsUpdatingMediaTools = false;
         }
     }
@@ -1503,16 +1570,34 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
 
         IsUpdatingMediaTools = true;
+        MediaToolDownloadProgress = 0;
+        IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "yt-dlp");
+        var progress = new Progress<MediaToolDownloadProgress>(p =>
+        {
+            IsMediaToolProgressIndeterminate = p.IsIndeterminate;
+            MediaToolDownloadProgress = Math.Clamp(p.ProgressPercent, 0, 100);
+            if (!string.IsNullOrWhiteSpace(p.StatusMessage))
+            {
+                MediaToolsFeedback = p.StatusMessage;
+            }
+        });
         try
         {
-            var result = await _mediaToolUpdater.UpdateYtDlpAsync();
+            var result = await _mediaToolUpdater.UpdateYtDlpAsync(progress);
             MediaToolsFeedback = result.Message;
             var status = await _mediaToolUpdater.GetYtDlpStatusAsync();
+            IsYtDlpInstalled = status.IsInstalled;
             YtDlpStatusText = FormatToolStatus(status);
+            if (result.Success)
+            {
+                IsMediaToolProgressIndeterminate = false;
+                MediaToolDownloadProgress = 100;
+            }
         }
         finally
         {
+            IsMediaToolProgressIndeterminate = false;
             IsUpdatingMediaTools = false;
         }
     }
@@ -1526,16 +1611,34 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
 
         IsUpdatingMediaTools = true;
+        MediaToolDownloadProgress = 0;
+        IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "FFmpeg");
+        var progress = new Progress<MediaToolDownloadProgress>(p =>
+        {
+            IsMediaToolProgressIndeterminate = p.IsIndeterminate;
+            MediaToolDownloadProgress = Math.Clamp(p.ProgressPercent, 0, 100);
+            if (!string.IsNullOrWhiteSpace(p.StatusMessage))
+            {
+                MediaToolsFeedback = p.StatusMessage;
+            }
+        });
         try
         {
-            var result = await _mediaToolUpdater.UpdateFfmpegAsync();
+            var result = await _mediaToolUpdater.UpdateFfmpegAsync(progress);
             MediaToolsFeedback = result.Message;
             var status = await _mediaToolUpdater.GetFfmpegStatusAsync();
+            IsFfmpegInstalled = status.IsInstalled;
             FfmpegStatusText = FormatToolStatus(status);
+            if (result.Success)
+            {
+                IsMediaToolProgressIndeterminate = false;
+                MediaToolDownloadProgress = 100;
+            }
         }
         finally
         {
+            IsMediaToolProgressIndeterminate = false;
             IsUpdatingMediaTools = false;
         }
     }
@@ -1692,6 +1795,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         RefreshOptionLabels(BackdropOptions);
         RefreshOptionLabels(DensityOptions);
         RefreshOptionLabels(TextSizeOptions);
+        OnPropertyChanged(nameof(YtDlpButtonLabel));
+        OnPropertyChanged(nameof(FfmpegButtonLabel));
+        OnPropertyChanged(nameof(PerformanceModeDescription));
     }
 
     private void RefreshOptionLabels(ObservableCollection<LocalizedOptionItem> items)

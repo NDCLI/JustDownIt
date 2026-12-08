@@ -572,9 +572,22 @@ function getCombinedMediaForTab(tabId, tabUrlFallback = "") {
   const results = [];
   const seenUrls = new Set();
 
-  // 1. Sniffed network streams enriched with page thumbnail & video title
+  // 1. Sniffed network streams enriched with page thumbnail & video title (playlists first, segments last)
   if (tabStreams.has(tabId)) {
-    for (const s of tabStreams.get(tabId).values()) {
+    const rawSniffed = Array.from(tabStreams.get(tabId).values());
+    const hasPlaylist = rawSniffed.some((s) => s.type === "hls" || s.type === "dash");
+    const rank = (s) => {
+      if (s.type === "hls") return 3;
+      if (s.type === "dash") return 2;
+      if (/\.(ts|m4s)(\?|$)/i.test(s.url || "")) return 0;
+      return 1;
+    };
+    rawSniffed.sort((a, b) => rank(b) - rank(a));
+
+    for (const s of rawSniffed) {
+      if (hasPlaylist && /\.(ts|m4s)(\?|$)/i.test(s.url || "")) {
+        continue;
+      }
       seenUrls.add(s.url);
       results.push({
         ...s,
@@ -935,11 +948,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  async function getMergedCookies(primaryUrl, refererUrl) {
+    const c1 = await getCookieHeaderForUrl(primaryUrl);
+    if (!refererUrl || refererUrl === primaryUrl) {
+      return c1;
+    }
+    const c2 = await getCookieHeaderForUrl(refererUrl);
+    if (!c2) return c1;
+    if (!c1) return c2;
+    const map = new Map();
+    for (const part of `${c2}; ${c1}`.split(";")) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf("=");
+      if (eq > 0) {
+        map.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1).trim());
+      }
+    }
+    return Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
   if (msg.action === "DOWNLOAD_VIDEO_OVERLAY") {
     (async () => {
       try {
         const cached = getCachedHeaderMetadata(msg.url);
-        const cookies = await getCookieHeaderForUrl(msg.url);
+        const cookies = await getMergedCookies(msg.url, msg.referer);
         const isDirect = msg.formatPreset === "direct";
         const ack = await sendToDesktop({
           type: isDirect ? "add_download" : "download_media",
@@ -966,7 +998,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const cached = getCachedHeaderMetadata(msg.url);
-        const cookies = await getCookieHeaderForUrl(msg.url);
+        const cookies = await getMergedCookies(msg.url, msg.referer);
         const ack = await sendToDesktop({
           type: "add_download",
           requestId: crypto.randomUUID(),

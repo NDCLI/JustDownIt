@@ -15,6 +15,11 @@ public partial class BrowserDownloadPopupWindow : AppFluentWindow
         DataContext = viewModel;
         themeManager.ApplyToWindow(this);
         viewModel.CloseRequested += OnCloseRequested;
+        Closed += (_, _) =>
+        {
+            viewModel.CloseRequested -= OnCloseRequested;
+            viewModel.Dispose();
+        };
     }
 
     private void OnCloseRequested(object? sender, bool confirmed)

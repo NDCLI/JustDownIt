@@ -10,7 +10,7 @@ using JustDownIt.Desktop.Services;
 
 namespace JustDownIt.Desktop.ViewModels;
 
-public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
+public sealed partial class BrowserDownloadPopupViewModel : ObservableObject, IDisposable
 {
     public const double DefaultBaselineBytesPerSecond = 10.0 * 1024.0 * 1024.0; // 10 MB/s baseline estimate
 
@@ -24,6 +24,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
     private string? _cookies;
     private bool _userEditedSaveDir;
     private bool _userEditedFilename;
+    private CancellationTokenSource? _probeCts;
 
     [ObservableProperty]
     private string _url = string.Empty;
@@ -48,6 +49,9 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isProbing;
+
+    [ObservableProperty]
+    private bool _isSubmitting;
 
     [ObservableProperty]
     private string? _errorMessage;
@@ -124,11 +128,13 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
         }
 
         IsProbing = true;
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _probeCts.CancelAfter(TimeSpan.FromSeconds(6));
+        var probeToken = _probeCts.Token;
         try
         {
-            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            probeCts.CancelAfter(TimeSpan.FromSeconds(6));
-
             var probe = await handler.ProbeAsync(
                 new DownloadRequest
                 {
@@ -140,7 +146,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
                     Headers = _headers,
                     Cookies = _cookies
                 },
-                probeCts.Token);
+                probeToken);
 
             if (!_userEditedFilename && !string.IsNullOrWhiteSpace(probe.SuggestedFilename))
             {
@@ -155,7 +161,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
                 }
 
                 var resolvedCat = await _categorizer
-                    .ResolveAsync(Filename, uri, _settings.DefaultDownloadDirectory, probeCts.Token);
+                    .ResolveAsync(Filename, uri, _settings.DefaultDownloadDirectory, probeToken);
                 Category = resolvedCat.CategoryName;
                 if (!_userEditedSaveDir)
                 {
@@ -171,7 +177,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
         }
         catch (Exception)
         {
-            // Keep prefilled browser metadata gracefully if server blocks HEAD/Range probe.
+            // Keep prefilled browser metadata gracefully if server blocks HEAD/Range probe or user clicked Download.
         }
         finally
         {
@@ -215,8 +221,14 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
     [RelayCommand]
     private async Task DownloadAsync()
     {
+        if (IsSubmitting)
+        {
+            return;
+        }
+
+        _probeCts?.Cancel();
         ErrorMessage = null;
-        if (string.IsNullOrWhiteSpace(Url) || !Uri.TryCreate(Url, UriKind.Absolute, out _))
+        if (string.IsNullOrWhiteSpace(Url) || !Uri.TryCreate(Url.Trim(), UriKind.Absolute, out _))
         {
             ErrorMessage = _localization.Get("BrowserPopup_InvalidUrl");
             return;
@@ -226,6 +238,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
             ? _settings.DefaultDownloadDirectory
             : SaveDirectory.Trim();
 
+        IsSubmitting = true;
         try
         {
             await _engine.EnqueueAsync(new DownloadRequest
@@ -238,7 +251,7 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
                 Headers = _headers,
                 Cookies = _cookies,
                 AutoStart = true
-            }).ConfigureAwait(false);
+            });
 
             CloseRequested?.Invoke(this, true);
         }
@@ -246,11 +259,23 @@ public sealed partial class BrowserDownloadPopupViewModel : ObservableObject
         {
             ErrorMessage = ex.Message;
         }
+        finally
+        {
+            IsSubmitting = false;
+        }
     }
 
     [RelayCommand]
     private void Cancel()
     {
+        _probeCts?.Cancel();
         CloseRequested?.Invoke(this, false);
+    }
+
+    public void Dispose()
+    {
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = null;
     }
 }

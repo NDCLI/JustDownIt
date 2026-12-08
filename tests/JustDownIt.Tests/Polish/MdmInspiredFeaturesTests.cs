@@ -54,14 +54,25 @@ public sealed class MdmInspiredFeaturesTests : IDisposable
             cs.TryGetProperty("all_frames", out var af) && af.GetBoolean());
 
         var mediaEngine = new YtDlpMediaEngine(new StubDownloadRepo());
-        var args1080 = mediaEngine.BuildDownloadArguments(new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "1080p"));
-        var args720 = mediaEngine.BuildDownloadArguments(new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "720p"));
-        var argsBest = mediaEngine.BuildDownloadArguments(new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "best"));
+        var args1080 = mediaEngine.BuildDownloadArguments(
+            new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "1080p"),
+            ffmpegDirectory: _tempDir);
+        var args720 = mediaEngine.BuildDownloadArguments(
+            new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "720p"),
+            ffmpegDirectory: _tempDir);
+        var argsBestMuxed = mediaEngine.BuildDownloadArguments(
+            new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "best"),
+            ffmpegDirectory: _tempDir);
+        var argsBestProgressive = mediaEngine.BuildDownloadArguments(
+            new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, FormatId: "best"),
+            ffmpegDirectory: null);
         var argsMp3 = mediaEngine.BuildDownloadArguments(new MediaDownloadRequest("https://youtu.be/dQw4w9WgXcQ", _tempDir, AudioExtractFormat: "mp3"));
 
         Assert.Contains("height<=1080", args1080, StringComparison.Ordinal);
         Assert.Contains("height<=720", args720, StringComparison.Ordinal);
-        Assert.Contains("bestvideo+bestaudio/best", argsBest, StringComparison.Ordinal);
+        Assert.Contains("bestvideo+bestaudio/best", argsBestMuxed, StringComparison.Ordinal);
+        Assert.Contains("best[ext=mp4]/best", argsBestProgressive, StringComparison.Ordinal);
+        Assert.DoesNotContain("--merge-output-format", argsBestProgressive, StringComparison.Ordinal);
         Assert.Contains("--audio-format mp3", argsMp3, StringComparison.Ordinal);
     }
 

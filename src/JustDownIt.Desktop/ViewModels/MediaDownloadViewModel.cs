@@ -1,19 +1,25 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JustDownIt.Core.Abstractions;
+using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
 using JustDownIt.Desktop.Services;
 
 namespace JustDownIt.Desktop.ViewModels;
 
-public sealed partial class MediaDownloadViewModel : ObservableObject
+public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposable
 {
     private readonly IMediaEngine _mediaEngine;
     private readonly PortableSettings _settings;
+    private readonly IMediaToolUpdater? _mediaToolUpdater;
     private string? _browserCookies;
     private string? _browserReferer;
     private string? _browserUserAgent;
+    private string? _preferredPreset;
+    private CancellationTokenSource? _probeCts;
+    private CancellationTokenSource? _downloadCts;
 
     [ObservableProperty]
     private string _url = string.Empty;
@@ -37,22 +43,70 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
     private string _subtitleLanguages = "en,vi";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProgressBar))]
+    [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
     private bool _isBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProgressBar))]
+    [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    private bool _isDownloading;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProgressBar))]
+    [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    private bool _isInstallingTools;
+
+    [ObservableProperty]
+    private bool _isYtDlpMissing;
+
+    [ObservableProperty]
+    private bool _isFfmpegMissing;
+
+    [ObservableProperty]
+    private double _downloadProgressPercent;
+
+    [ObservableProperty]
+    private bool _isProgressIndeterminate;
 
     [ObservableProperty]
     private string? _statusMessage;
 
-    public MediaDownloadViewModel(IMediaEngine mediaEngine, PortableSettings settings)
+    [ObservableProperty]
+    private string? _errorMessage;
+
+    public MediaDownloadViewModel(
+        IMediaEngine mediaEngine,
+        PortableSettings settings,
+        IMediaToolUpdater? mediaToolUpdater = null)
     {
         _mediaEngine = mediaEngine ?? throw new ArgumentNullException(nameof(mediaEngine));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _mediaToolUpdater = mediaToolUpdater;
         _saveDirectory = _settings.DefaultDownloadDirectory;
+        RefreshToolAvailability();
     }
 
     public ObservableCollection<MediaFormatOption> Formats { get; } = [];
     public IReadOnlyList<string> AudioExtractOptions { get; } = ["None", "mp3", "flac", "m4a"];
 
+    public bool ShowProgressBar => IsBusy || IsDownloading || IsInstallingTools;
+    public bool CanDownload => !IsDownloading && !IsInstallingTools;
+    public string DownloadButtonText => IsInstallingTools
+        ? "Đang cài công cụ..."
+        : (IsDownloading ? "Đang tải..." : "Tải xuống");
+
     public event EventHandler<bool>? CloseRequested;
+    public event EventHandler? DownloadsListChanged;
+
+    public void RefreshToolAvailability()
+    {
+        IsYtDlpMissing = !_mediaEngine.IsYtDlpAvailable;
+        IsFfmpegMissing = !_mediaEngine.IsFfmpegAvailable;
+    }
 
     public void InitializeFromBrowser(BrowserMediaDownloadRequestedEventArgs args)
     {
@@ -66,6 +120,129 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
         _browserCookies = args.Cookies;
         _browserReferer = args.Referer;
         _browserUserAgent = args.UserAgent;
+        _preferredPreset = args.FormatPreset?.Trim().ToLowerInvariant();
+
+        if (_preferredPreset is "mp3" or "m4a" or "flac")
+        {
+            SelectedAudioExtract = _preferredPreset;
+        }
+
+        RefreshToolAvailability();
+    }
+
+    private async Task<bool> EnsureYtDlpReadyAsync(CancellationToken ct)
+    {
+        RefreshToolAvailability();
+        if (!IsYtDlpMissing)
+        {
+            return true;
+        }
+
+        if (_mediaToolUpdater is null)
+        {
+            ErrorMessage = "Chưa có yt-dlp.exe. Vui lòng vào Cài đặt > Công cụ Media để cài đặt yt-dlp.";
+            StatusMessage = "Thiếu yt-dlp.exe.";
+            return false;
+        }
+
+        IsInstallingTools = true;
+        IsProgressIndeterminate = true;
+        ErrorMessage = null;
+        StatusMessage = "Chưa có yt-dlp.exe — đang tự động tải xuống lần đầu (~15 MB)...";
+        try
+        {
+            var result = await _mediaToolUpdater.UpdateYtDlpAsync(ct);
+            RefreshToolAvailability();
+            if (!result.Success || IsYtDlpMissing)
+            {
+                ErrorMessage = $"Không thể tự động tải yt-dlp.exe: {result.Message}";
+                StatusMessage = "Cài đặt yt-dlp thất bại.";
+                return false;
+            }
+
+            StatusMessage = result.Message;
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Đã hủy cài đặt yt-dlp.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Lỗi khi tải yt-dlp.exe: {ex.Message}";
+            StatusMessage = "Cài đặt yt-dlp thất bại.";
+            return false;
+        }
+        finally
+        {
+            IsInstallingTools = false;
+            IsProgressIndeterminate = false;
+        }
+    }
+
+    private async Task<bool> EnsureFfmpegReadyForAudioAsync(string audioFmt, CancellationToken ct)
+    {
+        RefreshToolAvailability();
+        if (!IsFfmpegMissing)
+        {
+            return true;
+        }
+
+        if (_mediaToolUpdater is null)
+        {
+            ErrorMessage = $"Tách âm thanh ({audioFmt}) yêu cầu FFmpeg. Vui lòng cài FFmpeg trong Cài đặt > Công cụ Media.";
+            return false;
+        }
+
+        IsInstallingTools = true;
+        IsProgressIndeterminate = true;
+        ErrorMessage = null;
+        StatusMessage = $"Tách âm thanh ({audioFmt}) cần FFmpeg — đang tự động tải FFmpeg...";
+        try
+        {
+            var result = await _mediaToolUpdater.UpdateFfmpegAsync(ct);
+            RefreshToolAvailability();
+            if (!result.Success || IsFfmpegMissing)
+            {
+                ErrorMessage = $"Không thể tự động tải FFmpeg: {result.Message}";
+                return false;
+            }
+
+            StatusMessage = result.Message;
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Đã hủy cài đặt FFmpeg.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Lỗi khi tải FFmpeg: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            IsInstallingTools = false;
+            IsProgressIndeterminate = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallYtDlpAsync()
+    {
+        if (IsInstallingTools || IsDownloading)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        var ok = await EnsureYtDlpReadyAsync(cts.Token);
+        if (ok && !string.IsNullOrWhiteSpace(Url))
+        {
+            await ProbeAsync();
+        }
     }
 
     [RelayCommand]
@@ -73,15 +250,34 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(Url))
         {
-            StatusMessage = "Enter a video/audio page URL.";
+            ErrorMessage = "Vui lòng nhập đường dẫn video/audio hợp lệ.";
+            StatusMessage = "Chưa có URL.";
+            return;
+        }
+
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = new CancellationTokenSource();
+        var ct = _probeCts.Token;
+
+        ErrorMessage = null;
+        if (!await EnsureYtDlpReadyAsync(ct))
+        {
             return;
         }
 
         IsBusy = true;
-        StatusMessage = "Probing formats via yt-dlp...";
+        IsProgressIndeterminate = true;
+        StatusMessage = "Đang quét danh sách chất lượng bằng yt-dlp...";
         try
         {
-            var info = await _mediaEngine.ProbeFormatsAsync(Url.Trim());
+            var info = await _mediaEngine.ProbeFormatsAsync(
+                Url.Trim(),
+                _browserCookies,
+                _browserReferer,
+                _browserUserAgent,
+                ct);
+
             MediaTitle = info.Title;
             Formats.Clear();
             foreach (var f in info.Formats)
@@ -89,59 +285,184 @@ public sealed partial class MediaDownloadViewModel : ObservableObject
                 Formats.Add(f);
             }
 
-            SelectedFormat = Formats.FirstOrDefault();
-            StatusMessage = $"Found {Formats.Count} formats.";
+            SelectedFormat = PickInitialFormat(info.Formats, _preferredPreset);
+            StatusMessage = Formats.Count > 0
+                ? $"Đã tìm thấy {Formats.Count} định dạng."
+                : "Sẵn sàng tải (chế độ tự động chọn chất lượng tốt nhất).";
+        }
+        catch (OperationCanceledException)
+        {
+            // Replaced by a new probe or immediate download click.
         }
         catch (Exception ex)
         {
-            StatusMessage = ex.Message;
+            ErrorMessage = ex.Message;
+            StatusMessage = "Quét định dạng thất bại — bạn vẫn có thể bấm Tải xuống để thử trực tiếp.";
         }
         finally
         {
             IsBusy = false;
+            IsProgressIndeterminate = false;
         }
+    }
+
+    private static MediaFormatOption? PickInitialFormat(IReadOnlyList<MediaFormatOption> formats, string? preset)
+    {
+        if (formats.Count == 0)
+        {
+            return null;
+        }
+
+        if (preset == "1080p")
+        {
+            return formats.FirstOrDefault(static f => f.Height is > 0 and <= 1080) ?? formats[0];
+        }
+
+        if (preset == "720p")
+        {
+            return formats.FirstOrDefault(static f => f.Height is > 0 and <= 720) ?? formats[0];
+        }
+
+        return formats[0];
     }
 
     [RelayCommand]
     private async Task DownloadAsync()
     {
-        if (string.IsNullOrWhiteSpace(Url))
+        if (IsDownloading || IsInstallingTools)
         {
-            StatusMessage = "Enter a valid URL.";
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(Url))
+        {
+            ErrorMessage = "Vui lòng nhập đường dẫn video/audio hợp lệ.";
+            return;
+        }
+
+        // Cancel any slow background probe immediately so the Download button responds instantly!
+        _probeCts?.Cancel();
+
+        _downloadCts?.Cancel();
+        _downloadCts?.Dispose();
+        _downloadCts = new CancellationTokenSource();
+        var ct = _downloadCts.Token;
+
+        ErrorMessage = null;
+        if (!await EnsureYtDlpReadyAsync(ct))
+        {
+            return;
+        }
+
+        var audioFmt = string.Equals(SelectedAudioExtract, "None", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : SelectedAudioExtract;
+
+        if (!string.IsNullOrWhiteSpace(audioFmt) && !await EnsureFfmpegReadyForAudioAsync(audioFmt, ct))
+        {
+            return;
+        }
+
+        IsDownloading = true;
         IsBusy = true;
-        StatusMessage = "Downloading media...";
+        DownloadProgressPercent = 0;
+        IsProgressIndeterminate = true;
+        StatusMessage = "Đang khởi chạy yt-dlp để tải xuống...";
+
+        var notifiedStarted = false;
+        var progress = new Progress<MediaProgressUpdate>(update =>
+        {
+            IsProgressIndeterminate = false;
+            DownloadProgressPercent = Math.Clamp(update.Percent, 0, 100);
+            var speedText = update.SpeedBytesPerSecond > 0
+                ? DownloadRowViewModel.FormatSpeed(update.SpeedBytesPerSecond)
+                : "...";
+            var etaText = update.Eta.HasValue
+                ? update.Eta.Value.ToString(@"mm\:ss", CultureInfo.InvariantCulture)
+                : "--:--";
+            StatusMessage = $"Đang tải: {update.Percent:0.0}% · {speedText} · ETA {etaText}";
+
+            if (!notifiedStarted)
+            {
+                notifiedStarted = true;
+                DownloadsListChanged?.Invoke(this, EventArgs.Empty);
+            }
+        });
+
         try
         {
-            var audioFmt = string.Equals(SelectedAudioExtract, "None", StringComparison.OrdinalIgnoreCase)
-                ? null
-                : SelectedAudioExtract;
+            var effectiveFormatId = audioFmt is null
+                ? (SelectedFormat?.FormatId ?? (_preferredPreset is "best" or "1080p" or "720p" ? _preferredPreset : null))
+                : null;
 
-            await _mediaEngine.DownloadMediaAsync(new MediaDownloadRequest(
-                Url: Url.Trim(),
-                SaveDirectory: string.IsNullOrWhiteSpace(SaveDirectory) ? _settings.DefaultDownloadDirectory : SaveDirectory.Trim(),
-                FormatId: SelectedFormat?.FormatId,
-                AudioExtractFormat: audioFmt,
-                EmbedSubtitles: EmbedSubtitles,
-                SubtitleLanguages: SubtitleLanguages,
-                Cookies: _browserCookies,
-                Referer: _browserReferer,
-                UserAgent: _browserUserAgent));
+            var result = await _mediaEngine.DownloadMediaAsync(
+                new MediaDownloadRequest(
+                    Url: Url.Trim(),
+                    SaveDirectory: string.IsNullOrWhiteSpace(SaveDirectory) ? _settings.DefaultDownloadDirectory : SaveDirectory.Trim(),
+                    FormatId: effectiveFormatId,
+                    AudioExtractFormat: audioFmt,
+                    EmbedSubtitles: EmbedSubtitles,
+                    SubtitleLanguages: SubtitleLanguages,
+                    Cookies: _browserCookies,
+                    Referer: _browserReferer,
+                    UserAgent: _browserUserAgent),
+                progress,
+                ct);
 
-            CloseRequested?.Invoke(this, true);
+            DownloadsListChanged?.Invoke(this, EventArgs.Empty);
+
+            if (result.Status == DownloadStatus.Completed)
+            {
+                DownloadProgressPercent = 100;
+                StatusMessage = $"Hoàn tất: {result.Filename}";
+                CloseRequested?.Invoke(this, true);
+                return;
+            }
+
+            if (result.Status == DownloadStatus.Canceled)
+            {
+                StatusMessage = "Đã hủy tải xuống.";
+                return;
+            }
+
+            // Never silently close on failure — show the exact error returned by yt-dlp!
+            ErrorMessage = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                ? "Tải media thất bại (yt-dlp trả về mã lỗi)."
+                : result.ErrorMessage;
+            StatusMessage = "Tải thất bại. Kiểm tra thông báo lỗi phía trên.";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Đã hủy tải xuống.";
         }
         catch (Exception ex)
         {
-            StatusMessage = ex.Message;
+            ErrorMessage = ex.Message;
+            StatusMessage = "Tải thất bại.";
         }
         finally
         {
+            IsDownloading = false;
             IsBusy = false;
+            IsProgressIndeterminate = false;
         }
     }
 
     [RelayCommand]
-    private void Cancel() => CloseRequested?.Invoke(this, false);
+    private void Cancel()
+    {
+        _probeCts?.Cancel();
+        _downloadCts?.Cancel();
+        CloseRequested?.Invoke(this, false);
+    }
+
+    public void Dispose()
+    {
+        _probeCts?.Cancel();
+        _probeCts?.Dispose();
+        _probeCts = null;
+        _downloadCts?.Cancel();
+        _downloadCts?.Dispose();
+        _downloadCts = null;
+    }
 }

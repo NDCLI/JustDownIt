@@ -22,6 +22,8 @@ public interface ILocalizationService : INotifyPropertyChanged
 /// </summary>
 public sealed class LocalizationManager : ILocalizationService
 {
+    private static readonly string[] SupportedLanguageCodes = ["vi", "en", "ru", "ja", "ko", "th", "de"];
+
     private CultureInfo _culture;
     private string _currentLanguageCode = "system";
     private string _effectiveLanguage;
@@ -29,7 +31,7 @@ public sealed class LocalizationManager : ILocalizationService
     private LocalizationManager()
     {
         _effectiveLanguage = ResolveEffectiveLanguage("system", SystemCulture);
-        _culture = CultureInfo.GetCultureInfo(_effectiveLanguage == "vi" ? "vi-VN" : "en-US");
+        _culture = GetCultureInfoFor(_effectiveLanguage);
     }
 
     public static CultureInfo SystemCulture { get; } = CultureInfo.CurrentUICulture;
@@ -51,8 +53,14 @@ public sealed class LocalizationManager : ILocalizationService
             return string.Empty;
         }
 
-        var map = _effectiveLanguage == "vi" ? VietnameseStrings : EnglishStrings;
-        if (map.TryGetValue(key, out var localized))
+        IReadOnlyDictionary<string, string>? map = _effectiveLanguage switch
+        {
+            "vi" => VietnameseStrings,
+            "en" => EnglishStrings,
+            _ => LocalizationPacks.GetPack(_effectiveLanguage)
+        };
+
+        if (map is not null && map.TryGetValue(key, out var localized))
         {
             return localized;
         }
@@ -67,7 +75,7 @@ public sealed class LocalizationManager : ILocalizationService
     {
         var normalizedCode = NormalizeCode(languageCode);
         var effective = ResolveEffectiveLanguage(normalizedCode, SystemCulture);
-        var nextCulture = CultureInfo.GetCultureInfo(effective == "vi" ? "vi-VN" : "en-US");
+        var nextCulture = GetCultureInfoFor(effective);
 
         if (string.Equals(_currentLanguageCode, normalizedCode, StringComparison.Ordinal) &&
             string.Equals(_effectiveLanguage, effective, StringComparison.Ordinal))
@@ -88,18 +96,34 @@ public sealed class LocalizationManager : ILocalizationService
         LanguageChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public static CultureInfo GetCultureInfoFor(string effectiveCode) => effectiveCode switch
+    {
+        "vi" => CultureInfo.GetCultureInfo("vi-VN"),
+        "ru" => CultureInfo.GetCultureInfo("ru-RU"),
+        "ja" => CultureInfo.GetCultureInfo("ja-JP"),
+        "ko" => CultureInfo.GetCultureInfo("ko-KR"),
+        "th" => CultureInfo.GetCultureInfo("th-TH"),
+        "de" => CultureInfo.GetCultureInfo("de-DE"),
+        _ => CultureInfo.GetCultureInfo("en-US")
+    };
+
     public static string NormalizeCode(string? languageCode)
     {
-        if (string.Equals(languageCode, "vi", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(languageCode, "vi-VN", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(languageCode))
         {
-            return "vi";
+            return "system";
         }
 
-        if (string.Equals(languageCode, "en", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(languageCode, "en-US", StringComparison.OrdinalIgnoreCase))
+        var trimmed = languageCode.Trim().ToLowerInvariant();
+        var dash = trimmed.IndexOf('-', StringComparison.Ordinal);
+        var primary = dash > 0 ? trimmed[..dash] : trimmed;
+
+        foreach (var supported in SupportedLanguageCodes)
         {
-            return "en";
+            if (string.Equals(primary, supported, StringComparison.Ordinal))
+            {
+                return supported;
+            }
         }
 
         return "system";
@@ -108,20 +132,22 @@ public sealed class LocalizationManager : ILocalizationService
     public static string ResolveEffectiveLanguage(string? code, CultureInfo? systemCulture = null)
     {
         var normalized = NormalizeCode(code);
-        if (normalized == "vi")
+        if (normalized != "system")
         {
-            return "vi";
-        }
-
-        if (normalized == "en")
-        {
-            return "en";
+            return normalized;
         }
 
         var sys = systemCulture ?? SystemCulture;
-        return string.Equals(sys.TwoLetterISOLanguageName, "vi", StringComparison.OrdinalIgnoreCase)
-            ? "vi"
-            : "en";
+        var sysPrimary = sys.TwoLetterISOLanguageName.ToLowerInvariant();
+        foreach (var supported in SupportedLanguageCodes)
+        {
+            if (string.Equals(sysPrimary, supported, StringComparison.Ordinal))
+            {
+                return supported;
+            }
+        }
+
+        return "en";
     }
 
     internal static IReadOnlyDictionary<string, string> EnglishStrings { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -178,6 +204,7 @@ public sealed class LocalizationManager : ILocalizationService
         ["Filter_Category_Torrents"] = "Torrents",
 
         // DataGrid Columns & Context Menu
+        ["Col_Type"] = "Type",
         ["Col_Filename"] = "Filename",
         ["Col_Size"] = "Size",
         ["Col_Progress"] = "Progress",
@@ -239,8 +266,8 @@ public sealed class LocalizationManager : ILocalizationService
         // Settings Hub
         ["Settings_Title"] = "JustDownIt Settings",
         ["Settings_Tab_General"] = "General",
-        ["Settings_Tab_Appearance"] = "Appearance & Language",
-        ["Settings_Tab_Downloads"] = "Engine & Limits",
+        ["Settings_Tab_Appearance"] = "Appearance & Theme",
+        ["Settings_Tab_Downloads"] = "Engine & Customization",
         ["Settings_Tab_PostProcessing"] = "Post-Processing",
         ["Settings_Tab_Integrations"] = "Integrations & Web UI",
         ["Settings_Tab_Updates"] = "Updates",
@@ -346,6 +373,17 @@ public sealed class LocalizationManager : ILocalizationService
         ["Settings_Lang_System"] = "Follow Windows OS Language",
         ["Settings_Lang_En"] = "English (US)",
         ["Settings_Lang_Vi"] = "Tiếng Việt (Vietnamese)",
+        ["Settings_Lang_Ru"] = "Русский (Russian)",
+        ["Settings_Lang_Ja"] = "日本語 (Japanese)",
+        ["Settings_Lang_Ko"] = "한국어 (Korean)",
+        ["Settings_Lang_Th"] = "ไทย (Thai)",
+        ["Settings_Lang_De"] = "Deutsch (German)",
+        ["UpdateBanner_Format"] = "✨ New update v{0} available!",
+        ["UpdateBanner_Tooltip"] = "Click to open Updates and install the latest release",
+        ["Settings_CategoryFoldersToggle"] = "Custom default save folder per file type",
+        ["Settings_CategoryFoldersHint"] = "When enabled, each file category (Video, Audio, Documents, Archives, Programs) saves automatically into its configured folder below.",
+        ["Settings_PerSiteGuideTitle"] = "Mini Guide — Per-Site Rules",
+        ["Settings_PerSiteGuideBody"] = "• Match exact domain (drive.google.com) or wildcard (*.mega.nz).\n• Max Connections (1–48): lower to 1–4 for rate-limited servers (HTTP 429/503).\n• Sequential Mode: downloads from byte 0 so HTTP videos can be previewed live.\n• TLS Impersonation: helps bypass HTTP 403 / Cloudflare blocks.",
         ["Settings_ThemeLabel"] = "Theme Mode",
         ["Settings_Theme_System"] = "System (Follow Windows)",
         ["Settings_Theme_Dark"] = "Dark",
@@ -413,7 +451,9 @@ public sealed class LocalizationManager : ILocalizationService
         ["Settings_ExtIgnoredDomainsPlaceholder"] = "localhost, 127.0.0.1, banking.example.com",
         ["Settings_MediaToolsTitle"] = "Media Engine Tools (yt-dlp & FFmpeg)",
         ["Settings_MediaToolsCheck"] = "Check Versions",
+        ["Settings_MediaToolsDownloadYtDlp"] = "Download yt-dlp",
         ["Settings_MediaToolsUpdateYtDlp"] = "Update yt-dlp",
+        ["Settings_MediaToolsDownloadFfmpeg"] = "Download FFmpeg",
         ["Settings_MediaToolsUpdateFfmpeg"] = "Update FFmpeg",
         ["Settings_MediaToolNotInstalled"] = "Not installed (bin/)",
         ["Settings_MediaToolInstalled"] = "Installed ({0})",
@@ -646,8 +686,8 @@ public sealed class LocalizationManager : ILocalizationService
         // Settings Hub
         ["Settings_Title"] = "Cài đặt JustDownIt",
         ["Settings_Tab_General"] = "Chung",
-        ["Settings_Tab_Appearance"] = "Giao diện & Ngôn ngữ",
-        ["Settings_Tab_Downloads"] = "Động cơ & Giới hạn",
+        ["Settings_Tab_Appearance"] = "Giao diện & Theme",
+        ["Settings_Tab_Downloads"] = "Engine & Tuỳ chỉnh",
         ["Settings_Tab_PostProcessing"] = "Hậu kỳ tự động",
         ["Settings_Tab_Integrations"] = "Trình duyệt & Web UI",
         ["Settings_Tab_Updates"] = "Cập nhật ứng dụng",
@@ -753,6 +793,18 @@ public sealed class LocalizationManager : ILocalizationService
         ["Settings_Lang_System"] = "Theo ngôn ngữ Windows",
         ["Settings_Lang_En"] = "English (Tiếng Anh)",
         ["Settings_Lang_Vi"] = "Tiếng Việt",
+        ["Settings_Lang_Ru"] = "Русский (Tiếng Nga)",
+        ["Settings_Lang_Ja"] = "日本語 (Tiếng Nhật)",
+        ["Settings_Lang_Ko"] = "한국어 (Tiếng Hàn)",
+        ["Settings_Lang_Th"] = "ไทย (Tiếng Thái)",
+        ["Settings_Lang_De"] = "Deutsch (Tiếng Đức)",
+        ["Col_Type"] = "Loại",
+        ["UpdateBanner_Format"] = "✨ Có bản cập nhật mới v{0}!",
+        ["UpdateBanner_Tooltip"] = "Bấm để mở mục Cập nhật và cài phiên bản mới nhất",
+        ["Settings_CategoryFoldersToggle"] = "Phân loại thư mục lưu mặc định theo từng loại tệp",
+        ["Settings_CategoryFoldersHint"] = "Khi bật, mỗi nhóm tệp (Video, Âm thanh, Tài liệu, Tệp nén, Chương trình) sẽ tự động lưu vào đúng thư mục bạn cấu hình bên dưới.",
+        ["Settings_PerSiteGuideTitle"] = "Hướng dẫn nhanh — Quy tắc theo tên miền (Per-Site Rules)",
+        ["Settings_PerSiteGuideBody"] = "• Nhập tên miền chính xác (drive.google.com) hoặc ký tự đại diện (*.mega.nz).\n• Số luồng tối đa (1–48): hạ xuống 1–4 với máy chủ giới hạn băng thông / lỗi 429–503.\n• Tải tuần tự: tải theo thứ tự từ đầu tệp để xem trước video HTTP ngay khi đang tải.\n• TLS Impersonation: bật khi trang web chặn 403 / Cloudflare.",
         ["Settings_ThemeLabel"] = "Chế độ nền",
         ["Settings_Theme_System"] = "Hệ thống (Theo Windows)",
         ["Settings_Theme_Dark"] = "Tối (Dark)",
@@ -820,7 +872,9 @@ public sealed class LocalizationManager : ILocalizationService
         ["Settings_ExtIgnoredDomainsPlaceholder"] = "localhost, 127.0.0.1, nganhang.example.com",
         ["Settings_MediaToolsTitle"] = "Công cụ trích xuất Media (yt-dlp & FFmpeg)",
         ["Settings_MediaToolsCheck"] = "Kiểm tra phiên bản",
+        ["Settings_MediaToolsDownloadYtDlp"] = "Tải về yt-dlp",
         ["Settings_MediaToolsUpdateYtDlp"] = "Cập nhật yt-dlp",
+        ["Settings_MediaToolsDownloadFfmpeg"] = "Tải về FFmpeg",
         ["Settings_MediaToolsUpdateFfmpeg"] = "Cập nhật FFmpeg",
         ["Settings_MediaToolNotInstalled"] = "Chưa cài đặt (bin/)",
         ["Settings_MediaToolInstalled"] = "Đã cài ({0})",

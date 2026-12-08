@@ -191,24 +191,41 @@ public partial class App : Application, IDisposable
             var preset = args.FormatPreset?.Trim().ToLowerInvariant();
             var mediaEngine = _serviceProvider?.GetService<IMediaEngine>();
             var isQuickPreset = preset is "best" or "1080p" or "720p" or "mp3" or "m4a";
+            var audioFmt = preset is "mp3" or "m4a" ? preset : null;
+            var toolsReady = mediaEngine is not null &&
+                             mediaEngine.IsYtDlpAvailable &&
+                             (audioFmt is null || mediaEngine.IsFfmpegAvailable);
 
-            if (isQuickPreset && mediaEngine is not null && mediaEngine.IsYtDlpAvailable)
+            if (isQuickPreset && toolsReady)
             {
                 var notifications = _serviceProvider?.GetService<INotificationService>();
-                var audioFmt = preset is "mp3" or "m4a" ? preset : null;
                 var formatId = audioFmt is null ? preset : null;
                 _ = Task.Run(async () =>
                 {
+                    var refreshedOnStart = false;
+                    var progress = new Progress<MediaProgressUpdate>(_update =>
+                    {
+                        if (!refreshedOnStart)
+                        {
+                            refreshedOnStart = true;
+                            _ = mainVm.LoadAsync();
+                        }
+                    });
+
                     try
                     {
-                        var item = await mediaEngine.DownloadMediaAsync(new MediaDownloadRequest(
-                            Url: args.Url,
-                            SaveDirectory: settings.DefaultDownloadDirectory,
-                            FormatId: formatId,
-                            AudioExtractFormat: audioFmt,
-                            Cookies: args.Cookies,
-                            Referer: args.Referer,
-                            UserAgent: args.UserAgent)).ConfigureAwait(false);
+                        var item = await mediaEngine!.DownloadMediaAsync(
+                            new MediaDownloadRequest(
+                                Url: args.Url,
+                                SaveDirectory: settings.DefaultDownloadDirectory,
+                                FormatId: formatId,
+                                AudioExtractFormat: audioFmt,
+                                Cookies: args.Cookies,
+                                Referer: args.Referer,
+                                UserAgent: args.UserAgent),
+                            progress).ConfigureAwait(false);
+
+                        await mainVm.LoadAsync().ConfigureAwait(false);
 
                         if (item.Status == DownloadStatus.Completed)
                         {
@@ -222,6 +239,7 @@ public partial class App : Application, IDisposable
                     catch (Exception ex)
                     {
                         Log.Warning(ex, "Quick overlay media download failed for {Url}", args.Url);
+                        await mainVm.LoadAsync().ConfigureAwait(false);
                         notifications?.ShowDownloadFailed(args.Title ?? "Video", ex.Message);
                     }
                 });
@@ -314,6 +332,7 @@ public partial class App : Application, IDisposable
                         var info = await updater.CheckForUpdateAsync().ConfigureAwait(false);
                         if (info.IsUpdateAvailable)
                         {
+                            mainVm.NotifyUpdateAvailable(info.LatestVersion);
                             notifications.ShowUpdateAvailable(info.LatestVersion, info.ReleasePageUrl);
                         }
                     }

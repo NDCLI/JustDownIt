@@ -6,8 +6,8 @@
                           xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
                           Title="{loc:Loc Media_Title}"
                           Icon="pack://application:,,,/Resources/AppIcon.ico"
-                          Width="640"
-                          Height="540"
+                          Width="660"
+                          Height="580"
                           WindowStartupLocation="CenterOwner"
                           ExtendsContentIntoTitleBar="True"
                           Background="{DynamicResource App.WindowBg}">
@@ -15,13 +15,39 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <controls:ThemedTitleBar Title="{loc:Loc Media_Title}" Grid.Row="0" ShowMaximize="False" Margin="-16,-16,-16,0" />
 
-        <Border Style="{StaticResource AppCardStyle}" Grid.Row="1" Margin="0,10,0,10">
+        <!-- Auto-install banner when yt-dlp.exe is not yet installed -->
+        <Border Grid.Row="1"
+                Margin="0,10,0,0"
+                Padding="12,9"
+                CornerRadius="8"
+                Background="#26F59E0B"
+                BorderBrush="#88F59E0B"
+                BorderThickness="1"
+                Visibility="{Binding IsYtDlpMissing, Converter={StaticResource BoolToVisibilityConverter}}">
+            <DockPanel>
+                <ui:Button DockPanel.Dock="Right"
+                           Content="Tự động tải yt-dlp"
+                           Appearance="Primary"
+                           Command="{Binding InstallYtDlpCommand}"
+                           IsEnabled="{Binding CanDownload}"
+                           Margin="10,0,0,0" />
+                <TextBlock Text="Chưa cài đặt yt-dlp.exe (công cụ tải video). Bấm 'Tải xuống' hoặc nút bên cạnh để JustDownIt tự tải yt-dlp miễn phí."
+                           Foreground="{DynamicResource App.TextPrimary}"
+                           FontSize="{DynamicResource App.FontSize.Xs}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <Border Style="{StaticResource AppCardStyle}" Grid.Row="2" Margin="0,10,0,10">
             <StackPanel>
                 <TextBlock Text="{loc:Loc Media_StreamUrl}" FontWeight="SemiBold" Margin="0,0,0,4" />
                 <Grid Margin="0,0,0,8">
@@ -31,7 +57,11 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ui:TextBox Grid.Column="0" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="https://..." />
-                    <ui:Button Grid.Column="2" Content="{loc:Loc Media_ProbeFormats}" Appearance="Primary" Command="{Binding ProbeCommand}" />
+                    <ui:Button Grid.Column="2"
+                               Content="{loc:Loc Media_ProbeFormats}"
+                               Appearance="Secondary"
+                               Command="{Binding ProbeCommand}"
+                               IsEnabled="{Binding CanDownload}" />
                 </Grid>
 
                 <TextBlock Text="{Binding MediaTitle}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
@@ -43,7 +73,15 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
                         <TextBlock Text="{loc:Loc Add_SaveDir}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ui:TextBox Text="{Binding SaveDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox Grid.Column="0" Text="{Binding SaveDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                            <ui:Button Grid.Column="2" Content="{loc:Loc Common_Browse}" Click="OnBrowseFolderClicked" />
+                        </Grid>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="{loc:Loc Media_ExtractAudio}" FontWeight="SemiBold" Margin="0,0,0,4" />
@@ -53,7 +91,7 @@
             </StackPanel>
         </Border>
 
-        <DataGrid Grid.Row="2"
+        <DataGrid Grid.Row="3"
                   ItemsSource="{Binding Formats}"
                   SelectedItem="{Binding SelectedFormat}"
                   Style="{StaticResource ModernDataGridStyle}"
@@ -61,7 +99,7 @@
                   IsReadOnly="True"
                   CanUserAddRows="False"
                   SelectionMode="Single"
-                  Margin="0,0,0,10">
+                  Margin="0,0,0,8">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="ID" Binding="{Binding FormatId}" Width="75" ElementStyle="{StaticResource DataGridCellTextStyle}" />
                 <DataGridTextColumn Binding="{Binding DisplayLabel}" Width="*" ElementStyle="{StaticResource DataGridCellTextStyle}">
@@ -73,13 +111,44 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <DockPanel Grid.Row="3">
+        <!-- Error banner & Live progress bar -->
+        <StackPanel Grid.Row="4" Margin="0,0,0,8">
+            <Border Padding="10,7"
+                    Margin="0,0,0,6"
+                    CornerRadius="8"
+                    Background="#28EF4444"
+                    BorderBrush="#88EF4444"
+                    BorderThickness="1"
+                    Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="#FCA5A5"
+                           FontSize="{DynamicResource App.FontSize.Xs}"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <ProgressBar Height="6"
+                         Minimum="0"
+                         Maximum="100"
+                         Value="{Binding DownloadProgressPercent, Mode=OneWay}"
+                         IsIndeterminate="{Binding IsProgressIndeterminate, Mode=OneWay}"
+                         Visibility="{Binding ShowProgressBar, Converter={StaticResource BoolToVisibilityConverter}}"
+                         Margin="0,0,0,4" />
+        </StackPanel>
+
+        <DockPanel Grid.Row="5">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <CheckBox Content="{loc:Loc Media_EmbedSubtitles}" IsChecked="{Binding EmbedSubtitles}" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <ui:Button Content="{loc:Loc Common_Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="{loc:Loc Common_Download}" Appearance="Primary" Command="{Binding DownloadCommand}" />
+                <ui:Button Content="{Binding DownloadButtonText}"
+                           Appearance="Primary"
+                           Command="{Binding DownloadCommand}"
+                           IsEnabled="{Binding CanDownload}" />
             </StackPanel>
-            <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Foreground="{DynamicResource App.TextSecondary}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding StatusMessage}"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource App.TextSecondary}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
         </DockPanel>
     </Grid>
 </controls:AppFluentWindow>

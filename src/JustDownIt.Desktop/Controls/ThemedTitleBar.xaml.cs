@@ -32,6 +32,30 @@ public partial class ThemedTitleBar : UserControl
         typeof(ThemedTitleBar),
         new PropertyMetadata(true, OnButtonFlagsChanged));
 
+    public static readonly DependencyProperty UpdateBannerTextProperty = DependencyProperty.Register(
+        nameof(UpdateBannerText),
+        typeof(string),
+        typeof(ThemedTitleBar),
+        new PropertyMetadata(string.Empty));
+
+    public static readonly DependencyProperty UpdateBannerTooltipProperty = DependencyProperty.Register(
+        nameof(UpdateBannerTooltip),
+        typeof(string),
+        typeof(ThemedTitleBar),
+        new PropertyMetadata(string.Empty));
+
+    public static readonly DependencyProperty IsUpdateBannerVisibleProperty = DependencyProperty.Register(
+        nameof(IsUpdateBannerVisible),
+        typeof(bool),
+        typeof(ThemedTitleBar),
+        new PropertyMetadata(false));
+
+    public static readonly DependencyProperty UpdateBannerCommandProperty = DependencyProperty.Register(
+        nameof(UpdateBannerCommand),
+        typeof(ICommand),
+        typeof(ThemedTitleBar),
+        new PropertyMetadata(null));
+
     public ThemedTitleBar()
     {
         InitializeComponent();
@@ -61,6 +85,36 @@ public partial class ThemedTitleBar : UserControl
     {
         get => (bool)GetValue(ShowIconProperty);
         set => SetValue(ShowIconProperty, value);
+    }
+
+    public string UpdateBannerText
+    {
+        get => (string)GetValue(UpdateBannerTextProperty);
+        set => SetValue(UpdateBannerTextProperty, value);
+    }
+
+    public string UpdateBannerTooltip
+    {
+        get => (string)GetValue(UpdateBannerTooltipProperty);
+        set => SetValue(UpdateBannerTooltipProperty, value);
+    }
+
+    public bool IsUpdateBannerVisible
+    {
+        get => (bool)GetValue(IsUpdateBannerVisibleProperty);
+        set => SetValue(IsUpdateBannerVisibleProperty, value);
+    }
+
+    public ICommand? UpdateBannerCommand
+    {
+        get => (ICommand?)GetValue(UpdateBannerCommandProperty);
+        set => SetValue(UpdateBannerCommandProperty, value);
+    }
+
+    private void OnUpdateBannerPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Keep click from triggering BarContainer's DragMove handler.
+        e.Handled = false;
     }
 
     private static void OnButtonFlagsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -210,7 +264,7 @@ public partial class ThemedTitleBar : UserControl
 
     private void OnTitleBarMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left)
+        if (e.ChangedButton != MouseButton.Left || IsInsideButton(e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -256,6 +310,22 @@ public partial class ThemedTitleBar : UserControl
     private void OnCloseClicked(object sender, RoutedEventArgs e)
     {
         Window.GetWindow(this)?.Close();
+    }
+
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is Button)
+            {
+                return true;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private static void ToggleMaximize(Window win)

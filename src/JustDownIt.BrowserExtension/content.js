@@ -55,6 +55,23 @@
     }
   }
 
+  function collectVideosDeep(root = document, out = [], depth = 0) {
+    if (!root || depth > 8) return out;
+    try {
+      for (const v of root.querySelectorAll("video")) {
+        out.push(v);
+      }
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot && el.tagName !== "JDI-VIDEO-OVERLAY") {
+          collectVideosDeep(el.shadowRoot, out, depth + 1);
+        }
+      }
+    } catch {
+      // Ignore inaccessible shadow roots.
+    }
+    return out;
+  }
+
   function collectPageMediaMetadata() {
     const pageUrl = window.location.href;
     const host = window.location.hostname.toLowerCase();
@@ -69,7 +86,7 @@
       "";
     const title = rawTitle.replace(/\s*-\s*YouTube$/i, "").trim();
 
-    const videos = Array.from(document.querySelectorAll("video"));
+    const videos = collectVideosDeep();
     let poster = "";
     let duration = "";
     const directSources = [];
@@ -114,7 +131,7 @@
 
     const isKnownVideoPage =
       Boolean(ytId) ||
-      /(vimeo\.com\/\d+|tiktok\.com\/.*\/video|facebook\.com\/.*\/(videos|reel)|fb\.watch|bilibili\.com\/video|dailymotion\.com\/video|twitch\.tv\/videos)/i.test(pageUrl) ||
+      /(vimeo\.com\/\d+|tiktok\.com\/.*\/video|facebook\.com\/.*\/(videos|reel|watch)|fb\.watch|instagram\.com\/(reel|p|tv)\/|x\.com\/.*\/status\/|twitter\.com\/.*\/status\/|reddit\.com\/r\/.*\/comments\/|bilibili\.com\/video|dailymotion\.com\/video|twitch\.tv\/videos|kick\.com\/|rumble\.com\/|streamable\.com\/|douyin\.com\/)/i.test(pageUrl) ||
       videos.length > 0;
 
     return {
@@ -151,6 +168,20 @@
   document.addEventListener("DOMContentLoaded", () => {
     setTimeout(pushMetadataIfChanged, 450);
     setTimeout(pushMetadataIfChanged, 1800);
+  });
+
+  document.addEventListener("play", () => {
+    setTimeout(pushMetadataIfChanged, 200);
+  }, true);
+
+  window.addEventListener("popstate", () => {
+    lastReportedSignature = "";
+    setTimeout(pushMetadataIfChanged, 500);
+  });
+
+  window.addEventListener("hashchange", () => {
+    lastReportedSignature = "";
+    setTimeout(pushMetadataIfChanged, 500);
   });
 
   window.addEventListener("yt-navigate-finish", () => {

@@ -115,6 +115,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _isInspectorExpanded = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvailableUpdateBannerText))]
+    [NotifyPropertyChangedFor(nameof(AvailableUpdateTooltip))]
+    private bool _hasAvailableUpdate;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvailableUpdateBannerText))]
+    private string _availableUpdateVersion = string.Empty;
+
+    public string AvailableUpdateBannerText => HasAvailableUpdate && !string.IsNullOrWhiteSpace(AvailableUpdateVersion)
+        ? _localization.Format("UpdateBanner_Format", AvailableUpdateVersion)
+        : string.Empty;
+
+    public string AvailableUpdateTooltip => _localization.Get("UpdateBanner_Tooltip");
+
+    public void NotifyUpdateAvailable(string latestVersion)
+    {
+        if (string.IsNullOrWhiteSpace(latestVersion))
+        {
+            return;
+        }
+
+        _uiDispatcher(() =>
+        {
+            AvailableUpdateVersion = latestVersion.Trim().TrimStart('v', 'V');
+            HasAvailableUpdate = true;
+        });
+    }
+
+    [ObservableProperty]
     private bool _showSpeedGraph = true;
 
     [ObservableProperty]
@@ -1019,6 +1048,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SegmentViewToggleLabel));
             OnPropertyChanged(nameof(SegmentTrayToggleTooltip));
             OnPropertyChanged(nameof(CopyUrlButtonLabel));
+            OnPropertyChanged(nameof(AvailableUpdateBannerText));
+            OnPropertyChanged(nameof(AvailableUpdateTooltip));
         });
     }
 
@@ -1055,6 +1086,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 await _torrentEngine.ResumeTorrentAsync(row.Id).ConfigureAwait(false);
             }
+            else if (row.Protocol == DownloadProtocol.Media)
+            {
+                _uiDispatcher(() => _navigator.ShowMediaDownloadDialog(row.Url));
+                return;
+            }
             else
             {
                 await _engine.ResumeAsync(row.Id).ConfigureAwait(false);
@@ -1062,9 +1098,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             await LoadAsync().ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep UI responsive on transient start failures.
+            _notifications.ShowDownloadFailed(row.Filename, ex.Message);
         }
     }
 
@@ -1245,6 +1281,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Keep live mode active even if disk config is momentarily locked.
             }
         }
+    }
+
+    [RelayCommand]
+    private void OpenUpdatesFromBanner()
+    {
+        _navigator.ShowSettingsWindow(initialTabIndex: 5);
     }
 
     [RelayCommand]

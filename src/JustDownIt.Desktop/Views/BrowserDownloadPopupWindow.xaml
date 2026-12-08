@@ -21,10 +21,11 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Title="{loc:Loc BrowserPopup_Title}"
-                     Grid.Row="0"
-                     ShowMaximize="False"
-                     ShowMinimize="False" />
+        <controls:ThemedTitleBar Title="{loc:Loc BrowserPopup_Title}"
+                                 Grid.Row="0"
+                                 ShowMaximize="False"
+                                 ShowMinimize="False"
+                                 Margin="-16,-16,-16,0" />
 
         <Border Grid.Row="1" Style="{StaticResource AppCardStyle}" Margin="0,10,0,12">
             <StackPanel>
@@ -162,6 +163,7 @@
             <ui:Button Grid.Column="2"
                        HorizontalAlignment="Stretch"
                        Appearance="Primary"
+                       IsEnabled="{Binding IsSubmitting, Converter={StaticResource InverseBoolConverter}}"
                        Command="{Binding DownloadCommand}">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="15" Margin="0,0,6,0" />

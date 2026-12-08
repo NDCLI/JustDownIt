@@ -92,6 +92,15 @@ public sealed class PortableSettings
         "Downloads",
         "JustDownIt");
 
+    // Per-file-type default destination folders (optional toggle)
+    public bool EnablePerTypeDefaultFolders { get; set; }
+    public string DefaultVideoFolder { get; set; } = string.Empty;
+    public string DefaultAudioFolder { get; set; } = string.Empty;
+    public string DefaultDocumentsFolder { get; set; } = string.Empty;
+    public string DefaultArchivesFolder { get; set; } = string.Empty;
+    public string DefaultProgramsFolder { get; set; } = string.Empty;
+    public string DefaultOtherFolder { get; set; } = string.Empty;
+
     public int DefaultMaxConnections { get; set; } = 16;
     public long GlobalSpeedLimitBps { get; set; }
     public int BufferFlushSizeAcBytes { get; set; } = 2_097_152;

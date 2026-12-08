@@ -762,11 +762,25 @@ public sealed class NamedPipeIpcServer : INamedPipeIpcServer
                host.Contains("vimeo.com", StringComparison.Ordinal) ||
                host.Contains("bilibili.com", StringComparison.Ordinal) ||
                host.Contains("dailymotion.com", StringComparison.Ordinal) ||
+               host.Contains("soundcloud.com", StringComparison.Ordinal) ||
+               host.Contains("rumble.com", StringComparison.Ordinal) ||
+               host.Contains("odysee.com", StringComparison.Ordinal) ||
+               host.Contains("streamable.com", StringComparison.Ordinal) ||
+               host.Contains("douyin.com", StringComparison.Ordinal) ||
                host == "fb.watch" ||
                (host.Contains("facebook.com", StringComparison.Ordinal) &&
                 (full.Contains("/videos/", StringComparison.OrdinalIgnoreCase) ||
                  full.Contains("/reel/", StringComparison.OrdinalIgnoreCase) ||
                  full.Contains("/watch", StringComparison.OrdinalIgnoreCase))) ||
+               (host.Contains("instagram.com", StringComparison.Ordinal) &&
+                (full.Contains("/reel/", StringComparison.OrdinalIgnoreCase) ||
+                 full.Contains("/p/", StringComparison.OrdinalIgnoreCase) ||
+                 full.Contains("/tv/", StringComparison.OrdinalIgnoreCase))) ||
+               ((host == "x.com" || host.EndsWith(".x.com", StringComparison.Ordinal) ||
+                 host == "twitter.com" || host.EndsWith(".twitter.com", StringComparison.Ordinal)) &&
+                full.Contains("/status/", StringComparison.OrdinalIgnoreCase)) ||
+               (host.Contains("reddit.com", StringComparison.Ordinal) &&
+                full.Contains("/comments/", StringComparison.OrdinalIgnoreCase)) ||
                (host.Contains("twitch.tv", StringComparison.Ordinal) &&
                 full.Contains("/videos/", StringComparison.OrdinalIgnoreCase));
     }

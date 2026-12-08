@@ -65,6 +65,8 @@ public sealed class WindowNavigator : IWindowNavigator
             vm.Url = prefilledUrl;
         }
 
+        vm.DownloadsListChanged += (_, _) => _ = _services.GetRequiredService<MainViewModel>().LoadAsync();
+
         var dialog = new MediaDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
         {
             Owner = GetVisibleOwner()
@@ -77,6 +79,7 @@ public sealed class WindowNavigator : IWindowNavigator
         ArgumentNullException.ThrowIfNull(args);
         var vm = _services.GetRequiredService<MediaDownloadViewModel>();
         vm.InitializeFromBrowser(args);
+        vm.DownloadsListChanged += (_, _) => _ = _services.GetRequiredService<MainViewModel>().LoadAsync();
 
         var dialog = new MediaDownloadDialog(vm, _services.GetRequiredService<ThemeManagerService>())
         {
@@ -157,9 +160,12 @@ public sealed class WindowNavigator : IWindowNavigator
         dialog.ShowDialog();
     }
 
-    public void ShowSettingsWindow()
+    public void ShowSettingsWindow() => ShowSettingsWindow(initialTabIndex: 1);
+
+    public void ShowSettingsWindow(int initialTabIndex)
     {
         var vm = _services.GetRequiredService<SettingsViewModel>();
+        vm.SelectedTabIndex = Math.Clamp(initialTabIndex, 0, 5);
 
         var window = new SettingsWindow(vm, _services.GetRequiredService<ThemeManagerService>())
         {

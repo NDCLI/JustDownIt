@@ -27,7 +27,12 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <controls:ThemedTitleBar Title="JustDownIt - From Longtygu with Luv &lt;3" Grid.Row="0" />
+        <controls:ThemedTitleBar Title="JustDownIt - From Longtygu with Luv &lt;3"
+                                 Grid.Row="0"
+                                 IsUpdateBannerVisible="{Binding HasAvailableUpdate}"
+                                 UpdateBannerText="{Binding AvailableUpdateBannerText}"
+                                 UpdateBannerTooltip="{Binding AvailableUpdateTooltip}"
+                                 UpdateBannerCommand="{Binding OpenUpdatesFromBannerCommand}" />
 
         <!-- Top Action & Search Toolbar -->
         <Border Grid.Row="1"
@@ -548,6 +553,48 @@
                         </DataGrid.ContextMenu>
 
                         <DataGrid.Columns>
+                            <!-- Thumbnail / File-Type Icon Column -->
+                            <DataGridTemplateColumn Width="58" CanUserResize="False">
+                                <DataGridTemplateColumn.Header>
+                                    <TextBlock Text="{loc:Loc Col_Type}" HorizontalAlignment="Center" />
+                                </DataGridTemplateColumn.Header>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Width="42"
+                                                Height="28"
+                                                CornerRadius="6"
+                                                ClipToBounds="True"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Background="{DynamicResource App.BadgeBg}"
+                                                BorderBrush="{DynamicResource App.CardBorder}"
+                                                BorderThickness="1"
+                                                ToolTip="{Binding Category}">
+                                            <Grid>
+                                                <!-- Color-coded file-type icon fallback -->
+                                                <Border Background="{Binding FileTypeBadgeColorHex, Converter={StaticResource HexToBrushConverter}}"
+                                                        Opacity="0.18" />
+                                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <ui:SymbolIcon Symbol="{Binding FileTypeSymbol}"
+                                                                   FontSize="13.5"
+                                                                   Foreground="{Binding FileTypeBadgeColorHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                    <TextBlock Text="{Binding FileTypeBadgeText}"
+                                                               FontSize="7.5"
+                                                               FontWeight="Bold"
+                                                               HorizontalAlignment="Center"
+                                                               Foreground="{DynamicResource App.TextSecondary}"
+                                                               Margin="0,-1,0,0" />
+                                                </StackPanel>
+                                                <!-- Video thumbnail overlay when available (e.g. YouTube) -->
+                                                <Image Source="{Binding ThumbnailUrl}"
+                                                       Stretch="UniformToFill"
+                                                       Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
                             <DataGridTemplateColumn Width="2.2*">
                                 <DataGridTemplateColumn.Header>
                                     <TextBlock Text="{loc:Loc Col_Filename}" />
@@ -697,14 +744,77 @@
                     </Border>
                 </Grid>
 
-                <!-- Collapsible Bottom Inspector -->
-                <Expander Grid.Row="1"
-                          Header="{loc:Loc Inspector_Header}"
-                          IsExpanded="{Binding IsInspectorExpanded}"
-                          Background="{DynamicResource App.SidebarBg}"
-                          BorderBrush="{DynamicResource App.DividerBrush}"
-                          BorderThickness="0,1,0,0">
-                    <TabControl Height="178" Margin="10,6,10,10">
+                <!-- Redesigned Slide-Up Live Monitor Drawer (mở rộng trượt lên từ cạnh dưới) -->
+                <Border Grid.Row="1"
+                        Background="{DynamicResource App.SidebarBg}"
+                        BorderBrush="{DynamicResource App.DividerBrush}"
+                        BorderThickness="0,1,0,0">
+                    <StackPanel>
+                        <!-- Clickable Slide-Up Header Bar -->
+                        <Button Command="{Binding ToggleInspectorCommand}"
+                                Cursor="Hand"
+                                Focusable="False"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,7"
+                                BorderThickness="0"
+                                Background="Transparent">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="HdrBd"
+                                            Background="{TemplateBinding Background}"
+                                            Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="HdrBd" Property="Background" Value="{DynamicResource App.BadgeBg}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right"
+                                        Background="{DynamicResource App.AccentSubtleBrush}"
+                                        CornerRadius="8"
+                                        Padding="8,2"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AggregateSpeedDisplay}"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource App.AccentVividBrush}" />
+                                </Border>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon x:Name="InspectorChevron"
+                                                   Symbol="ChevronUp24"
+                                                   FontSize="14"
+                                                   Foreground="{DynamicResource App.AccentVividBrush}"
+                                                   Margin="0,0,8,0"
+                                                   RenderTransformOrigin="0.5,0.5">
+                                        <ui:SymbolIcon.RenderTransform>
+                                            <RotateTransform x:Name="InspectorChevronRotate" Angle="180" />
+                                        </ui:SymbolIcon.RenderTransform>
+                                    </ui:SymbolIcon>
+                                    <Ellipse Width="7"
+                                             Height="7"
+                                             Margin="0,0,7,0"
+                                             Fill="{DynamicResource App.AccentVividBrush}" />
+                                    <TextBlock Text="{loc:Loc Inspector_Header}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource App.TextPrimary}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+
+                        <!-- Animated Slide-Up Drawer Body -->
+                        <Border x:Name="InspectorDrawerHost"
+                                Height="192"
+                                ClipToBounds="True">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="InspectorSlideTransform" Y="0" />
+                            </Border.RenderTransform>
+                            <TabControl Height="182" Margin="10,2,10,8">
                         <TabItem Header="{loc:Loc Inspector_TabSpeedChunks}">
                             <Grid Margin="6">
                                 <Grid.ColumnDefinitions>
@@ -921,8 +1031,10 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                         </TabItem>
-                    </TabControl>
-                </Expander>
+                            </TabControl>
+                        </Border>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Grid>
 

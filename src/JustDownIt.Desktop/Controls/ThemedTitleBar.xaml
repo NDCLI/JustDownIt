@@ -6,6 +6,7 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
     <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="LocalBoolToVis" />
         <Style x:Key="CaptionBtnBase" TargetType="Button">
             <Setter Property="Focusable" Value="False" />
             <Setter Property="Cursor" Value="Hand" />
@@ -189,6 +190,65 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- Blinking / pulsing update badge button next to app title -->
+        <Style x:Key="UpdateBannerPillStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+            <Setter Property="Padding" Value="9,2.5" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#FF111827" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="PillBd"
+                                CornerRadius="10"
+                                Padding="{TemplateBinding Padding}"
+                                BorderThickness="1"
+                                BorderBrush="#FFFDE68A">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#FFFBBF24" Offset="0" />
+                                    <GradientStop Color="#FFF59E0B" Offset="0.55" />
+                                    <GradientStop Color="#FFFB923C" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FFF59E0B" BlurRadius="10" ShadowDepth="0" Opacity="0.7" />
+                            </Border.Effect>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PillBd" Property="BorderBrush" Value="#FFFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsVisible" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard x:Name="BlinkStoryboard">
+                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                            <DoubleAnimation Storyboard.TargetName="PillBd"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1.0"
+                                                             To="0.32"
+                                                             Duration="0:0:0.85">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="BlinkStoryboard" />
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Border x:Name="BarContainer"
@@ -223,26 +283,34 @@
                 <Button x:Name="MacMaxBtn" Style="{StaticResource MacTrafficBtn}" Background="#FF27C93F" Content="+" Click="OnMaximizeClicked" ToolTip="Maximize" />
             </StackPanel>
 
-            <!-- Title & App Icon (Left-aligned on Windows, Centered on macOS/GNOME) -->
+            <!-- Title & App Icon + Optional Blinking Update Banner (Left-aligned on Windows, Centered on macOS/GNOME) -->
             <StackPanel x:Name="TitleCluster"
                         Orientation="Horizontal"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
-                        Margin="12,0,12,0"
-                        IsHitTestVisible="False">
+                        Margin="12,0,12,0">
                 <Image x:Name="AppIconImg"
                        Source="pack://application:,,,/Resources/AppIcon.ico"
                        Width="16"
                        Height="16"
                        Margin="0,0,8,0"
-                       VerticalAlignment="Center" />
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False" />
                 <TextBlock x:Name="TitleText"
                            Text="{Binding Title, ElementName=RootControl}"
                            Foreground="{DynamicResource App.TitleBarText}"
                            FontSize="12.5"
                            FontWeight="SemiBold"
                            VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
+                           TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False" />
+                <Button x:Name="UpdateBannerBtn"
+                        Style="{StaticResource UpdateBannerPillStyle}"
+                        Content="{Binding UpdateBannerText, ElementName=RootControl}"
+                        ToolTip="{Binding UpdateBannerTooltip, ElementName=RootControl}"
+                        Command="{Binding UpdateBannerCommand, ElementName=RootControl}"
+                        PreviewMouseLeftButtonDown="OnUpdateBannerPreviewMouseDown"
+                        Visibility="{Binding IsUpdateBannerVisible, ElementName=RootControl, Converter={StaticResource LocalBoolToVis}}" />
             </StackPanel>
 
             <!-- Right Standard Fluent / Metro / Breeze buttons -->

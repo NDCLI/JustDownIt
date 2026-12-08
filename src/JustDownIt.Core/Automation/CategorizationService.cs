@@ -22,10 +22,12 @@ public sealed class CategorizationService : ICategorizationService
     ];
 
     private readonly ICategoryRuleRepository _ruleRepository;
+    private readonly PortableSettings? _settings;
 
-    public CategorizationService(ICategoryRuleRepository ruleRepository)
+    public CategorizationService(ICategoryRuleRepository ruleRepository, PortableSettings? settings = null)
     {
         _ruleRepository = ruleRepository ?? throw new ArgumentNullException(nameof(ruleRepository));
+        _settings = settings;
     }
 
     public async Task<CategorizationResult> ResolveAsync(
@@ -82,7 +84,7 @@ public sealed class CategorizationService : ICategorizationService
                 {
                     return new CategorizationResult(
                         category,
-                        Path.Combine(Path.GetFullPath(defaultRootDir), category),
+                        ResolveCategoryDirectory(category, defaultRootDir),
                         null);
                 }
             }
@@ -90,8 +92,31 @@ public sealed class CategorizationService : ICategorizationService
 
         return new CategorizationResult(
             "General",
-            Path.Combine(Path.GetFullPath(defaultRootDir), "General"),
+            ResolveCategoryDirectory("General", defaultRootDir),
             null);
+    }
+
+    private string ResolveCategoryDirectory(string category, string defaultRootDir)
+    {
+        if (_settings is { EnablePerTypeDefaultFolders: true })
+        {
+            var configured = category switch
+            {
+                "Video" => _settings.DefaultVideoFolder,
+                "Audio" => _settings.DefaultAudioFolder,
+                "Documents" => _settings.DefaultDocumentsFolder,
+                "Archives" => _settings.DefaultArchivesFolder,
+                "Programs" => _settings.DefaultProgramsFolder,
+                _ => _settings.DefaultOtherFolder
+            };
+
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                return Path.GetFullPath(configured.Trim());
+            }
+        }
+
+        return Path.Combine(Path.GetFullPath(defaultRootDir), category);
     }
 
     private static CategorizationResult BuildResult(CategoryRule rule, string defaultRootDir)
