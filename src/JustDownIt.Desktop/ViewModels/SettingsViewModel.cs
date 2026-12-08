@@ -35,6 +35,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly ITlsImpersonationService? _tlsImpersonationService;
     private readonly DiskBackpressureController? _diskBackpressure;
     private AppUpdateInfo? _pendingUpdateInfo;
+    private CancellationTokenSource? _mediaToolCts;
     private bool _isLoading;
     private bool _syncingPercent;
     private int _disposed;
@@ -303,6 +304,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _ffmpegStatusText = "-";
 
     [ObservableProperty]
+    private string? _ytDlpVersionBadge;
+
+    [ObservableProperty]
+    private string? _ffmpegVersionBadge;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(YtDlpButtonLabel))]
     private bool _isYtDlpInstalled;
 
@@ -315,6 +322,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isMediaToolProgressIndeterminate;
+
+    [ObservableProperty]
+    private string _mediaToolSpeedDisplay = string.Empty;
+
+    [ObservableProperty]
+    private string _mediaToolPercentDisplay = string.Empty;
 
     [ObservableProperty]
     private string? _mediaToolsFeedback;
@@ -1531,6 +1544,101 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         DebridStatusMessage = info.IsValid ? $"✓ {info.Message}" : $"✕ {info.Message}";
     }
 
+    private CancellationToken ResetMediaToolCts()
+    {
+        _mediaToolCts?.Cancel();
+        _mediaToolCts?.Dispose();
+        _mediaToolCts = new CancellationTokenSource();
+        return _mediaToolCts.Token;
+    }
+
+    private Progress<MediaToolDownloadProgress> CreateMediaToolProgressReporter() =>
+        new(p =>
+        {
+            IsMediaToolProgressIndeterminate = p.IsIndeterminate;
+            var pct = Math.Clamp(p.ProgressPercent, 0, 100);
+            MediaToolDownloadProgress = pct;
+            MediaToolPercentDisplay = p.IsIndeterminate ? string.Empty : $"{pct:0}%";
+
+            if (p.SpeedBytesPerSecond > 0)
+            {
+                var speedText = DownloadRowViewModel.FormatSpeed(p.SpeedBytesPerSecond);
+                var etaText = p.Eta.HasValue
+                    ? $" · ETA {p.Eta.Value.ToString(@"mm\:ss", CultureInfo.InvariantCulture)}"
+                    : string.Empty;
+                MediaToolSpeedDisplay = $"{speedText}{etaText}";
+            }
+            else
+            {
+                MediaToolSpeedDisplay = string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(p.StatusMessage))
+            {
+                MediaToolsFeedback = p.StatusMessage;
+            }
+        });
+
+    private void ApplyRemoteCheckStatus(MediaToolRemoteCheck check, bool isFfmpeg)
+    {
+        var statusText = !check.IsInstalled
+            ? _localization.Get("Settings_MediaToolNotInstalled")
+            : (!check.IsHealthy
+                ? _localization.Get("Settings_MediaToolsBroken")
+                : _localization.Format("Settings_MediaToolInstalled", check.InstalledVersion ?? "OK"));
+
+        string? badge = null;
+        if (check.IsInstalled)
+        {
+            if (!check.IsHealthy)
+            {
+                badge = "⚠ Lỗi";
+            }
+            else if (check.IsUpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
+            {
+                badge = _localization.Format("Settings_MediaToolsUpdateReady", check.LatestVersion);
+            }
+            else if (!check.IsUpdateAvailable)
+            {
+                badge = _localization.Get("Settings_MediaToolsUpToDate");
+            }
+        }
+
+        if (isFfmpeg)
+        {
+            IsFfmpegInstalled = check.IsInstalled;
+            FfmpegStatusText = statusText;
+            FfmpegVersionBadge = badge;
+        }
+        else
+        {
+            IsYtDlpInstalled = check.IsInstalled;
+            YtDlpStatusText = statusText;
+            YtDlpVersionBadge = badge;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenMediaToolsFolder()
+    {
+        try
+        {
+            var binDir = _mediaToolUpdater?.BinDirectory ?? Core.AppPaths.GetBinDirectory();
+            System.IO.Directory.CreateDirectory(binDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{binDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MediaToolsFeedback = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelMediaToolOperation()
+    {
+        _mediaToolCts?.Cancel();
+    }
+
     [RelayCommand]
     private async Task CheckMediaToolsAsync()
     {
@@ -1539,20 +1647,26 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var ct = ResetMediaToolCts();
         IsUpdatingMediaTools = true;
         MediaToolDownloadProgress = 0;
+        MediaToolSpeedDisplay = string.Empty;
+        MediaToolPercentDisplay = string.Empty;
         IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Get("Settings_MediaToolChecking");
         try
         {
-            var ytStatus = await _mediaToolUpdater.GetYtDlpStatusAsync();
-            var ffStatus = await _mediaToolUpdater.GetFfmpegStatusAsync();
+            var ytTask = _mediaToolUpdater.CheckYtDlpUpdateAsync(ct);
+            var ffTask = _mediaToolUpdater.CheckFfmpegUpdateAsync(ct);
+            await Task.WhenAll(ytTask, ffTask);
 
-            IsYtDlpInstalled = ytStatus.IsInstalled;
-            IsFfmpegInstalled = ffStatus.IsInstalled;
-            YtDlpStatusText = FormatToolStatus(ytStatus);
-            FfmpegStatusText = FormatToolStatus(ffStatus);
+            ApplyRemoteCheckStatus(await ytTask, isFfmpeg: false);
+            ApplyRemoteCheckStatus(await ffTask, isFfmpeg: true);
             MediaToolsFeedback = string.Empty;
+        }
+        catch (OperationCanceledException)
+        {
+            MediaToolsFeedback = "Đã hủy kiểm tra phiên bản.";
         }
         finally
         {
@@ -1569,34 +1683,34 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var ct = ResetMediaToolCts();
         IsUpdatingMediaTools = true;
         MediaToolDownloadProgress = 0;
+        MediaToolSpeedDisplay = string.Empty;
+        MediaToolPercentDisplay = string.Empty;
         IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "yt-dlp");
-        var progress = new Progress<MediaToolDownloadProgress>(p =>
-        {
-            IsMediaToolProgressIndeterminate = p.IsIndeterminate;
-            MediaToolDownloadProgress = Math.Clamp(p.ProgressPercent, 0, 100);
-            if (!string.IsNullOrWhiteSpace(p.StatusMessage))
-            {
-                MediaToolsFeedback = p.StatusMessage;
-            }
-        });
+        var progress = CreateMediaToolProgressReporter();
         try
         {
-            var result = await _mediaToolUpdater.UpdateYtDlpAsync(progress);
+            var result = await _mediaToolUpdater.UpdateYtDlpAsync(progress, forceReinstall: false, ct);
             MediaToolsFeedback = result.Message;
-            var status = await _mediaToolUpdater.GetYtDlpStatusAsync();
-            IsYtDlpInstalled = status.IsInstalled;
-            YtDlpStatusText = FormatToolStatus(status);
+            var check = await _mediaToolUpdater.CheckYtDlpUpdateAsync(CancellationToken.None);
+            ApplyRemoteCheckStatus(check, isFfmpeg: false);
             if (result.Success)
             {
                 IsMediaToolProgressIndeterminate = false;
                 MediaToolDownloadProgress = 100;
+                MediaToolPercentDisplay = "100%";
             }
+        }
+        catch (OperationCanceledException)
+        {
+            MediaToolsFeedback = "Đã hủy tải yt-dlp.";
         }
         finally
         {
+            MediaToolSpeedDisplay = string.Empty;
             IsMediaToolProgressIndeterminate = false;
             IsUpdatingMediaTools = false;
         }
@@ -1610,35 +1724,153 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var ct = ResetMediaToolCts();
         IsUpdatingMediaTools = true;
         MediaToolDownloadProgress = 0;
+        MediaToolSpeedDisplay = string.Empty;
+        MediaToolPercentDisplay = string.Empty;
         IsMediaToolProgressIndeterminate = true;
         MediaToolsFeedback = _localization.Format("Settings_MediaToolUpdating", "FFmpeg");
-        var progress = new Progress<MediaToolDownloadProgress>(p =>
-        {
-            IsMediaToolProgressIndeterminate = p.IsIndeterminate;
-            MediaToolDownloadProgress = Math.Clamp(p.ProgressPercent, 0, 100);
-            if (!string.IsNullOrWhiteSpace(p.StatusMessage))
-            {
-                MediaToolsFeedback = p.StatusMessage;
-            }
-        });
+        var progress = CreateMediaToolProgressReporter();
         try
         {
-            var result = await _mediaToolUpdater.UpdateFfmpegAsync(progress);
+            var result = await _mediaToolUpdater.UpdateFfmpegAsync(progress, forceReinstall: false, ct);
             MediaToolsFeedback = result.Message;
-            var status = await _mediaToolUpdater.GetFfmpegStatusAsync();
-            IsFfmpegInstalled = status.IsInstalled;
-            FfmpegStatusText = FormatToolStatus(status);
+            var check = await _mediaToolUpdater.CheckFfmpegUpdateAsync(CancellationToken.None);
+            ApplyRemoteCheckStatus(check, isFfmpeg: true);
             if (result.Success)
             {
                 IsMediaToolProgressIndeterminate = false;
                 MediaToolDownloadProgress = 100;
+                MediaToolPercentDisplay = "100%";
             }
+        }
+        catch (OperationCanceledException)
+        {
+            MediaToolsFeedback = "Đã hủy tải FFmpeg.";
         }
         finally
         {
+            MediaToolSpeedDisplay = string.Empty;
             IsMediaToolProgressIndeterminate = false;
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RepairYtDlpAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        var ct = ResetMediaToolCts();
+        IsUpdatingMediaTools = true;
+        MediaToolDownloadProgress = 0;
+        MediaToolSpeedDisplay = string.Empty;
+        MediaToolPercentDisplay = string.Empty;
+        IsMediaToolProgressIndeterminate = true;
+        MediaToolsFeedback = "Đang sửa lỗi và cài lại yt-dlp.exe...";
+        var progress = CreateMediaToolProgressReporter();
+        try
+        {
+            var result = await _mediaToolUpdater.RepairYtDlpAsync(progress, ct);
+            MediaToolsFeedback = result.Message;
+            var check = await _mediaToolUpdater.CheckYtDlpUpdateAsync(CancellationToken.None);
+            ApplyRemoteCheckStatus(check, isFfmpeg: false);
+        }
+        catch (OperationCanceledException)
+        {
+            MediaToolsFeedback = "Đã hủy sửa lỗi yt-dlp.";
+        }
+        finally
+        {
+            MediaToolSpeedDisplay = string.Empty;
+            IsMediaToolProgressIndeterminate = false;
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RepairFfmpegAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        var ct = ResetMediaToolCts();
+        IsUpdatingMediaTools = true;
+        MediaToolDownloadProgress = 0;
+        MediaToolSpeedDisplay = string.Empty;
+        MediaToolPercentDisplay = string.Empty;
+        IsMediaToolProgressIndeterminate = true;
+        MediaToolsFeedback = "Đang sửa lỗi và cài lại FFmpeg...";
+        var progress = CreateMediaToolProgressReporter();
+        try
+        {
+            var result = await _mediaToolUpdater.RepairFfmpegAsync(progress, ct);
+            MediaToolsFeedback = result.Message;
+            var check = await _mediaToolUpdater.CheckFfmpegUpdateAsync(CancellationToken.None);
+            ApplyRemoteCheckStatus(check, isFfmpeg: true);
+        }
+        catch (OperationCanceledException)
+        {
+            MediaToolsFeedback = "Đã hủy sửa lỗi FFmpeg.";
+        }
+        finally
+        {
+            MediaToolSpeedDisplay = string.Empty;
+            IsMediaToolProgressIndeterminate = false;
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UninstallYtDlpAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        IsUpdatingMediaTools = true;
+        try
+        {
+            var result = await _mediaToolUpdater.UninstallYtDlpAsync();
+            MediaToolsFeedback = result.Message;
+            var status = await _mediaToolUpdater.GetYtDlpStatusAsync();
+            IsYtDlpInstalled = status.IsInstalled;
+            YtDlpStatusText = FormatToolStatus(status);
+            YtDlpVersionBadge = null;
+        }
+        finally
+        {
+            IsUpdatingMediaTools = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UninstallFfmpegAsync()
+    {
+        if (_mediaToolUpdater is null || IsUpdatingMediaTools)
+        {
+            return;
+        }
+
+        IsUpdatingMediaTools = true;
+        try
+        {
+            var result = await _mediaToolUpdater.UninstallFfmpegAsync();
+            MediaToolsFeedback = result.Message;
+            var status = await _mediaToolUpdater.GetFfmpegStatusAsync();
+            IsFfmpegInstalled = status.IsInstalled;
+            FfmpegStatusText = FormatToolStatus(status);
+            FfmpegVersionBadge = null;
+        }
+        finally
+        {
             IsUpdatingMediaTools = false;
         }
     }
@@ -1812,6 +2044,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
+            _mediaToolCts?.Cancel();
+            _mediaToolCts?.Dispose();
+            _mediaToolCts = null;
             _localization.LanguageChanged -= OnLanguageChanged;
         }
     }

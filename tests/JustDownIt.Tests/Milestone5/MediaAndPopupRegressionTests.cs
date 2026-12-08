@@ -313,6 +313,8 @@ public sealed class MediaAndPopupRegressionTests
     [InlineData("https://www.instagram.com/reel/CxYz123/", null, null, true)]
     [InlineData("https://x.com/user/status/1234567890", null, null, true)]
     [InlineData("https://www.reddit.com/r/videos/comments/abc123/demo/", null, null, true)]
+    [InlineData("https://www.tiktok.com/@creator/video/7412345678901234567", null, null, true)]
+    [InlineData("https://v16-webapp-prime.tiktok.com/video/tos/useast2a/abc/?mime_type=video_mp4", "video", "video/mp4", false)]
     [InlineData("https://cdn.example.com/live/master.m3u8", null, null, true)]
     [InlineData("https://cdn.example.com/release.zip", null, "application/zip", false)]
     public void NamedPipeIpcServer_DetectsExpandedMediaPlatformsAndStreams(
@@ -323,5 +325,84 @@ public sealed class MediaAndPopupRegressionTests
     {
         var result = NamedPipeIpcServer.IsMediaPlatformOrStreamUrl(new Uri(url), streamType, mimeType);
         Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void YtDlpParser_HandlesNullNumericFieldsFromFacebookReelsWithoutCrashing()
+    {
+        const string facebookReelJson = """
+            {
+              "title": "Facebook Reel Demo",
+              "uploader": null,
+              "duration": null,
+              "thumbnail": null,
+              "formats": [
+                {
+                  "format_id": "sd",
+                  "ext": "mp4",
+                  "width": null,
+                  "height": null,
+                  "fps": null,
+                  "vcodec": "avc1",
+                  "acodec": "mp4a",
+                  "filesize": null,
+                  "filesize_approx": null,
+                  "format_note": "SD"
+                },
+                {
+                  "format_id": "hd",
+                  "ext": "mp4",
+                  "width": 720,
+                  "height": 1280,
+                  "fps": 30.0,
+                  "vcodec": "avc1",
+                  "acodec": "mp4a",
+                  "filesize": null,
+                  "filesize_approx": 4200000
+                },
+                {
+                  "format_id": "sb0",
+                  "ext": "mhtml",
+                  "width": 160,
+                  "height": 90,
+                  "vcodec": "none",
+                  "acodec": "none"
+                }
+              ],
+              "subtitles": {}
+            }
+            """;
+
+        var info = YtDlpParser.ParseInfoJson(facebookReelJson, "https://www.facebook.com/reel/1445366010889138");
+        Assert.Equal("Facebook Reel Demo", info.Title);
+        Assert.Null(info.Duration);
+        Assert.Equal(2, info.Formats.Count); // mhtml storyboard filtered out
+        Assert.Equal("hd", info.Formats[0].FormatId);
+        Assert.Equal(1280, info.Formats[0].Height);
+        Assert.Equal("sd", info.Formats[1].FormatId);
+        Assert.Contains("SD", info.Formats[1].DisplayLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void YtDlpMediaEngine_WritesValidRootDomainAndFutureExpiryInNetscapeCookies()
+    {
+        var cookieFile = YtDlpMediaEngine.WriteTemporaryNetscapeCookieFile(
+            "https://www.facebook.com/reel/1445366010889138",
+            "c_user=12345; xs=token_value");
+
+        Assert.NotNull(cookieFile);
+        try
+        {
+            var text = File.ReadAllText(cookieFile!);
+            Assert.Contains(".facebook.com\tTRUE\t/\tTRUE\t2147483647\tc_user\t12345", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(".www.facebook.com", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (File.Exists(cookieFile))
+            {
+                File.Delete(cookieFile);
+            }
+        }
     }
 }

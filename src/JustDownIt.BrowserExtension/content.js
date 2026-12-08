@@ -129,13 +129,48 @@
       thumbnail = `${window.location.protocol}${thumbnail}`;
     }
 
+    const isSpecificTikTokPage = /(?:tiktok\.com\/@[^/?#]+\/(?:video|photo)\/\d+|tiktok\.com\/video\/\d+|tiktok\.com\/t\/[A-Za-z0-9]+)/i.test(pageUrl);
+    const isTikTokFeedPage = /tiktok\.com/i.test(host) && !isSpecificTikTokPage;
+
+    // On TikTok feed pages, never report bare https://www.tiktok.com/ as a yt-dlp video URL;
+    // extract active card permalink or rely on directSources / sniffed network video streams.
+    let resolvedPageUrl = pageUrl;
+    if (isTikTokFeedPage) {
+      const playingVideo = videos.find((v) => !v.paused && !v.ended) || videos[0];
+      if (playingVideo) {
+        let cur = playingVideo;
+        let foundId = "";
+        let foundAuthor = "";
+        for (let d = 0; d < 12 && cur && cur !== document.body; d++) {
+          const xg = (cur.id || "").match(/xgwrapper-\d+-(\d{15,22})/i);
+          if (xg) foundId = xg[1];
+          if (typeof cur.querySelector === "function") {
+            const link = cur.querySelector('a[href*="/video/"]');
+            if (link && link.href && /\/video\/\d+/.test(link.href)) {
+              resolvedPageUrl = link.href.split("?")[0];
+              break;
+            }
+            if (!foundAuthor) {
+              const authorLink = cur.querySelector('a[href^="/@"]');
+              const m = authorLink?.getAttribute("href")?.match(/\/@([A-Za-z0-9._-]+)/);
+              if (m) foundAuthor = m[1];
+            }
+          }
+          cur = cur.parentElement;
+        }
+        if (resolvedPageUrl === pageUrl && foundId) {
+          resolvedPageUrl = `https://www.tiktok.com/@${foundAuthor || "_"}/video/${foundId}`;
+        }
+      }
+    }
+
     const isKnownVideoPage =
       Boolean(ytId) ||
-      /(vimeo\.com\/\d+|tiktok\.com\/.*\/video|facebook\.com\/.*\/(videos|reel|watch)|fb\.watch|instagram\.com\/(reel|p|tv)\/|x\.com\/.*\/status\/|twitter\.com\/.*\/status\/|reddit\.com\/r\/.*\/comments\/|bilibili\.com\/video|dailymotion\.com\/video|twitch\.tv\/videos|kick\.com\/|rumble\.com\/|streamable\.com\/|douyin\.com\/)/i.test(pageUrl) ||
-      videos.length > 0;
+      /(vimeo\.com\/\d+|tiktok\.com\/.*\/video\/\d+|facebook\.com\/.*\/(videos|reel|watch)|fb\.watch|instagram\.com\/(reel|p|tv)\/|x\.com\/.*\/status\/|twitter\.com\/.*\/status\/|reddit\.com\/r\/.*\/comments\/|bilibili\.com\/video|dailymotion\.com\/video|twitch\.tv\/videos|kick\.com\/|rumble\.com\/|streamable\.com\/|douyin\.com\/)/i.test(resolvedPageUrl) ||
+      (!isTikTokFeedPage && videos.length > 0);
 
     return {
-      pageUrl,
+      pageUrl: resolvedPageUrl,
       host,
       title,
       thumbnail,

@@ -212,4 +212,114 @@ public sealed class UiAndMediaUpgradesTests : IDisposable
         Assert.Equal("TOR", torRow.FileTypeBadgeText);
         Assert.Equal(SymbolRegular.Globe24, torRow.FileTypeSymbol);
     }
+
+    private sealed class CountingToolServerHandler(byte[] zipPayload, string etag) : HttpMessageHandler
+    {
+        public int GetDownloadCount { get; private set; }
+        public int HeadCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Head)
+            {
+                HeadCount++;
+                var headRes = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([])
+                };
+                headRes.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(etag);
+                headRes.Content.Headers.ContentLength = zipPayload.Length;
+                headRes.Content.Headers.LastModified = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+                return Task.FromResult(headRes);
+            }
+
+            GetDownloadCount++;
+            var content = new ByteArrayContent(zipPayload);
+            content.Headers.ContentLength = zipPayload.Length;
+            content.Headers.LastModified = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+            var res = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            res.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(etag);
+            return Task.FromResult(res);
+        }
+    }
+
+    [Fact]
+    public async Task MediaToolUpdaterService_RepairAndUninstallWorkCleanly()
+    {
+        var zipBytes = CreateFakeFfmpegZipBytes();
+        using var handler = new CountingToolServerHandler(zipBytes, "\"v1\"");
+        using var updater = new MediaToolUpdaterService(
+            baseDirectoryOverride: _tempDir,
+            httpHandler: handler,
+            ffmpegZipUrl: "https://cdn.example.com/ffmpeg.zip");
+
+        // Initial install
+        var install = await updater.UpdateFfmpegAsync();
+        Assert.True(install.Success, install.Message);
+        Assert.Equal(1, handler.GetDownloadCount);
+        Assert.True(File.Exists(Path.Combine(_tempDir, "bin", "ffmpeg.exe")));
+
+        // Leave a stale temp file and invoke Repair -> cleans temp and forces fresh re-download
+        var staleTmp = Path.Combine(_tempDir, "bin", "ffmpeg.exe.tmp");
+        await File.WriteAllTextAsync(staleTmp, "broken");
+
+        var repair = await updater.RepairFfmpegAsync();
+        Assert.True(repair.Success, repair.Message);
+        Assert.Equal(2, handler.GetDownloadCount);
+        Assert.False(File.Exists(staleTmp));
+
+        // Uninstall removes ffmpeg.exe cleanly
+        var uninstall = await updater.UninstallFfmpegAsync();
+        Assert.True(uninstall.Success, uninstall.Message);
+        Assert.False(File.Exists(Path.Combine(_tempDir, "bin", "ffmpeg.exe")));
+    }
+
+    [Fact]
+    public void MediaToolUpdaterService_SkipsRedundantFfmpegDownloadWhenBuildDateOrFingerprintMatchesRemote()
+    {
+        var fakeExe = Path.Combine(_tempDir, "ffmpeg.exe");
+        File.WriteAllBytes(fakeExe, [1, 2, 3, 4]);
+
+        var remoteSameDay = new MediaToolUpdaterService.RemoteReleaseProbe(
+            LatestLabel: "2026-12-08",
+            Fingerprint: "latest|2026-12-08T12:00:00Z|12345",
+            SizeBytes: 12345,
+            PublishedAtUtc: new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero),
+            DirectDownloadUrl: null);
+
+        Assert.True(MediaToolUpdaterService.IsToolUpToDate(
+            installedVersion: "N-123456-gabcdef01-20261208",
+            executablePath: fakeExe,
+            manifestEntry: null,
+            remote: remoteSameDay,
+            isFfmpeg: true));
+
+        var remoteNewer = new MediaToolUpdaterService.RemoteReleaseProbe(
+            LatestLabel: "2026-12-15",
+            Fingerprint: "latest|2026-12-15T12:00:00Z|99999",
+            SizeBytes: 99999,
+            PublishedAtUtc: new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero),
+            DirectDownloadUrl: null);
+
+        Assert.False(MediaToolUpdaterService.IsToolUpToDate(
+            installedVersion: "N-123456-gabcdef01-20261208",
+            executablePath: fakeExe,
+            manifestEntry: null,
+            remote: remoteNewer,
+            isFfmpeg: true));
+
+        // Exact manifest fingerprint match skips download even without date in version string
+        var manifest = new MediaToolUpdaterService.ToolManifestEntry
+        {
+            InstalledVersion = "7.1-essentials",
+            RemoteFingerprint = "latest|2026-12-15T12:00:00Z|99999",
+            FileLength = 4
+        };
+        Assert.True(MediaToolUpdaterService.IsToolUpToDate(
+            installedVersion: "7.1-essentials",
+            executablePath: fakeExe,
+            manifestEntry: manifest,
+            remote: remoteNewer,
+            isFfmpeg: true));
+    }
 }

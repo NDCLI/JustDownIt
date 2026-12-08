@@ -101,6 +101,71 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             throw new FileNotFoundException($"yt-dlp.exe not found at '{expectedPath}'.", expectedPath);
         }
 
+        var isYouTube = IsYouTubeUrl(validatedUrl);
+        var attempts = new List<(bool UseCookies, string? YouTubeExtractorArgs)>();
+
+        if (isYouTube)
+        {
+            // YouTube public videos work most reliably without raw browser cookies (which trigger PO-token/JS challenge format blocks);
+            // fall back to alternate YouTube clients, then cookies if video is private/age-gated.
+            attempts.Add((false, null));
+            attempts.Add((false, "youtube:player_client=android_vr,tv_embedded,web"));
+            if (!string.IsNullOrWhiteSpace(cookies))
+            {
+                attempts.Add((true, null));
+            }
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(cookies))
+            {
+                attempts.Add((true, null));
+            }
+
+            attempts.Add((false, null));
+        }
+
+        Exception? lastFailure = null;
+        foreach (var (useCookies, ytArgs) in attempts)
+        {
+            var (exitCode, stdout, stderr) = await RunYtDlpProbeOnceAsync(
+                ytDlpExe,
+                validatedUrl,
+                useCookies ? cookies : null,
+                referer,
+                userAgent,
+                ytArgs,
+                ct).ConfigureAwait(false);
+
+            if (exitCode == 0 && !string.IsNullOrWhiteSpace(stdout))
+            {
+                var info = YtDlpParser.ParseInfoJson(stdout, validatedUrl);
+                if (info.Formats.Count > 0 || ReferenceEquals(ytArgs, attempts[^1].YouTubeExtractorArgs))
+                {
+                    return info;
+                }
+
+                // Got metadata with 0 formats -> try next strategy if available, keeping this as fallback.
+                lastFailure = new InvalidOperationException("No downloadable formats found in this client profile.");
+                continue;
+            }
+
+            var summary = ExtractCleanErrorMessage(stderr, exitCode);
+            lastFailure = new InvalidOperationException($"yt-dlp probe failed: {summary}");
+        }
+
+        throw lastFailure ?? new InvalidOperationException("yt-dlp probe failed.");
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunYtDlpProbeOnceAsync(
+        string ytDlpExe,
+        string validatedUrl,
+        string? cookies,
+        string? referer,
+        string? userAgent,
+        string? extractorArgs,
+        CancellationToken ct)
+    {
         var startInfo = new ProcessStartInfo
         {
             FileName = ytDlpExe,
@@ -112,6 +177,15 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         };
         startInfo.ArgumentList.Add("-J");
         startInfo.ArgumentList.Add("--no-playlist");
+        startInfo.ArgumentList.Add("--skip-download");
+        startInfo.ArgumentList.Add("--ignore-no-formats-error");
+        startInfo.ArgumentList.Add("--no-warnings");
+
+        if (!string.IsNullOrWhiteSpace(extractorArgs))
+        {
+            startInfo.ArgumentList.Add("--extractor-args");
+            startInfo.ArgumentList.Add(extractorArgs);
+        }
 
         if (!string.IsNullOrWhiteSpace(referer))
         {
@@ -150,14 +224,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             await process.WaitForExitAsync(ct).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-            {
-                var summary = ExtractCleanErrorMessage(stderr, process.ExitCode);
-                throw new InvalidOperationException($"yt-dlp probe failed: {summary}");
-            }
-
-            return YtDlpParser.ParseInfoJson(stdout, validatedUrl);
+            return (process.ExitCode, stdout, stderr);
         }
         catch (OperationCanceledException)
         {
@@ -168,6 +235,18 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         {
             TryDeleteTempFile(tempCookieFile);
         }
+    }
+
+    internal static bool IsYouTubeUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        return host == "youtu.be" || host.EndsWith(".youtu.be", StringComparison.Ordinal) ||
+               host == "youtube.com" || host.EndsWith(".youtube.com", StringComparison.Ordinal);
     }
 
     public string BuildDownloadArguments(MediaDownloadRequest request, string? ffmpegDirectory = null)
@@ -378,88 +457,152 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             $"Starting yt-dlp media download ({(ffmpegDir is not null ? "FFmpeg enabled" : "progressive mode without FFmpeg")}): {validatedUrl}",
             ct).ConfigureAwait(false);
 
-        var argList = BuildDownloadArgumentList(request, ffmpegDir);
-
-        string? tempCookieFile = null;
-        var insertAt = Math.Max(0, argList.Count - 2); // Insert before "--" and URL
-        if (!string.IsNullOrWhiteSpace(request.Referer))
+        var isYouTube = IsYouTubeUrl(validatedUrl);
+        var downloadAttempts = new List<(bool UseCookies, string? ExtractorArgs, bool RelaxedFormat)>();
+        if (isYouTube)
         {
-            argList.Insert(insertAt++, "--referer");
-            argList.Insert(insertAt++, request.Referer.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.UserAgent))
-        {
-            argList.Insert(insertAt++, "--user-agent");
-            argList.Insert(insertAt++, request.UserAgent.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.Cookies))
-        {
-            tempCookieFile = WriteTemporaryNetscapeCookieFile(validatedUrl, request.Cookies);
-            if (!string.IsNullOrWhiteSpace(tempCookieFile))
+            downloadAttempts.Add((false, null, false));
+            downloadAttempts.Add((false, "youtube:player_client=android_vr,tv_embedded,web", true));
+            if (!string.IsNullOrWhiteSpace(request.Cookies))
             {
-                argList.Insert(insertAt++, "--cookies");
-                argList.Insert(insertAt++, tempCookieFile);
+                downloadAttempts.Add((true, null, true));
             }
         }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(request.Cookies))
+            {
+                downloadAttempts.Add((true, null, false));
+            }
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = ytDlpExe,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8
-        };
-        foreach (var arg in argList)
-        {
-            startInfo.ArgumentList.Add(arg);
+            downloadAttempts.Add((false, null, false));
+            downloadAttempts.Add((false, null, true));
         }
-
-        using var process = new Process { StartInfo = startInfo };
 
         try
         {
-            process.Start();
-            // Drain stderr concurrently to prevent pipe buffer deadlocks on verbose warnings.
-            var stderrTask = process.StandardError.ReadToEndAsync(ct);
-            long lastDbPersistTick = 0;
+            var lastExitCode = -1;
+            var lastErr = string.Empty;
 
-            while (await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+            foreach (var (useCookies, extractorArgs, relaxedFormat) in downloadAttempts)
             {
-                ct.ThrowIfCancellationRequested();
+                var attemptReq = relaxedFormat && string.IsNullOrWhiteSpace(request.AudioExtractFormat)
+                    ? request with { FormatId = null }
+                    : request;
+                var argList = BuildDownloadArgumentList(attemptReq, ffmpegDir);
 
-                if (TryExtractDestinationPath(line, out var outputPath))
+                if (relaxedFormat && string.IsNullOrWhiteSpace(request.AudioExtractFormat))
                 {
-                    item.FinalPath = outputPath;
-                    item.Filename = Path.GetFileName(outputPath);
+                    var fIdx = argList.IndexOf("-f");
+                    if (fIdx >= 0 && fIdx + 1 < argList.Count)
+                    {
+                        argList[fIdx + 1] = ffmpegDir is not null ? "bv*+ba/b" : "b[ext=mp4]/b";
+                    }
                 }
 
-                if (YtDlpParser.TryParseProgressLine(line, out var update) && update is not null)
+                string? tempCookieFile = null;
+                var insertAt = Math.Max(0, argList.Count - 2); // Insert before "--" and URL
+                if (!string.IsNullOrWhiteSpace(extractorArgs))
                 {
-                    item.TotalBytes = update.TotalBytes ?? item.TotalBytes;
-                    item.DownloadedBytes = update.DownloadedBytes ?? item.DownloadedBytes;
-                    item.UpdatedAt = DateTimeOffset.UtcNow;
-                    progress?.Report(update);
+                    argList.Insert(insertAt++, "--extractor-args");
+                    argList.Insert(insertAt++, extractorArgs);
+                }
 
-                    var nowTick = Environment.TickCount64;
-                    if (nowTick - lastDbPersistTick >= 750 || update.Percent >= 99.9)
+                if (!string.IsNullOrWhiteSpace(request.Referer))
+                {
+                    argList.Insert(insertAt++, "--referer");
+                    argList.Insert(insertAt++, request.Referer.Trim());
+                }
+
+                if (!string.IsNullOrWhiteSpace(request.UserAgent))
+                {
+                    argList.Insert(insertAt++, "--user-agent");
+                    argList.Insert(insertAt++, request.UserAgent.Trim());
+                }
+
+                if (useCookies && !string.IsNullOrWhiteSpace(request.Cookies))
+                {
+                    tempCookieFile = WriteTemporaryNetscapeCookieFile(validatedUrl, request.Cookies);
+                    if (!string.IsNullOrWhiteSpace(tempCookieFile))
                     {
-                        lastDbPersistTick = nowTick;
-                        await _downloadRepository.UpdateProgressAsync(item.Id, item.DownloadedBytes, DownloadStatus.Downloading, ct)
-                            .ConfigureAwait(false);
+                        argList.Insert(insertAt++, "--cookies");
+                        argList.Insert(insertAt++, tempCookieFile);
                     }
+                }
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = ytDlpExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                foreach (var arg in argList)
+                {
+                    startInfo.ArgumentList.Add(arg);
+                }
+
+                using var process = new Process { StartInfo = startInfo };
+                try
+                {
+                    process.Start();
+                    // Drain stderr concurrently to prevent pipe buffer deadlocks on verbose warnings.
+                    var stderrTask = process.StandardError.ReadToEndAsync(ct);
+                    long lastDbPersistTick = 0;
+
+                    while (await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        if (TryExtractDestinationPath(line, out var outputPath))
+                        {
+                            item.FinalPath = outputPath;
+                            item.Filename = Path.GetFileName(outputPath);
+                        }
+
+                        if (YtDlpParser.TryParseProgressLine(line, out var update) && update is not null)
+                        {
+                            item.TotalBytes = update.TotalBytes ?? item.TotalBytes;
+                            item.DownloadedBytes = update.DownloadedBytes ?? item.DownloadedBytes;
+                            item.UpdatedAt = DateTimeOffset.UtcNow;
+                            progress?.Report(update);
+
+                            var nowTick = Environment.TickCount64;
+                            if (nowTick - lastDbPersistTick >= 750 || update.Percent >= 99.9)
+                            {
+                                lastDbPersistTick = nowTick;
+                                await _downloadRepository.UpdateProgressAsync(item.Id, item.DownloadedBytes, DownloadStatus.Downloading, ct)
+                                    .ConfigureAwait(false);
+                            }
+                        }
+                    }
+
+                    await process.WaitForExitAsync(ct).ConfigureAwait(false);
+                    lastErr = await stderrTask.ConfigureAwait(false);
+                    lastExitCode = process.ExitCode;
+
+                    if (lastExitCode == 0)
+                    {
+                        break;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    TryKillProcessTree(process);
+                    throw;
+                }
+                finally
+                {
+                    TryDeleteTempFile(tempCookieFile);
                 }
             }
 
-            await process.WaitForExitAsync(ct).ConfigureAwait(false);
-            var err = await stderrTask.ConfigureAwait(false);
-            if (process.ExitCode != 0)
+            if (lastExitCode != 0)
             {
                 item.Status = DownloadStatus.Failed;
-                item.ErrorMessage = ExtractCleanErrorMessage(err, process.ExitCode);
+                item.ErrorMessage = ExtractCleanErrorMessage(lastErr, lastExitCode);
                 await _downloadRepository.AppendLogAsync(item.Id, "Error", item.ErrorMessage, CancellationToken.None).ConfigureAwait(false);
             }
             else
@@ -485,12 +628,10 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         }
         catch (OperationCanceledException)
         {
-            TryKillProcessTree(process);
             item.Status = DownloadStatus.Canceled;
         }
         finally
         {
-            TryDeleteTempFile(tempCookieFile);
             item.UpdatedAt = DateTimeOffset.UtcNow;
             await _downloadRepository.UpsertAsync(item, CancellationToken.None).ConfigureAwait(false);
         }
@@ -568,6 +709,11 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         }
 
         var host = uri.Host;
+        if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && host.Count(static c => c == '.') >= 2)
+        {
+            host = host[4..];
+        }
+
         var domain = host.StartsWith('.') ? host : "." + host;
         var isSecure = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? "TRUE" : "FALSE";
         var sb = new StringBuilder();
@@ -589,7 +735,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                 continue;
             }
 
-            sb.Append(domain).Append("\tTRUE\t/\t").Append(isSecure).Append("\t0\t")
+            sb.Append(domain).Append("\tTRUE\t/\t").Append(isSecure).Append("\t2147483647\t")
                 .Append(name).Append('\t').AppendLine(value);
             count++;
         }

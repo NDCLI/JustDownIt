@@ -235,7 +235,7 @@ public sealed class ModeAnimationExtensionAndWidgetTests : IDisposable
         {
             var content = File.ReadAllText(cookiePath!);
             Assert.Contains("# Netscape HTTP Cookie File", content, StringComparison.Ordinal);
-            Assert.Contains(".www.youtube.com\tTRUE\t/\tTRUE\t0\tSID\ttest123", content, StringComparison.Ordinal);
+            Assert.Contains(".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\ttest123", content, StringComparison.Ordinal);
             Assert.Contains("HSID\txyz789", content, StringComparison.Ordinal);
         }
         finally

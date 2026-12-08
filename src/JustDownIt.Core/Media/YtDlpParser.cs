@@ -19,57 +19,61 @@ public static partial class YtDlpParser
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
-        var title = root.TryGetProperty("title", out var tProp) && tProp.ValueKind == JsonValueKind.String
-            ? tProp.GetString() ?? "Untitled Media"
-            : "Untitled Media";
-
-        var uploader = root.TryGetProperty("uploader", out var uProp) && uProp.ValueKind == JsonValueKind.String
-            ? uProp.GetString()
+        var title = TryGetString(root, "title") ?? "Untitled Media";
+        var uploader = TryGetString(root, "uploader") ?? TryGetString(root, "channel");
+        var durationSecs = TryGetDouble(root, "duration");
+        TimeSpan? duration = durationSecs.HasValue && durationSecs.Value >= 0
+            ? TimeSpan.FromSeconds(durationSecs.Value)
             : null;
-
-        TimeSpan? duration = root.TryGetProperty("duration", out var dProp) && dProp.TryGetDouble(out var secs)
-            ? TimeSpan.FromSeconds(secs)
-            : null;
-
-        var thumbnail = root.TryGetProperty("thumbnail", out var thProp) && thProp.ValueKind == JsonValueKind.String
-            ? thProp.GetString()
-            : null;
+        var thumbnail = TryGetString(root, "thumbnail");
 
         var formats = new List<MediaFormatOption>();
         if (root.TryGetProperty("formats", out var fArray) && fArray.ValueKind == JsonValueKind.Array)
         {
             foreach (var f in fArray.EnumerateArray())
             {
-                var formatId = f.TryGetProperty("format_id", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                if (f.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var formatId = TryGetString(f, "format_id") ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(formatId))
                 {
                     continue;
                 }
 
-                var ext = f.TryGetProperty("ext", out var extProp) ? extProp.GetString() ?? "mp4" : "mp4";
-                int? width = f.TryGetProperty("width", out var wProp) && wProp.TryGetInt32(out var w) ? w : null;
-                int? height = f.TryGetProperty("height", out var hProp) && hProp.TryGetInt32(out var h) ? h : null;
-                double? fps = f.TryGetProperty("fps", out var fpsProp) && fpsProp.TryGetDouble(out var fv) ? fv : null;
-                var vcodec = f.TryGetProperty("vcodec", out var vcProp) ? vcProp.GetString() : null;
-                var acodec = f.TryGetProperty("acodec", out var acProp) ? acProp.GetString() : null;
-                var hdr = f.TryGetProperty("dynamic_range", out var drProp) ? drProp.GetString() : null;
+                var ext = TryGetString(f, "ext") ?? "mp4";
+                var vcodec = TryGetString(f, "vcodec");
+                var acodec = TryGetString(f, "acodec");
 
-                long? size = null;
-                if (f.TryGetProperty("filesize", out var fsProp) && fsProp.TryGetInt64(out var fs))
+                // Skip storyboard/thumbnail-only mhtml entries that cannot be downloaded as video/audio.
+                if (string.Equals(ext, "mhtml", StringComparison.OrdinalIgnoreCase))
                 {
-                    size = fs;
-                }
-                else if (f.TryGetProperty("filesize_approx", out var fsaProp) && fsaProp.TryGetInt64(out var fsa))
-                {
-                    size = fsa;
+                    continue;
                 }
 
-                var resLabel = height.HasValue ? $"{height.Value}p" : "Audio";
+                var width = TryGetInt32(f, "width");
+                var height = TryGetInt32(f, "height");
+                var fps = TryGetDouble(f, "fps");
+                var hdr = TryGetString(f, "dynamic_range");
+                var size = TryGetInt64(f, "filesize") ?? TryGetInt64(f, "filesize_approx");
+                var formatNote = TryGetString(f, "format_note");
+
+                var resLabel = height is > 0
+                    ? $"{height.Value}p"
+                    : (!string.IsNullOrWhiteSpace(formatNote) ? formatNote : "Audio");
                 var fpsLabel = fps.HasValue && fps.Value >= 48 ? $"{Math.Round(fps.Value)}fps" : string.Empty;
                 var hdrLabel = !string.IsNullOrWhiteSpace(hdr) && !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase)
                     ? hdr
                     : string.Empty;
-                var display = string.Join(" · ", new[] { resLabel, ext.ToUpperInvariant(), fpsLabel, hdrLabel, vcodec ?? acodec ?? string.Empty }
+                var codecLabel = !string.IsNullOrWhiteSpace(vcodec) && !string.Equals(vcodec, "none", StringComparison.OrdinalIgnoreCase)
+                    ? vcodec
+                    : (!string.IsNullOrWhiteSpace(acodec) && !string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase)
+                        ? acodec
+                        : string.Empty);
+
+                var display = string.Join(" · ", new[] { resLabel, ext.ToUpperInvariant(), fpsLabel, hdrLabel, codecLabel }
                     .Where(static s => !string.IsNullOrWhiteSpace(s) && !string.Equals(s, "none", StringComparison.OrdinalIgnoreCase)));
 
                 formats.Add(new MediaFormatOption(formatId, ext, height, width, fps, vcodec, acodec, hdr, size, display));
@@ -88,6 +92,79 @@ public static partial class YtDlpParser
         }
 
         return new MediaInfo(sourceUrl, title, uploader, duration, thumbnail, formats, subtitles);
+    }
+
+    private static string? TryGetString(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind switch
+        {
+            JsonValueKind.String => prop.GetString(),
+            JsonValueKind.Number => prop.GetRawText(),
+            _ => null
+        };
+    }
+
+    private static int? TryGetInt32(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Number)
+        {
+            if (prop.TryGetInt32(out var iv))
+            {
+                return iv;
+            }
+
+            if (prop.TryGetDouble(out var dv) && double.IsFinite(dv))
+            {
+                return (int)Math.Round(dv);
+            }
+        }
+
+        return null;
+    }
+
+    private static long? TryGetInt64(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Number)
+        {
+            if (prop.TryGetInt64(out var lv))
+            {
+                return lv;
+            }
+
+            if (prop.TryGetDouble(out var dv) && double.IsFinite(dv))
+            {
+                return (long)Math.Round(dv);
+            }
+        }
+
+        return null;
+    }
+
+    private static double? TryGetDouble(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var dv) && double.IsFinite(dv)
+            ? dv
+            : null;
     }
 
     public static bool TryParseProgressLine(string? line, out MediaProgressUpdate? update)

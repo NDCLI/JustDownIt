@@ -939,65 +939,181 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Full Media Tools Management Card (yt-dlp & FFmpeg) -->
                             <Border Style="{StaticResource AppCardStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <TextBlock Text="{loc:Loc Settings_MediaToolsTitle}"
-                                                   FontSize="{DynamicResource App.FontSize.Subtitle}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource App.TextPrimary}" />
-                                        <controls:SettingHelpBadge Title="{loc:Loc Settings_MediaToolsTitle}" Description="{loc:Loc Help_MediaTools}" />
+                                    <DockPanel Margin="0,0,0,12">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <ui:Button Command="{Binding OpenMediaToolsFolderCommand}"
+                                                       Padding="9,5"
+                                                       Margin="0,0,6,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="FolderOpen24" FontSize="14" Margin="0,0,5,0" />
+                                                    <TextBlock Text="{loc:Loc Settings_MediaToolsOpenFolder}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </ui:Button>
+                                            <ui:Button Command="{Binding CheckMediaToolsCommand}"
+                                                       IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                       Padding="9,5">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="ArrowSync24" FontSize="14" Margin="0,0,5,0" />
+                                                    <TextBlock Text="{loc:Loc Settings_MediaToolsCheck}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </ui:Button>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Settings_MediaToolsTitle}"
+                                                       FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource App.TextPrimary}" />
+                                            <controls:SettingHelpBadge Title="{loc:Loc Settings_MediaToolsTitle}" Description="{loc:Loc Help_MediaTools}" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <!-- yt-dlp Row -->
+                                    <Border Background="{DynamicResource App.CardInnerBg}"
+                                            BorderBrush="{DynamicResource App.CardBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="12,9"
+                                            Margin="0,0,0,8">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:Button Content="{Binding YtDlpButtonLabel}"
+                                                           Appearance="Primary"
+                                                           Command="{Binding UpdateYtDlpCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Padding="10,5"
+                                                           Margin="0,0,6,0" />
+                                                <ui:Button Content="{loc:Loc Settings_MediaToolsRepair}"
+                                                           Command="{Binding RepairYtDlpCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Visibility="{Binding IsYtDlpInstalled, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                           Padding="9,5"
+                                                           Margin="0,0,6,0" />
+                                                <ui:Button Content="{loc:Loc Settings_MediaToolsUninstall}"
+                                                           Appearance="Danger"
+                                                           Command="{Binding UninstallYtDlpCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Visibility="{Binding IsYtDlpInstalled, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                           Padding="9,5" />
+                                            </StackPanel>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="yt-dlp" FontWeight="Bold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,8,0" />
+                                                    <Border Background="{DynamicResource App.AccentSubtleBrush}"
+                                                            CornerRadius="8"
+                                                            Padding="7,1"
+                                                            Visibility="{Binding YtDlpVersionBadge, Converter={StaticResource NullToVisibilityConverter}}">
+                                                        <TextBlock Text="{Binding YtDlpVersionBadge}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource App.AccentVividBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding YtDlpStatusText}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource App.TextSecondary}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+
+                                    <!-- FFmpeg Row -->
+                                    <Border Background="{DynamicResource App.CardInnerBg}"
+                                            BorderBrush="{DynamicResource App.CardBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="12,9"
+                                            Margin="0,0,0,10">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:Button Content="{Binding FfmpegButtonLabel}"
+                                                           Appearance="Primary"
+                                                           Command="{Binding UpdateFfmpegCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Padding="10,5"
+                                                           Margin="0,0,6,0" />
+                                                <ui:Button Content="{loc:Loc Settings_MediaToolsRepair}"
+                                                           Command="{Binding RepairFfmpegCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Visibility="{Binding IsFfmpegInstalled, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                           Padding="9,5"
+                                                           Margin="0,0,6,0" />
+                                                <ui:Button Content="{loc:Loc Settings_MediaToolsUninstall}"
+                                                           Appearance="Danger"
+                                                           Command="{Binding UninstallFfmpegCommand}"
+                                                           IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
+                                                           Visibility="{Binding IsFfmpegInstalled, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                           Padding="9,5" />
+                                            </StackPanel>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="FFmpeg" FontWeight="Bold" Foreground="{DynamicResource App.TextPrimary}" Margin="0,0,8,0" />
+                                                    <Border Background="{DynamicResource App.AccentSubtleBrush}"
+                                                            CornerRadius="8"
+                                                            Padding="7,1"
+                                                            Visibility="{Binding FfmpegVersionBadge, Converter={StaticResource NullToVisibilityConverter}}">
+                                                        <TextBlock Text="{Binding FfmpegVersionBadge}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource App.AccentVividBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding FfmpegStatusText}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource App.TextSecondary}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+
+                                    <!-- Live Download Progress Bar + Speed / ETA + Cancel -->
+                                    <StackPanel Visibility="{Binding IsUpdatingMediaTools, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                Margin="0,0,0,8">
+                                        <DockPanel Margin="0,0,0,5">
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding MediaToolSpeedDisplay}"
+                                                           FontSize="11.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource App.AccentVividBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,8,0"
+                                                           Visibility="{Binding MediaToolSpeedDisplay, Converter={StaticResource NullToVisibilityConverter}}" />
+                                                <TextBlock Text="{Binding MediaToolPercentDisplay}"
+                                                           FontSize="11.5"
+                                                           FontWeight="Bold"
+                                                           Foreground="{DynamicResource App.TextPrimary}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"
+                                                           Visibility="{Binding MediaToolPercentDisplay, Converter={StaticResource NullToVisibilityConverter}}" />
+                                                <ui:Button Content="{loc:Loc Common_Cancel}"
+                                                           Command="{Binding CancelMediaToolOperationCommand}"
+                                                           Padding="8,2"
+                                                           FontSize="11" />
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding MediaToolsFeedback}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource App.TextSecondary}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <ProgressBar Minimum="0"
+                                                     Maximum="100"
+                                                     Value="{Binding MediaToolDownloadProgress, Mode=OneWay}"
+                                                     IsIndeterminate="{Binding IsMediaToolProgressIndeterminate, Mode=OneWay}"
+                                                     Height="8"
+                                                     Foreground="{DynamicResource App.ProgressFillBrush}" />
                                     </StackPanel>
 
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="yt-dlp:" FontWeight="SemiBold" Foreground="{DynamicResource App.TextSecondary}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding YtDlpStatusText}" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="FFmpeg:" FontWeight="SemiBold" Foreground="{DynamicResource App.TextSecondary}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding FfmpegStatusText}" Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-
-                                    <WrapPanel Margin="0,0,0,8">
-                                        <ui:Button Content="{loc:Loc Settings_MediaToolsCheck}"
-                                                   Command="{Binding CheckMediaToolsCommand}"
-                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
-                                                   Margin="0,0,8,6" />
-                                        <ui:Button Content="{Binding YtDlpButtonLabel}"
-                                                   Appearance="Primary"
-                                                   Command="{Binding UpdateYtDlpCommand}"
-                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
-                                                   Margin="0,0,8,6" />
-                                        <ui:Button Content="{Binding FfmpegButtonLabel}"
-                                                   Appearance="Secondary"
-                                                   Command="{Binding UpdateFfmpegCommand}"
-                                                   IsEnabled="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolConverter}}"
-                                                   Margin="0,0,0,6" />
-                                    </WrapPanel>
-
-                                    <ProgressBar Minimum="0"
-                                                 Maximum="100"
-                                                 Value="{Binding MediaToolDownloadProgress, Mode=OneWay}"
-                                                 IsIndeterminate="{Binding IsMediaToolProgressIndeterminate, Mode=OneWay}"
-                                                 Height="7"
-                                                 Margin="0,0,0,6"
-                                                 Foreground="{DynamicResource App.ProgressFillBrush}"
-                                                 Visibility="{Binding IsUpdatingMediaTools, Converter={StaticResource BoolToVisibilityConverter}}" />
-
+                                    <!-- Result Feedback Line (when idle) -->
                                     <TextBlock Text="{Binding MediaToolsFeedback}"
                                                FontSize="{DynamicResource App.FontSize.Xs}"
                                                Foreground="#60A5FA"
                                                TextWrapping="Wrap"
-                                               Visibility="{Binding MediaToolsFeedback, Converter={StaticResource NullToVisibilityConverter}}" />
+                                               Visibility="{Binding IsUpdatingMediaTools, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

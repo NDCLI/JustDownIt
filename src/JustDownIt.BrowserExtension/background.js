@@ -555,7 +555,12 @@ function detectStreamType(url, contentType) {
     return "dash";
   }
 
-  if (lowerMime.startsWith("video/") || /\.(mp4|mkv|webm|ts)(\?|$)/i.test(lowerUrl)) {
+  if (
+    lowerMime.startsWith("video/") ||
+    /\.(mp4|mkv|webm|ts)(\?|$)/i.test(lowerUrl) ||
+    lowerUrl.includes("mime_type=video_mp4") ||
+    lowerUrl.includes("/video/tos/")
+  ) {
     return "video";
   }
 

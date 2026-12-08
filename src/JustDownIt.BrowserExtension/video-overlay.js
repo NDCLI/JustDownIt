@@ -169,12 +169,155 @@
     return valid[0];
   }
 
+  function isSpecificPlatformVideoUrl(urlStr, host) {
+    if (!urlStr) return false;
+    if (/(?:^|\.)youtube\.com$|^youtu\.be$/i.test(host)) {
+      return /(?:[?&]v=[A-Za-z0-9_-]{6,}|\/(?:shorts|live|embed)\/[A-Za-z0-9_-]{6,}|youtu\.be\/[A-Za-z0-9_-]{6,})/i.test(urlStr);
+    }
+    if (/(?:^|\.)tiktok\.com$/i.test(host)) {
+      return /(?:\/@[^/?#]+\/(?:video|photo)\/\d+|\/video\/\d+|\/t\/[A-Za-z0-9]+)/i.test(urlStr);
+    }
+    if (/(?:^|\.)facebook\.com$|^fb\.watch$/i.test(host)) {
+      return /(?:\/reel\/\d+|\/videos\/\d+|[?&]v=\d+|\/share\/[rv]\/|fb\.watch\/)/i.test(urlStr);
+    }
+    if (/(?:^|\.)instagram\.com$/i.test(host)) {
+      return /\/(?:reel|p|tv)\/[A-Za-z0-9_-]+/i.test(urlStr);
+    }
+    if (/(?:^|\.)(?:x|twitter)\.com$/i.test(host)) {
+      return /\/status\/\d+/i.test(urlStr);
+    }
+    if (/(?:^|\.)reddit\.com$/i.test(host)) {
+      return /\/comments\/[a-z0-9]+/i.test(urlStr);
+    }
+    return true;
+  }
+
+  function resolveFeedCardContext(el, pageUrl, host) {
+    let resolvedUrl = "";
+    let cardTitle = "";
+    if (!el) return { resolvedUrl, cardTitle };
+
+    const isTikTok = /(?:^|\.)tiktok\.com$/i.test(host);
+    const isFacebook = /(?:^|\.)facebook\.com$/i.test(host);
+    const isInstagram = /(?:^|\.)instagram\.com$/i.test(host);
+    const isX = /(?:^|\.)(?:x|twitter)\.com$/i.test(host);
+    const isReddit = /(?:^|\.)reddit\.com$/i.test(host);
+    const isYouTube = /(?:^|\.)youtube\.com$/i.test(host);
+
+    const toAbs = (href) => {
+      try {
+        return new URL(href, window.location.origin).href;
+      } catch {
+        return "";
+      }
+    };
+
+    let node = el;
+    let foundVideoId = "";
+    let foundAuthor = "";
+
+    for (let depth = 0; depth < 14 && node && node !== document.body && node !== document.documentElement; depth++) {
+      // Check element IDs & data attributes (TikTok uses xgwrapper-0-<19digitId> / data-item-id / data-aweme-id)
+      if (isTikTok && !foundVideoId) {
+        const idStr = node.id || "";
+        const xgMatch = idStr.match(/(?:xgwrapper-\d+-|video[-_])(\d{15,22})/i);
+        if (xgMatch) {
+          foundVideoId = xgMatch[1];
+        } else {
+          for (const attr of ["data-item-id", "data-aweme-id", "data-video-id", "data-id"]) {
+            const val = node.getAttribute?.(attr) || "";
+            if (/^\d{15,22}$/.test(val)) {
+              foundVideoId = val;
+              break;
+            }
+          }
+        }
+      }
+
+      if (typeof node.querySelectorAll === "function") {
+        // Extract TikTok author & caption from the active feed card
+        if (isTikTok) {
+          if (!foundAuthor) {
+            const authorEl =
+              node.querySelector('[data-e2e="video-author-uniqueid"], [data-e2e="browse-username"], a[href^="/@"]');
+            const rawAuthor = authorEl?.getAttribute?.("href")?.match(/\/@([A-Za-z0-9._-]+)/)?.[1] ||
+              authorEl?.textContent?.trim()?.replace(/^@/, "");
+            if (rawAuthor && /^[A-Za-z0-9._-]+$/.test(rawAuthor)) {
+              foundAuthor = rawAuthor;
+            }
+          }
+          if (!cardTitle) {
+            const descEl = node.querySelector('[data-e2e="video-desc"], [data-e2e="browse-video-desc"], [data-e2e="new-desc-span"]');
+            const txt = descEl?.textContent?.trim();
+            if (txt) cardTitle = txt.slice(0, 90);
+          }
+        }
+
+        // Scan anchor links inside the card for direct video permalinks
+        const anchors = node.querySelectorAll("a[href]");
+        for (const a of anchors) {
+          const href = a.getAttribute("href") || "";
+          if (!href || href.startsWith("#") || href.startsWith("javascript:")) continue;
+          const abs = toAbs(href);
+          if (!abs) continue;
+
+          if (isTikTok && /(?:\/@[^/?#]+\/(?:video|photo)\/\d+|\/video\/\d+)/i.test(abs)) {
+            resolvedUrl = abs.split("?")[0];
+            break;
+          }
+          if (isFacebook && /(?:\/reel\/\d+|\/videos\/\d+|[?&]v=\d+|\/share\/[rv]\/)/i.test(abs)) {
+            resolvedUrl = abs;
+            break;
+          }
+          if (isInstagram && /\/(?:reel|p|tv)\/[A-Za-z0-9_-]+/i.test(abs)) {
+            resolvedUrl = abs.split("?")[0];
+            break;
+          }
+          if (isX && /\/status\/\d+/i.test(abs)) {
+            resolvedUrl = abs.split("?")[0];
+            break;
+          }
+          if (isReddit && /\/comments\/[a-z0-9]+/i.test(abs)) {
+            resolvedUrl = abs.split("?")[0];
+            break;
+          }
+          if (isYouTube && /(?:\/watch\?v=[A-Za-z0-9_-]{6,}|\/shorts\/[A-Za-z0-9_-]{6,})/i.test(abs)) {
+            resolvedUrl = abs;
+            break;
+          }
+        }
+
+        // Also check nested TikTok xgwrapper elements inside the same card
+        if (isTikTok && !resolvedUrl && !foundVideoId) {
+          const xgEl = node.querySelector('[id*="xgwrapper-"]');
+          const m = xgEl?.id?.match(/xgwrapper-\d+-(\d{15,22})/i);
+          if (m) foundVideoId = m[1];
+        }
+      }
+
+      if (resolvedUrl) break;
+      node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+    }
+
+    if (isTikTok && !resolvedUrl && foundVideoId) {
+      const handle = foundAuthor || "_";
+      resolvedUrl = `https://www.tiktok.com/@${handle}/video/${foundVideoId}`;
+    }
+
+    if (isTikTok && !cardTitle && foundAuthor) {
+      cardTitle = `TikTok @${foundAuthor}`;
+    }
+
+    return { resolvedUrl, cardTitle };
+  }
+
   function extractMediaPayload(el, sniffedStreams = cachedTabStreams) {
     const pageUrl = window.location.href;
-    const isYouTube = /(?:^|\.)youtube\.com$|^youtu\.be$/i.test(window.location.hostname);
+    const host = window.location.hostname;
+    const isYouTube = /(?:^|\.)youtube\.com$|^youtu\.be$/i.test(host);
     const ytTitle = document.querySelector("h1.ytd-watch-metadata yt-formatted-string, ytd-watch-metadata h1")?.textContent?.trim();
     const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute("content")?.trim();
-    const title = (ytTitle || ogTitle || document.title || "").replace(/\s*-\s*YouTube$/i, "").trim();
+    let title = (ytTitle || ogTitle || document.title || "").replace(/\s*-\s*YouTube$/i, "").trim();
 
     let directUrl = "";
     if (el) {
@@ -194,11 +337,23 @@
       }
     }
 
-    const isKnownVideoSite = isYouTube || KNOWN_VIDEO_SITE_RE.test(window.location.hostname);
+    const isKnownVideoSite = isYouTube || KNOWN_VIDEO_SITE_RE.test(host);
+    const hasSpecificPageUrl = isSpecificPlatformVideoUrl(pageUrl, host);
 
-    // If we're on a non-yt-dlp site playing an MSE blob: video, prefer a sniffed HLS/DASH/MP4 stream URL!
+    let canonicalPlatformUrl = hasSpecificPageUrl ? pageUrl : "";
+    if (isKnownVideoSite && !hasSpecificPageUrl) {
+      const card = resolveFeedCardContext(el, pageUrl, host);
+      if (card.resolvedUrl) {
+        canonicalPlatformUrl = card.resolvedUrl;
+      }
+      if (card.cardTitle) {
+        title = card.cardTitle;
+      }
+    }
+
+    // Query sniffed HLS/DASH/MP4 stream fallback whenever we have no direct video permalink
     let sniffedBest = null;
-    if (!isKnownVideoSite && !directUrl) {
+    if (!canonicalPlatformUrl && !directUrl) {
       sniffedBest = pickBestSniffedStream(sniffedStreams, pageUrl);
     }
 
@@ -206,8 +361,8 @@
     let streamType;
     let isDirectFile = false;
 
-    if (isKnownVideoSite) {
-      targetUrl = pageUrl;
+    if (canonicalPlatformUrl) {
+      targetUrl = canonicalPlatformUrl;
       streamType = isYouTube ? "youtube" : "media";
     } else if (directUrl) {
       targetUrl = directUrl;
@@ -231,7 +386,8 @@
       title: title || "Video",
       streamType,
       isDirectFile,
-      isKnownVideoSite
+      isKnownVideoSite,
+      hasCanonicalUrl: Boolean(canonicalPlatformUrl)
     };
   }
 
@@ -387,8 +543,8 @@
 
     let streams = cachedTabStreams;
     const initial = extractMediaPayload(activeTarget, streams);
-    // For non-yt-dlp sites playing MSE blob: videos, query background.js for freshly sniffed HLS/DASH/MP4 streams
-    if (!overrideUrl && !initial.isKnownVideoSite && !initial.directUrl) {
+    // Query freshly sniffed HLS/DASH/MP4 streams whenever there is no canonical permalink or direct <video src>
+    if (!overrideUrl && !initial.hasCanonicalUrl && !initial.directUrl) {
       streams = await queryTabStreams();
     }
 
