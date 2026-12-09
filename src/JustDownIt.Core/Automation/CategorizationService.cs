@@ -134,18 +134,74 @@ public sealed class CategorizationService : ICategorizationService
             return false;
         }
 
+        var trimmed = pattern.Trim();
+
+        // Support comma/semicolon-separated domain or wildcard patterns like "*.github.com, *.gitlab.com"
+        // when the user enters glob syntax instead of raw regex.
+        if (LooksLikeWildcardGlob(trimmed))
+        {
+            var globs = trimmed.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var glob in globs)
+            {
+                var converted = "^" + Regex.Escape(glob).Replace("\\*", ".*", StringComparison.Ordinal).Replace("\\?", ".", StringComparison.Ordinal) + "$";
+                try
+                {
+                    if (Regex.IsMatch(input, converted, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout))
+                    {
+                        return true;
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Skip timed-out pattern.
+                }
+            }
+
+            return false;
+        }
+
         try
         {
-            return Regex.IsMatch(input, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+            return Regex.IsMatch(input, trimmed, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
         }
         catch (ArgumentException)
         {
-            return false;
+            // Graceful fallback: treat malformed regex (e.g. "*.example.com") as wildcard glob.
+            var converted = Regex.Escape(trimmed).Replace("\\*", ".*", StringComparison.Ordinal).Replace("\\?", ".", StringComparison.Ordinal);
+            try
+            {
+                return Regex.IsMatch(input, converted, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return false;
+            }
         }
         catch (RegexMatchTimeoutException)
         {
             return false;
         }
+    }
+
+    private static bool LooksLikeWildcardGlob(string pattern)
+    {
+        if (!pattern.Contains('*', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // If it starts with "*." or contains "*" without preceding regex quantifiers like ".*", "+", "^", "$", "(", "[", "\\"
+        if (pattern.StartsWith("*.", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return !pattern.Contains(".*", StringComparison.Ordinal) &&
+               !pattern.Contains('^', StringComparison.Ordinal) &&
+               !pattern.Contains('$', StringComparison.Ordinal) &&
+               !pattern.Contains('\\', StringComparison.Ordinal) &&
+               !pattern.Contains('[', StringComparison.Ordinal) &&
+               !pattern.Contains('(', StringComparison.Ordinal);
     }
 
     private static bool MatchesExtensionList(string fileExtension, string pattern)
@@ -158,7 +214,13 @@ public sealed class CategorizationService : ICategorizationService
         var tokens = pattern.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var token in tokens)
         {
-            var normalized = token.StartsWith('.') ? token : "." + token;
+            var cleaned = token.TrimStart('*').Trim();
+            if (string.IsNullOrWhiteSpace(cleaned))
+            {
+                continue;
+            }
+
+            var normalized = cleaned.StartsWith('.') ? cleaned : "." + cleaned;
             if (string.Equals(fileExtension, normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return true;

@@ -310,6 +310,64 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<string> AutoConvertVideoFormats { get; } = ["None", "mp4", "mkv", "webm", "mov", "avi"];
     public IReadOnlyList<string> AutoConvertAudioFormats { get; } = ["None", "mp3", "m4a", "flac", "wav", "opus", "ogg"];
+    public IReadOnlyList<string> CustomPostConvertFormats { get; } = ["mp4", "mkv", "webm", "mov", "avi", "mp3", "m4a", "flac", "wav", "opus", "ogg"];
+    public IReadOnlyList<PostProcessActionType> CustomPostActionTypes { get; } = Enum.GetValues<PostProcessActionType>();
+
+    // Multi-rule Custom Post-Processing
+    public ObservableCollection<CustomPostProcessRule> CustomPostProcessRules { get; } = [];
+
+    [ObservableProperty]
+    private CustomPostProcessRule? _selectedCustomPostRule;
+
+    [ObservableProperty]
+    private string _editPostRuleId = string.Empty;
+
+    [ObservableProperty]
+    private string _editPostRuleName = string.Empty;
+
+    [ObservableProperty]
+    private string _editPostRuleExtensions = ".mkv, .webm";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCustomPostConvert))]
+    [NotifyPropertyChangedFor(nameof(IsCustomPostDirectory))]
+    [NotifyPropertyChangedFor(nameof(IsCustomPostCommand))]
+    private PostProcessActionType _editPostRuleAction = PostProcessActionType.ConvertMedia;
+
+    [ObservableProperty]
+    private string _editPostRuleTargetFormat = "mp4";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EditPostRuleSaveAsCopy))]
+    private bool _editPostRuleOverwriteOriginal;
+
+    public bool EditPostRuleSaveAsCopy
+    {
+        get => !EditPostRuleOverwriteOriginal;
+        set
+        {
+            if (value == EditPostRuleOverwriteOriginal)
+            {
+                EditPostRuleOverwriteOriginal = !value;
+            }
+        }
+    }
+
+    [ObservableProperty]
+    private string _editPostRuleTargetDir = string.Empty;
+
+    [ObservableProperty]
+    private string _editPostRuleCommand = string.Empty;
+
+    [ObservableProperty]
+    private bool _editPostRuleEnabled = true;
+
+    [ObservableProperty]
+    private string _customPostRuleStatus = string.Empty;
+
+    public bool IsCustomPostConvert => EditPostRuleAction == PostProcessActionType.ConvertMedia;
+    public bool IsCustomPostDirectory => EditPostRuleAction is PostProcessActionType.MoveToDirectory or PostProcessActionType.ExtractArchive;
+    public bool IsCustomPostCommand => EditPostRuleAction == PostProcessActionType.RunCommand;
 
     // Unified Detailed Activity Logging & Repair / Bug Report
     [ObservableProperty]
@@ -671,6 +729,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ? "mp3"
                 : _settings.AutoConvertAudioFormat;
             AutoConvertOverwriteOriginal = _settings.AutoConvertOverwriteOriginal;
+            CustomPostProcessRules.Clear();
+            foreach (var r in _settings.CustomPostProcessRules)
+            {
+                CustomPostProcessRules.Add(new CustomPostProcessRule
+                {
+                    Id = r.Id,
+                    Name = r.Name,
+                    IsEnabled = r.IsEnabled,
+                    SourceExtensions = r.SourceExtensions,
+                    ActionType = r.ActionType,
+                    TargetFormat = r.TargetFormat,
+                    OverwriteOriginal = r.OverwriteOriginal,
+                    TargetDirectory = r.TargetDirectory,
+                    CommandTemplate = r.CommandTemplate
+                });
+            }
+
             EnableDetailedActivityLog = _settings.EnableDetailedActivityLog;
             RefreshActivityLogPreview();
             RemoteWebApiEnabled = _settings.RemoteWebApiEnabled;
@@ -1336,6 +1411,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _settings.AutoConvertVideoFormat = string.IsNullOrWhiteSpace(AutoConvertVideoFormat) ? "None" : AutoConvertVideoFormat.Trim();
         _settings.AutoConvertAudioFormat = string.IsNullOrWhiteSpace(AutoConvertAudioFormat) ? "None" : AutoConvertAudioFormat.Trim();
         _settings.AutoConvertOverwriteOriginal = AutoConvertOverwriteOriginal;
+        _settings.CustomPostProcessRules = CustomPostProcessRules
+            .Select(static r => new CustomPostProcessRule
+            {
+                Id = string.IsNullOrWhiteSpace(r.Id) ? "pp-" + Guid.NewGuid().ToString("N")[..8] : r.Id,
+                Name = r.Name.Trim(),
+                IsEnabled = r.IsEnabled,
+                SourceExtensions = string.IsNullOrWhiteSpace(r.SourceExtensions) ? "*" : r.SourceExtensions.Trim(),
+                ActionType = r.ActionType,
+                TargetFormat = r.TargetFormat.Trim(),
+                OverwriteOriginal = r.OverwriteOriginal,
+                TargetDirectory = r.TargetDirectory.Trim(),
+                CommandTemplate = r.CommandTemplate.Trim()
+            })
+            .ToList();
         _settings.EnableDetailedActivityLog = EnableDetailedActivityLog;
         _diagnosticsService?.SetDetailedLogging(EnableDetailedActivityLog);
         _settings.RemoteWebApiEnabled = RemoteWebApiEnabled;
@@ -2078,6 +2167,206 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Ignore browser launch failures.
         }
+    }
+
+    partial void OnSelectedCustomPostRuleChanged(CustomPostProcessRule? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        EditPostRuleId = value.Id;
+        EditPostRuleName = value.Name;
+        EditPostRuleExtensions = value.SourceExtensions;
+        EditPostRuleAction = value.ActionType;
+        EditPostRuleTargetFormat = string.IsNullOrWhiteSpace(value.TargetFormat) ? "mp4" : value.TargetFormat;
+        EditPostRuleOverwriteOriginal = value.OverwriteOriginal;
+        EditPostRuleTargetDir = value.TargetDirectory;
+        EditPostRuleCommand = value.CommandTemplate;
+        EditPostRuleEnabled = value.IsEnabled;
+    }
+
+    [RelayCommand]
+    private void NewCustomPostRule()
+    {
+        SelectedCustomPostRule = null;
+        EditPostRuleId = string.Empty;
+        EditPostRuleName = string.Empty;
+        EditPostRuleExtensions = ".mkv, .webm";
+        EditPostRuleAction = PostProcessActionType.ConvertMedia;
+        EditPostRuleTargetFormat = "mp4";
+        EditPostRuleOverwriteOriginal = false;
+        EditPostRuleTargetDir = string.Empty;
+        EditPostRuleCommand = string.Empty;
+        EditPostRuleEnabled = true;
+        CustomPostRuleStatus = "Đang tạo quy tắc hậu kỳ tùy chỉnh mới.";
+    }
+
+    [RelayCommand]
+    private void ApplyCustomPostPreset(string? presetKey)
+    {
+        SelectedCustomPostRule = null;
+        EditPostRuleId = string.Empty;
+        EditPostRuleEnabled = true;
+        switch (presetKey)
+        {
+            case "mkv2mp4":
+                EditPostRuleName = "MKV / WebM → MP4 (Lưu đè)";
+                EditPostRuleExtensions = ".mkv, .webm, .mov";
+                EditPostRuleAction = PostProcessActionType.ConvertMedia;
+                EditPostRuleTargetFormat = "mp4";
+                EditPostRuleOverwriteOriginal = true;
+                EditPostRuleTargetDir = string.Empty;
+                EditPostRuleCommand = string.Empty;
+                break;
+            case "audio2mp3":
+                EditPostRuleName = "Âm thanh → MP3 (Giữ bản gốc)";
+                EditPostRuleExtensions = ".m4a, .opus, .flac, .wav";
+                EditPostRuleAction = PostProcessActionType.ConvertMedia;
+                EditPostRuleTargetFormat = "mp3";
+                EditPostRuleOverwriteOriginal = false;
+                EditPostRuleTargetDir = string.Empty;
+                EditPostRuleCommand = string.Empty;
+                break;
+            case "moveext":
+                EditPostRuleName = "Di chuyển tệp thiết kế / ảnh";
+                EditPostRuleExtensions = ".psd, .ai, .png, .jpg";
+                EditPostRuleAction = PostProcessActionType.MoveToDirectory;
+                EditPostRuleTargetDir = System.IO.Path.Combine(DefaultDownloadDirectory, "Design");
+                EditPostRuleCommand = string.Empty;
+                break;
+            case "extractdir":
+                EditPostRuleName = "Giải nén file nén vào thư mục riêng";
+                EditPostRuleExtensions = ".zip, .rar, .7z";
+                EditPostRuleAction = PostProcessActionType.ExtractArchive;
+                EditPostRuleTargetDir = System.IO.Path.Combine(DefaultDownloadDirectory, "Extracted");
+                EditPostRuleCommand = string.Empty;
+                break;
+            case "runcmd":
+                EditPostRuleName = "Chạy lệnh tùy chỉnh sau khi tải";
+                EditPostRuleExtensions = "*";
+                EditPostRuleAction = PostProcessActionType.RunCommand;
+                EditPostRuleCommand = "echo Downloaded {file} >> \"{dir}\\downloaded_log.txt\"";
+                break;
+        }
+
+        CustomPostRuleStatus = $"Đã điền mẫu '{EditPostRuleName}' — bấm Thêm / Cập nhật để lưu vào danh sách.";
+    }
+
+    [RelayCommand]
+    private void AddOrUpdateCustomPostRule()
+    {
+        var name = string.IsNullOrWhiteSpace(EditPostRuleName)
+            ? $"{EditPostRuleAction} ({EditPostRuleExtensions})"
+            : EditPostRuleName.Trim();
+        var exts = string.IsNullOrWhiteSpace(EditPostRuleExtensions) ? "*" : EditPostRuleExtensions.Trim();
+
+        if (EditPostRuleAction == PostProcessActionType.MoveToDirectory && string.IsNullOrWhiteSpace(EditPostRuleTargetDir))
+        {
+            CustomPostRuleStatus = "Vui lòng chọn Thư mục đích cho quy tắc di chuyển.";
+            return;
+        }
+
+        if (EditPostRuleAction == PostProcessActionType.RunCommand && string.IsNullOrWhiteSpace(EditPostRuleCommand))
+        {
+            CustomPostRuleStatus = "Vui lòng nhập lệnh/script cho quy tắc chạy lệnh.";
+            return;
+        }
+
+        var rule = new CustomPostProcessRule
+        {
+            Id = string.IsNullOrWhiteSpace(EditPostRuleId) ? "pp-" + Guid.NewGuid().ToString("N")[..8] : EditPostRuleId,
+            Name = name,
+            IsEnabled = EditPostRuleEnabled,
+            SourceExtensions = exts,
+            ActionType = EditPostRuleAction,
+            TargetFormat = string.IsNullOrWhiteSpace(EditPostRuleTargetFormat) ? "mp4" : EditPostRuleTargetFormat.Trim(),
+            OverwriteOriginal = EditPostRuleOverwriteOriginal,
+            TargetDirectory = EditPostRuleTargetDir.Trim(),
+            CommandTemplate = EditPostRuleCommand.Trim()
+        };
+
+        var existingIndex = -1;
+        for (var i = 0; i < CustomPostProcessRules.Count; i++)
+        {
+            if (string.Equals(CustomPostProcessRules[i].Id, rule.Id, StringComparison.Ordinal))
+            {
+                existingIndex = i;
+                break;
+            }
+        }
+
+        if (existingIndex >= 0)
+        {
+            CustomPostProcessRules[existingIndex] = rule;
+            CustomPostRuleStatus = $"Đã cập nhật tùy chọn hậu kỳ '{rule.Name}'. Nhớ bấm Lưu để áp dụng.";
+        }
+        else
+        {
+            CustomPostProcessRules.Add(rule);
+            CustomPostRuleStatus = $"Đã thêm tùy chọn hậu kỳ '{rule.Name}'. Nhớ bấm Lưu để áp dụng.";
+        }
+
+        SelectedCustomPostRule = rule;
+    }
+
+    [RelayCommand]
+    private void ToggleCustomPostRule(CustomPostProcessRule? rule)
+    {
+        var target = rule ?? SelectedCustomPostRule;
+        if (target is null)
+        {
+            return;
+        }
+
+        var idx = CustomPostProcessRules.IndexOf(target);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        var updated = new CustomPostProcessRule
+        {
+            Id = target.Id,
+            Name = target.Name,
+            IsEnabled = !target.IsEnabled,
+            SourceExtensions = target.SourceExtensions,
+            ActionType = target.ActionType,
+            TargetFormat = target.TargetFormat,
+            OverwriteOriginal = target.OverwriteOriginal,
+            TargetDirectory = target.TargetDirectory,
+            CommandTemplate = target.CommandTemplate
+        };
+
+        CustomPostProcessRules[idx] = updated;
+        if (ReferenceEquals(SelectedCustomPostRule, target))
+        {
+            SelectedCustomPostRule = updated;
+        }
+
+        CustomPostRuleStatus = updated.IsEnabled
+            ? $"Đã bật quy tắc '{updated.Name}'."
+            : $"Đã tạm tắt quy tắc '{updated.Name}'.";
+    }
+
+    [RelayCommand]
+    private void RemoveCustomPostRule(CustomPostProcessRule? rule)
+    {
+        var target = rule ?? SelectedCustomPostRule;
+        if (target is null)
+        {
+            return;
+        }
+
+        var name = target.Name;
+        CustomPostProcessRules.Remove(target);
+        if (ReferenceEquals(SelectedCustomPostRule, target))
+        {
+            NewCustomPostRule();
+        }
+
+        CustomPostRuleStatus = $"Đã xóa tùy chọn hậu kỳ '{name}'.";
     }
 
     partial void OnEnableDetailedActivityLogChanged(bool value)

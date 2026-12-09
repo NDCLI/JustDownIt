@@ -40,6 +40,40 @@ public sealed record ByteRange(long StartOffset, long EndOffset)
     public long Length => EndOffset >= StartOffset ? (EndOffset - StartOffset) + 1 : 0;
 }
 
+public enum PostProcessActionType
+{
+    ConvertMedia,
+    MoveToDirectory,
+    ExtractArchive,
+    RunCommand
+}
+
+public sealed class CustomPostProcessRule
+{
+    public string Id { get; set; } = "pp-" + Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
+    public string SourceExtensions { get; set; } = "*";
+    public PostProcessActionType ActionType { get; set; } = PostProcessActionType.ConvertMedia;
+    public string TargetFormat { get; set; } = "mp4";
+    public bool OverwriteOriginal { get; set; }
+    public string TargetDirectory { get; set; } = string.Empty;
+    public string CommandTemplate { get; set; } = string.Empty;
+
+    public string SummaryText => ActionType switch
+    {
+        PostProcessActionType.ConvertMedia =>
+            $"{SourceExtensions} → .{TargetFormat.TrimStart('.')} ({(OverwriteOriginal ? "Lưu đè" : "Bản sao")})",
+        PostProcessActionType.MoveToDirectory =>
+            $"{SourceExtensions} → Di chuyển tới: {TargetDirectory}",
+        PostProcessActionType.ExtractArchive =>
+            $"{SourceExtensions} → Giải nén tới: {(string.IsNullOrWhiteSpace(TargetDirectory) ? "Thư mục cùng cấp" : TargetDirectory)}",
+        PostProcessActionType.RunCommand =>
+            $"{SourceExtensions} → Lệnh: {CommandTemplate}",
+        _ => SourceExtensions
+    };
+}
+
 public sealed class SiteRule
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -199,6 +233,7 @@ public sealed class PortableSettings
     public string AutoConvertVideoFormat { get; set; } = "mp4";
     public string AutoConvertAudioFormat { get; set; } = "mp3";
     public bool AutoConvertOverwriteOriginal { get; set; }
+    public List<CustomPostProcessRule> CustomPostProcessRules { get; set; } = [];
 
     // Diagnostics & detailed activity logging
     public bool EnableDetailedActivityLog { get; set; }

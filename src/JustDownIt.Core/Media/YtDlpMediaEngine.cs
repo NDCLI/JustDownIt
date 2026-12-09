@@ -618,6 +618,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                     File.Exists(item.FinalPath) &&
                     (_settings.AutoConvertMedia ||
                      _settings.ScanWithWindowsDefender ||
+                     _settings.CustomPostProcessRules.Any(static r => r.IsEnabled) ||
                      !string.IsNullOrWhiteSpace(_settings.AutoMoveCompletedDirectory)))
                 {
                     item.Status = DownloadStatus.PostProcessing;
@@ -634,7 +635,8 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                         AutoConvertMedia: shouldAutoConvert,
                         AutoConvertVideoFormat: _settings.AutoConvertVideoFormat,
                         AutoConvertAudioFormat: _settings.AutoConvertAudioFormat,
-                        AutoConvertOverwriteOriginal: _settings.AutoConvertOverwriteOriginal);
+                        AutoConvertOverwriteOriginal: _settings.AutoConvertOverwriteOriginal,
+                        CustomRules: _settings.CustomPostProcessRules);
 
                     var ppResult = await _postProcessor.ExecuteAsync(item, ppOptions, ct).ConfigureAwait(false);
                     if (ppResult.VirusScanClean == false)

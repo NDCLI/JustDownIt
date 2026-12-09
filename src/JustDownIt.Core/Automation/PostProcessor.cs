@@ -125,17 +125,137 @@ public sealed class PostProcessor : IPostProcessor
 
         var converted = false;
         string? convertedFilePath = null;
-        string? diagnosticMessage = null;
+        var diagnostics = new List<string>();
+        var customRulesExecuted = 0;
 
         if (options.AutoConvertMedia)
         {
             var convertOutcome = await TryAutoConvertMediaAsync(currentPath, options, ct).ConfigureAwait(false);
             converted = convertOutcome.Converted;
             convertedFilePath = convertOutcome.OutputPath;
-            diagnosticMessage = convertOutcome.Diagnostic;
+            if (!string.IsNullOrWhiteSpace(convertOutcome.Diagnostic))
+            {
+                diagnostics.Add(convertOutcome.Diagnostic);
+            }
+
             if (converted && options.AutoConvertOverwriteOriginal && !string.IsNullOrWhiteSpace(convertedFilePath))
             {
                 currentPath = convertedFilePath;
+            }
+        }
+
+        if (options.CustomRules is { Count: > 0 })
+        {
+            foreach (var rule in options.CustomRules)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (rule is null || !rule.IsEnabled)
+                {
+                    continue;
+                }
+
+                var currentExt = Path.GetExtension(currentPath);
+                if (!MatchesSourceExtensions(currentExt, rule.SourceExtensions))
+                {
+                    continue;
+                }
+
+                switch (rule.ActionType)
+                {
+                    case PostProcessActionType.ConvertMedia:
+                    {
+                        var targetFmt = (rule.TargetFormat ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
+                        var isVideoTarget = AllowedVideoTargetFormats.Contains(targetFmt);
+                        var isAudioTarget = AllowedAudioTargetFormats.Contains(targetFmt);
+                        if (!isVideoTarget && !isAudioTarget)
+                        {
+                            diagnostics.Add($"Rule '{rule.Name}': unsupported target format '{targetFmt}'.");
+                            break;
+                        }
+
+                        var outcome = await ConvertMediaFileAsync(
+                            currentPath,
+                            targetFmt,
+                            isVideo: isVideoTarget,
+                            overwriteOriginal: rule.OverwriteOriginal,
+                            ct).ConfigureAwait(false);
+
+                        if (outcome.Converted)
+                        {
+                            customRulesExecuted++;
+                            converted = true;
+                            convertedFilePath = outcome.OutputPath;
+                            if (rule.OverwriteOriginal && !string.IsNullOrWhiteSpace(outcome.OutputPath))
+                            {
+                                currentPath = outcome.OutputPath;
+                            }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(outcome.Diagnostic))
+                        {
+                            diagnostics.Add($"Rule '{rule.Name}': {outcome.Diagnostic}");
+                        }
+
+                        break;
+                    }
+
+                    case PostProcessActionType.MoveToDirectory:
+                    {
+                        if (!string.IsNullOrWhiteSpace(rule.TargetDirectory) && File.Exists(currentPath))
+                        {
+                            var destDir = Path.GetFullPath(rule.TargetDirectory.Trim());
+                            Directory.CreateDirectory(destDir);
+                            var destPath = GetUniquePath(Path.Combine(destDir, Path.GetFileName(currentPath)));
+                            await MoveFileAsync(currentPath, destPath, ct).ConfigureAwait(false);
+                            currentPath = destPath;
+                            customRulesExecuted++;
+                            diagnostics.Add($"Rule '{rule.Name}': moved to {destPath}");
+                        }
+
+                        break;
+                    }
+
+                    case PostProcessActionType.ExtractArchive:
+                    {
+                        if (SupportedArchives.Contains(currentExt) && File.Exists(currentPath))
+                        {
+                            var baseTarget = string.IsNullOrWhiteSpace(rule.TargetDirectory)
+                                ? (Path.GetDirectoryName(currentPath) ?? AppContext.BaseDirectory)
+                                : Path.GetFullPath(rule.TargetDirectory.Trim());
+                            var folderName = Path.GetFileNameWithoutExtension(currentPath);
+                            var ruleExtractDir = Path.Combine(baseTarget, string.IsNullOrWhiteSpace(folderName) ? "Extracted" : folderName);
+                            Directory.CreateDirectory(ruleExtractDir);
+                            await ExtractSafelyAsync(currentPath, ruleExtractDir, ct).ConfigureAwait(false);
+                            extracted = true;
+                            extractedDir = ruleExtractDir;
+                            customRulesExecuted++;
+                            diagnostics.Add($"Rule '{rule.Name}': extracted to {ruleExtractDir}");
+                        }
+
+                        break;
+                    }
+
+                    case PostProcessActionType.RunCommand:
+                    {
+                        if (!string.IsNullOrWhiteSpace(rule.CommandTemplate) && File.Exists(currentPath))
+                        {
+                            var fullFile = Path.GetFullPath(currentPath);
+                            var dir = Path.GetDirectoryName(fullFile) ?? string.Empty;
+                            var nameNoExt = Path.GetFileNameWithoutExtension(fullFile);
+                            var cmdExpanded = rule.CommandTemplate
+                                .Replace("{file}", $"\"{fullFile}\"", StringComparison.OrdinalIgnoreCase)
+                                .Replace("{dir}", $"\"{dir}\"", StringComparison.OrdinalIgnoreCase)
+                                .Replace("{name}", nameNoExt, StringComparison.OrdinalIgnoreCase)
+                                .Replace("{ext}", currentExt, StringComparison.OrdinalIgnoreCase);
+
+                            var exitCode = await _processRunner("cmd.exe", $"/c {cmdExpanded}", ct).ConfigureAwait(false);
+                            customRulesExecuted++;
+                            diagnostics.Add($"Rule '{rule.Name}': command exited with code {exitCode}");
+                        }
+
+                        break;
+                    }
+                }
             }
         }
 
@@ -145,12 +265,55 @@ public sealed class PostProcessor : IPostProcessor
             VirusScanExecuted: virusScanExecuted,
             VirusScanClean: virusScanClean,
             FinalPathAfterMove: currentPath,
-            DiagnosticMessage: diagnosticMessage,
+            DiagnosticMessage: diagnostics.Count > 0 ? string.Join(" | ", diagnostics) : null,
             Converted: converted,
-            ConvertedFilePath: convertedFilePath);
+            ConvertedFilePath: convertedFilePath,
+            CustomRulesExecuted: customRulesExecuted);
     }
 
-    private async Task<(bool Converted, string? OutputPath, string? Diagnostic)> TryAutoConvertMediaAsync(
+    internal static bool MatchesSourceExtensions(string fileExtension, string? sourceExtensions)
+    {
+        if (string.IsNullOrWhiteSpace(sourceExtensions))
+        {
+            return true;
+        }
+
+        var trimmed = sourceExtensions.Trim();
+        if (trimmed is "*" or "*.*" or "all")
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(fileExtension))
+        {
+            return false;
+        }
+
+        var tokens = trimmed.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "*" or "*.*")
+            {
+                return true;
+            }
+
+            var cleaned = token.TrimStart('*').Trim();
+            if (string.IsNullOrWhiteSpace(cleaned))
+            {
+                continue;
+            }
+
+            var normalized = cleaned.StartsWith('.') ? cleaned : "." + cleaned;
+            if (string.Equals(fileExtension, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private Task<(bool Converted, string? OutputPath, string? Diagnostic)> TryAutoConvertMediaAsync(
         string sourcePath,
         PostProcessOptions options,
         CancellationToken ct)
@@ -158,7 +321,7 @@ public sealed class PostProcessor : IPostProcessor
         var sourceExt = Path.GetExtension(sourcePath);
         if (string.IsNullOrWhiteSpace(sourceExt))
         {
-            return (false, null, null);
+            return Task.FromResult<(bool, string?, string?)>((false, null, null));
         }
 
         bool isVideo;
@@ -175,22 +338,33 @@ public sealed class PostProcessor : IPostProcessor
         }
         else
         {
-            return (false, null, null);
+            return Task.FromResult<(bool, string?, string?)>((false, null, null));
         }
 
         var targetExt = (rawTarget ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(targetExt) ||
             string.Equals(targetExt, "none", StringComparison.OrdinalIgnoreCase))
         {
-            return (false, null, null);
+            return Task.FromResult<(bool, string?, string?)>((false, null, null));
         }
 
         var allowedSet = isVideo ? AllowedVideoTargetFormats : AllowedAudioTargetFormats;
         if (!allowedSet.Contains(targetExt))
         {
-            return (false, null, $"Unsupported Auto Convert target format '{targetExt}'.");
+            return Task.FromResult<(bool, string?, string?)>((false, null, $"Unsupported Auto Convert target format '{targetExt}'."));
         }
 
+        return ConvertMediaFileAsync(sourcePath, targetExt, isVideo, options.AutoConvertOverwriteOriginal, ct);
+    }
+
+    private async Task<(bool Converted, string? OutputPath, string? Diagnostic)> ConvertMediaFileAsync(
+        string sourcePath,
+        string targetExt,
+        bool isVideo,
+        bool overwriteOriginal,
+        CancellationToken ct)
+    {
+        var sourceExt = Path.GetExtension(sourcePath);
         if (string.Equals(sourceExt, "." + targetExt, StringComparison.OrdinalIgnoreCase))
         {
             return (false, null, null);
@@ -246,7 +420,7 @@ public sealed class PostProcessor : IPostProcessor
 
             var desiredPath = Path.Combine(dir, $"{baseName}.{targetExt}");
             string finalOutputPath;
-            if (options.AutoConvertOverwriteOriginal)
+            if (overwriteOriginal)
             {
                 finalOutputPath = desiredPath;
                 File.Move(tempOutput, finalOutputPath, overwrite: true);
@@ -267,7 +441,7 @@ public sealed class PostProcessor : IPostProcessor
                     "Auto-converted {Source} -> {Output} (overwrite={Overwrite}).",
                     fullSource,
                     finalOutputPath,
-                    options.AutoConvertOverwriteOriginal);
+                    overwriteOriginal);
             }
 
             return (true, finalOutputPath, $"Converted to .{targetExt}");

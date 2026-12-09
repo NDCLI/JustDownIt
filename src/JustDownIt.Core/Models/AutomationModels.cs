@@ -19,7 +19,8 @@ public sealed record PostProcessOptions(
     bool AutoConvertMedia = false,
     string? AutoConvertVideoFormat = null,
     string? AutoConvertAudioFormat = null,
-    bool AutoConvertOverwriteOriginal = false);
+    bool AutoConvertOverwriteOriginal = false,
+    IReadOnlyList<CustomPostProcessRule>? CustomRules = null);
 
 public sealed record PostProcessResult(
     bool Extracted,
@@ -29,7 +30,8 @@ public sealed record PostProcessResult(
     string? FinalPathAfterMove,
     string? DiagnosticMessage,
     bool Converted = false,
-    string? ConvertedFilePath = null);
+    string? ConvertedFilePath = null,
+    int CustomRulesExecuted = 0);
 
 public sealed class QueueCompletedEventArgs : EventArgs
 {

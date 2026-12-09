@@ -50,6 +50,8 @@ public partial class SettingsWindow : AppFluentWindow
             "Archives" => _viewModel.DefaultArchivesFolder,
             "Programs" => _viewModel.DefaultProgramsFolder,
             "Other" => _viewModel.DefaultOtherFolder,
+            "AutoMove" => _viewModel.AutoMoveCompletedDirectory,
+            "CustomPostProcess" => _viewModel.EditPostRuleTargetDir,
             _ => _viewModel.DefaultDownloadDirectory
         };
 
@@ -73,6 +75,8 @@ public partial class SettingsWindow : AppFluentWindow
             case "Archives": _viewModel.DefaultArchivesFolder = dialog.FolderName; break;
             case "Programs": _viewModel.DefaultProgramsFolder = dialog.FolderName; break;
             case "Other": _viewModel.DefaultOtherFolder = dialog.FolderName; break;
+            case "AutoMove": _viewModel.AutoMoveCompletedDirectory = dialog.FolderName; break;
+            case "CustomPostProcess": _viewModel.EditPostRuleTargetDir = dialog.FolderName; break;
             default: _viewModel.DefaultDownloadDirectory = dialog.FolderName; break;
         }
     }

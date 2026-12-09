@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src/JustDownIt.Desktop/Resources/AppIconSource.png" alt="JustDownIt Logo" width="88" />
+  <img src="src/JustDownIt.Desktop/Resources/AppIconSource.png" alt="JustDownIt Logo" width="96" height="96" />
   <h1>JustDownIt</h1>
   <p><strong>From Longtygu with Luv &lt;3</strong></p>
   <p>
@@ -8,7 +8,7 @@
   </p>
   <p>
     <a href="https://github.com/longtygu/JustDownIt/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v0.2.1-16A34A?style=for-the-badge" alt="Release v0.2.1" />
+      <img src="https://img.shields.io/badge/Release-v0.2.5-16A34A?style=for-the-badge" alt="Release v0.2.5" />
     </a>
     <img src="https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge" alt=".NET 8.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D4?style=for-the-badge" alt="Windows 10/11" />
@@ -17,7 +17,7 @@
   <p>
     <a href="#-tiếng-việt">🇻🇳 Tiếng Việt</a> •
     <a href="#-english">🇬🇧 English</a> •
-    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.2.1</a>
+    <a href="https://github.com/longtygu/JustDownIt/releases/latest">⬇️ Download v0.2.5</a>
   </p>
 </div>
 
@@ -82,7 +82,7 @@ Chuyển nhanh ngay trên thanh trạng thái cửa sổ chính, cửa sổ Cài
 
 #### Đa giao thức, Hệ sinh thái mở rộng (Debrid, Aria2 RPC, MCP) & Cập nhật GitHub
 - **Đa giao thức:** HTTP/HTTPS, **FTP/FTPS** (`FluentFTP`), **SFTP** (`SSH.NET`), **Media/Video** (`yt-dlp` + `FFmpeg` có trình cập nhật tích hợp), **BitTorrent / Magnet** (`MonoTorrent` có **FastResume + DHT Cache**, **chọn tệp tải lẻ file-by-file** hỗ trợ tìm kiếm/lọc loại tệp, tải tuần tự và chỉnh sửa danh sách tệp đang tải).
-- **Tự động hóa hậu kỳ:** Phân loại tự động theo đuôi file/Regex, Hàng đợi hẹn giờ (chạy giờ vàng, tắt máy/ngủ/ngủ đông có đếm ngược), Quét Windows Defender CLI, Di chuyển tệp bất đồng bộ (khác ổ đĩa), Giải nén `.zip/.rar/.7z` an toàn (chống Zip Slip & Zip Bomb), và kiểm tra mã băm MD5/SHA-1/SHA-256/SHA-512.
+- **Tự động hóa hậu kỳ & Phân loại thông minh:** Quy tắc phân loại chi tiết theo đuôi file / Wildcard / Regex tên tệp & tên miền (có bộ thử quy tắc trực tiếp & mẫu dựng sẵn), Hậu kỳ đa quy tắc tùy chỉnh (Auto Convert FFmpeg chuyển định dạng lưu bản sao/lưu đè, di chuyển theo đuôi, giải nén `.zip/.rar/.7z` an toàn chống Zip Slip/Zip Bomb, chạy script tùy chỉnh, quét Windows Defender CLI), Hàng đợi hẹn giờ (chạy giờ vàng, tắt máy/ngủ/ngủ đông có đếm ngược), và kiểm tra mã băm MD5/SHA-1/SHA-256/SHA-512.
 - **Hệ sinh thái tùy chọn (mặc định tắt, bảo mật tối đa):**
   - **Web UI LAN + Aria2 JSON-RPC (`/jsonrpc`) + MCP Server (`/mcp`):** Điều khiển từ xa qua SignalR, tương thích extension/script Aria2 (`token:<apiKey>`), và giao tiếp trực tiếp với AI Agents qua Model Context Protocol (`X-Api-Key`).
   - **Debrid Providers:** Hỗ trợ **Real-Debrid**, **AllDebrid**, **Premiumize**, **TorBox** (API Key mã hóa cục bộ bằng Windows DPAPI).
@@ -185,8 +185,8 @@ flowchart LR
 
 Chọn 1 trong 2 gói tại [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) *(cả 2 đều tích hợp sẵn .NET 8 Runtime, không cần cài thêm thành phần phụ)*:
 
-- **Bản cài đặt nhẹ (Khuyên dùng):** Tải **`JustDownIt-0.2.1-win-x64-setup.exe`** (`~77 MB`, ReadyToRun + nén `LZMA2 Ultra` bằng Inno Setup 6) → chạy cài đặt nhanh, tự tạo shortcut Desktop/Start Menu, hỗ trợ cài cho riêng user (không cần Admin) hoặc toàn máy (`Program Files`).
-- **Bản Portable:** Tải **`JustDownIt-0.2.1-win-x64-portable.zip`** (`~109 MB`) → giải nén vào thư mục bất kỳ → chạy **`JustDownIt.exe`**.
+- **Bản cài đặt nhẹ (Khuyên dùng):** Tải **`JustDownIt-0.2.5-win-x64-setup.exe`** (`~69 MB`, nén `LZMA2 Ultra` bằng Inno Setup 6) → chạy cài đặt nhanh, tự tạo shortcut Desktop/Start Menu, hỗ trợ cài cho riêng user (không cần Admin) hoặc toàn máy (`Program Files`).
+- **Bản Portable:** Tải **`JustDownIt-0.2.5-win-x64-portable.zip`** (`~98 MB`) → giải nén vào thư mục bất kỳ → chạy **`JustDownIt.exe`**.
 - **Cài Tiện ích trình duyệt (1 chạm):**
   1. Mở **JustDownIt → Cài đặt → Trình duyệt & Web UI → Tự dò & Cài đặt tự động**.
   2. Nếu trình duyệt chưa cài Extension lần đầu, app sẽ mở sẵn trang quản lý Extension và thư mục `extension/` → bật **Developer mode** → bấm **Load unpacked** → chọn thư mục `extension/`.
@@ -242,7 +242,7 @@ JustDownIt/ (Portable)  hoặc  %LOCALAPPDATA%\JustDownIt\ (khi cài vào Progra
 - Do ứng dụng mã nguồn mở chưa mua chứng chỉ ký số thương mại (Code Signing Certificate), Windows SmartScreen có thể hiện thông báo *"Windows protected your PC"*.
 - Bạn có thể tự đối chiếu mã toàn vẹn **SHA-256** với tệp `SHA256SUMS.txt` trên GitHub Releases bằng PowerShell:
   ```powershell
-  Get-FileHash .\JustDownIt-0.2.1-win-x64-setup.exe -Algorithm SHA256
+  Get-FileHash .\JustDownIt-0.2.5-win-x64-setup.exe -Algorithm SHA256
   ```
 - Sau khi xác nhận khớp mã băm, bấm **More info → Run anyway** để cài đặt bình thường.
 
@@ -297,8 +297,8 @@ JustDownIt/ (Portable)  hoặc  %LOCALAPPDATA%\JustDownIt\ (khi cài vào Progra
 
 Choose either self-contained package from [**GitHub Releases**](https://github.com/longtygu/JustDownIt/releases/latest) *(no external `.NET` runtime required)*:
 
-- **Lightweight Installer (Recommended):** Download **`JustDownIt-0.2.1-win-x64-setup.exe`** (`~77 MB`, ReadyToRun + LZMA2 Ultra via Inno Setup 6) for one-click installation with Desktop/Start Menu shortcuts and per-user or system-wide (`Program Files`) support.
-- **Portable ZIP:** Download **`JustDownIt-0.2.1-win-x64-portable.zip`** (`~109 MB`), extract anywhere, and launch **`JustDownIt.exe`**.
+- **Lightweight Installer (Recommended):** Download **`JustDownIt-0.2.5-win-x64-setup.exe`** (`~69 MB`, LZMA2 Ultra via Inno Setup 6) for one-click installation with Desktop/Start Menu shortcuts and per-user or system-wide (`Program Files`) support.
+- **Portable ZIP:** Download **`JustDownIt-0.2.5-win-x64-portable.zip`** (`~98 MB`), extract anywhere, and launch **`JustDownIt.exe`**.
 - **Browser Extension:** Open **Settings → Browser & Web UI → Auto-Detect & Install**.
 
 ### Common Troubleshooting
@@ -319,7 +319,7 @@ dotnet build JustDownIt.sln -c Release
 dotnet test JustDownIt.sln -c Release --no-build
 
 # Build lightweight Inno Setup 6 installer (requires ISCC.exe)
-ISCC.exe /DAppVersion=0.2.1 /DSourceDir=artifacts\publish\win-x64 /DOutputDir=artifacts\release installer\JustDownIt.iss
+ISCC.exe /DAppVersion=0.2.5 /DSourceDir=artifacts\publish\win-x64 /DOutputDir=artifacts\release installer\JustDownIt.iss
 ```
 
 ---

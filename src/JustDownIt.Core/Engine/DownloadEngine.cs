@@ -896,6 +896,7 @@ public sealed class DownloadEngine : IDownloadEngine
                 (_settings.ScanWithWindowsDefender ||
                  _settings.AutoExtractArchives ||
                  _settings.AutoConvertMedia ||
+                 _settings.CustomPostProcessRules.Any(static r => r.IsEnabled) ||
                  !string.IsNullOrWhiteSpace(_settings.AutoMoveCompletedDirectory)))
             {
                 item.Status = DownloadStatus.PostProcessing;
@@ -910,7 +911,8 @@ public sealed class DownloadEngine : IDownloadEngine
                     _settings.AutoConvertMedia,
                     _settings.AutoConvertVideoFormat,
                     _settings.AutoConvertAudioFormat,
-                    _settings.AutoConvertOverwriteOriginal);
+                    _settings.AutoConvertOverwriteOriginal,
+                    _settings.CustomPostProcessRules);
 
                 var ppResult = await _postProcessor.ExecuteAsync(item, ppOptions, ct).ConfigureAwait(false);
                 if (ppResult.VirusScanClean == false)

@@ -1152,13 +1152,22 @@
                                         <TextBlock Text="{loc:Loc Settings_AutoMoveDir}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" VerticalAlignment="Center" />
                                         <controls:SettingHelpBadge Title="{loc:Loc Settings_AutoMoveDir}" Description="{loc:Loc Help_AutoMoveDir}" />
                                     </StackPanel>
-                                    <ui:TextBox Text="{Binding AutoMoveCompletedDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                PlaceholderText="{loc:Loc Settings_AutoMovePlaceholder}" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:TextBox Grid.Column="0"
+                                                    Text="{Binding AutoMoveCompletedDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                                    PlaceholderText="{loc:Loc Settings_AutoMovePlaceholder}" />
+                                        <ui:Button Grid.Column="2" Content="{loc:Loc Common_Browse}" Tag="AutoMove" Click="OnBrowseCategoryFolderClicked" />
+                                    </Grid>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Auto Convert Media Card (FFmpeg) -->
-                            <Border Style="{StaticResource AppCardStyle}">
+                            <!-- Auto Convert Media Card (FFmpeg Defaults) -->
+                            <Border Style="{StaticResource AppCardStyle}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <ui:SymbolIcon Symbol="VideoClip24" FontSize="19" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
@@ -1228,6 +1237,198 @@
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Multi-Rule Custom Post-Processing Card -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <ui:SymbolIcon Symbol="Wand24" FontSize="19" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
+                                        <TextBlock Text="{loc:Loc Settings_CustomPostSection}"
+                                                   FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextPrimary}"
+                                                   VerticalAlignment="Center" />
+                                        <controls:SettingHelpBadge Title="{loc:Loc Settings_CustomPostSection}" Description="{loc:Loc Help_CustomPostRules}" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{loc:Loc Settings_CustomPostHint}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <!-- Quick-Add Templates -->
+                                    <TextBlock Text="{loc:Loc Settings_CustomPostPresets}"
+                                               FontWeight="SemiBold"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               Margin="0,0,0,6" />
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <ui:Button Content="+ MKV/WebM → MP4" Command="{Binding ApplyCustomPostPresetCommand}" CommandParameter="mkv2mp4" Padding="9,4" FontSize="11.5" Margin="0,0,6,6" />
+                                        <ui:Button Content="+ M4A/Opus → MP3" Command="{Binding ApplyCustomPostPresetCommand}" CommandParameter="audio2mp3" Padding="9,4" FontSize="11.5" Margin="0,0,6,6" />
+                                        <ui:Button Content="+ Di chuyển theo đuôi" Command="{Binding ApplyCustomPostPresetCommand}" CommandParameter="moveext" Padding="9,4" FontSize="11.5" Margin="0,0,6,6" />
+                                        <ui:Button Content="+ Giải nén vào thư mục" Command="{Binding ApplyCustomPostPresetCommand}" CommandParameter="extractdir" Padding="9,4" FontSize="11.5" Margin="0,0,6,6" />
+                                        <ui:Button Content="+ Chạy lệnh / Script" Command="{Binding ApplyCustomPostPresetCommand}" CommandParameter="runcmd" Padding="9,4" FontSize="11.5" Margin="0,0,6,6" />
+                                    </WrapPanel>
+
+                                    <!-- Custom Rule Editor Box -->
+                                    <Border Background="{DynamicResource App.CardInnerBg}"
+                                            BorderBrush="{DynamicResource App.CardBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="12"
+                                            Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="1.4*" />
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock Text="{loc:Loc Settings_CustomPostName}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                    <ui:TextBox Text="{Binding EditPostRuleName, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="VD: Đổi MKV → MP4" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="{loc:Loc Settings_CustomPostAction}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                    <ComboBox ItemsSource="{Binding CustomPostActionTypes}" SelectedItem="{Binding EditPostRuleAction}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="4">
+                                                    <TextBlock Text="{loc:Loc Settings_CustomPostExt}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                    <ui:TextBox Text="{Binding EditPostRuleExtensions, UpdateSourceTrigger=PropertyChanged}" PlaceholderText=".mkv, .webm hoặc *" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Action-specific panel: ConvertMedia -->
+                                            <StackPanel Visibility="{Binding IsCustomPostConvert, Converter={StaticResource BoolToVisibilityConverter}}" Margin="0,0,0,10">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="180" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="{loc:Loc Settings_CustomPostTargetFmt}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                        <ComboBox ItemsSource="{Binding CustomPostConvertFormats}" SelectedItem="{Binding EditPostRuleTargetFormat}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
+                                                        <RadioButton GroupName="CustomPostConvertMode" Content="{loc:Loc Settings_AutoConvertSaveCopy}" IsChecked="{Binding EditPostRuleSaveAsCopy}" Margin="0,0,0,4" />
+                                                        <RadioButton GroupName="CustomPostConvertMode" Content="{loc:Loc Settings_AutoConvertOverwrite}" IsChecked="{Binding EditPostRuleOverwriteOriginal}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <!-- Action-specific panel: MoveToDirectory / ExtractArchive -->
+                                            <StackPanel Visibility="{Binding IsCustomPostDirectory, Converter={StaticResource BoolToVisibilityConverter}}" Margin="0,0,0,10">
+                                                <TextBlock Text="{loc:Loc Settings_CustomPostTargetDir}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="8" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ui:TextBox Grid.Column="0" Text="{Binding EditPostRuleTargetDir, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="C:\Downloads\..." />
+                                                    <ui:Button Grid.Column="2" Content="{loc:Loc Common_Browse}" Tag="CustomPostProcess" Click="OnBrowseCategoryFolderClicked" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <!-- Action-specific panel: RunCommand -->
+                                            <StackPanel Visibility="{Binding IsCustomPostCommand, Converter={StaticResource BoolToVisibilityConverter}}" Margin="0,0,0,10">
+                                                <TextBlock Text="{loc:Loc Settings_CustomPostCommand}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                <ui:TextBox Text="{Binding EditPostRuleCommand, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="ffmpeg -i {file} ..." Margin="0,0,0,4" />
+                                                <TextBlock Text="{loc:Loc Settings_CustomPostCommandHint}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <ui:Button Content="{loc:Loc Settings_CustomPostClearBtn}" Command="{Binding NewCustomPostRuleCommand}" Margin="0,0,8,0" />
+                                                    <Button Style="{StaticResource ActionGreenButtonStyle}" Command="{Binding AddOrUpdateCustomPostRuleCommand}" Padding="14,6">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <ui:SymbolIcon Symbol="Add24" FontSize="13" Foreground="White" Margin="0,0,5,0" />
+                                                            <TextBlock Text="{loc:Loc Settings_CustomPostAddBtn}" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </StackPanel>
+                                                <CheckBox Content="{loc:Loc Rules_EnableRule}" IsChecked="{Binding EditPostRuleEnabled}" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock Text="{Binding CustomPostRuleStatus}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.AccentVividBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,8"
+                                               Visibility="{Binding CustomPostRuleStatus, Converter={StaticResource NullToVisibilityConverter}}" />
+
+                                    <!-- List of Added Custom Post-Processing Rules -->
+                                    <ListBox ItemsSource="{Binding CustomPostProcessRules}"
+                                             SelectedItem="{Binding SelectedCustomPostRule}"
+                                             MaxHeight="220"
+                                             Background="Transparent"
+                                             BorderThickness="0">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="Padding" Value="0" />
+                                                <Setter Property="Margin" Value="0,0,0,6" />
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource App.CardInnerBg}"
+                                                        BorderBrush="{DynamicResource App.CardBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="7"
+                                                        Padding="10,7">
+                                                    <DockPanel>
+                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                            <ui:Button Command="{Binding DataContext.ToggleCustomPostRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                       CommandParameter="{Binding}"
+                                                                       Padding="7,4"
+                                                                       Margin="0,0,6,0"
+                                                                       ToolTip="{loc:Loc Rules_ToggleEnabledTooltip}">
+                                                                <ui:SymbolIcon Symbol="Power24" FontSize="13" />
+                                                            </ui:Button>
+                                                            <Button Style="{StaticResource ActionRedButtonStyle}"
+                                                                    Command="{Binding DataContext.RemoveCustomPostRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Padding="8,4">
+                                                                <ui:SymbolIcon Symbol="Delete24" FontSize="13" Foreground="White" />
+                                                            </Button>
+                                                        </StackPanel>
+                                                        <StackPanel>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="#22C55E" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                                                                                    <Setter Property="Fill" Value="#64748B" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
+                                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" />
+                                                                <TextBlock Text="{Binding ActionType, StringFormat=' [{0}]'}" FontSize="11" Foreground="{DynamicResource App.AccentVividBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding SummaryText}"
+                                                                       FontSize="11.5"
+                                                                       Foreground="{DynamicResource App.TextSecondary}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Margin="13,2,0,0" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

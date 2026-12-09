@@ -335,6 +335,144 @@ public sealed class AutoConvertDiagnosticsAndMediaUiTests : IDisposable
         Assert.Contains("fbcdn.net", errMsg, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task PostProcessor_CustomPostProcessRules_ExecutesMultipleChainedRules()
+    {
+        var inputMkv = Path.Combine(_tempDir, "clip.mkv");
+        var movedDir = Path.Combine(_tempDir, "ExportedMp4");
+        await File.WriteAllBytesAsync(inputMkv, new byte[] { 1, 2, 3, 4 });
+
+        var commandsRun = new List<(string Exe, string Args)>();
+        var processor = new PostProcessor(
+            NullLogger<PostProcessor>.Instance,
+            processRunner: (exe, args, _) =>
+            {
+                commandsRun.Add((exe, args));
+                if (exe.EndsWith("ffmpeg.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    var outPath = ExtractQuotedOutputPath(args);
+                    File.WriteAllBytes(outPath, new byte[] { 5, 6, 7, 8, 9 });
+                }
+
+                return Task.FromResult(0);
+            },
+            defenderPathResolver: () => null,
+            ffmpegPathResolver: () => "ffmpeg.exe");
+
+        var rules = new List<CustomPostProcessRule>
+        {
+            new()
+            {
+                Name = "Disabled rule",
+                IsEnabled = false,
+                SourceExtensions = "*",
+                ActionType = PostProcessActionType.RunCommand,
+                CommandTemplate = "echo should_not_run"
+            },
+            new()
+            {
+                Name = "Convert MKV to MP4",
+                IsEnabled = true,
+                SourceExtensions = "*.mkv, .webm",
+                ActionType = PostProcessActionType.ConvertMedia,
+                TargetFormat = "mp4",
+                OverwriteOriginal = true
+            },
+            new()
+            {
+                Name = "Move MP4 to ExportedMp4",
+                IsEnabled = true,
+                SourceExtensions = ".mp4",
+                ActionType = PostProcessActionType.MoveToDirectory,
+                TargetDirectory = movedDir
+            },
+            new()
+            {
+                Name = "Log completion",
+                IsEnabled = true,
+                SourceExtensions = ".mp4",
+                ActionType = PostProcessActionType.RunCommand,
+                CommandTemplate = "echo {name} {ext} {file}"
+            }
+        };
+
+        var item = new DownloadItem { Id = "99", FinalPath = inputMkv, Filename = "clip.mkv" };
+        var opts = new PostProcessOptions(
+            false, false, null, PostCompletionAction.None,
+            CustomRules: rules);
+
+        var result = await processor.ExecuteAsync(item, opts);
+
+        Assert.True(result.Converted);
+        Assert.Equal(3, result.CustomRulesExecuted);
+        Assert.NotNull(result.FinalPathAfterMove);
+        Assert.StartsWith(movedDir, result.FinalPathAfterMove!, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith("clip.mp4", result.FinalPathAfterMove!, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(result.FinalPathAfterMove!));
+        Assert.False(File.Exists(inputMkv));
+        Assert.Equal(2, commandsRun.Count); // ffmpeg + cmd.exe (disabled rule skipped)
+        Assert.Equal("cmd.exe", commandsRun[1].Exe);
+        Assert.Contains("clip .mp4", commandsRun[1].Args, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CategorizationService_AndViewModel_SupportsWildcardsPresetsAndLiveSimulator()
+    {
+        var repo = new InMemoryCategoryRuleRepo();
+        var settings = new PortableSettings { DefaultDownloadDirectory = _tempDir };
+        var service = new CategorizationService(repo, settings);
+        var vm = new CategoryRulesViewModel(repo, settings, service);
+
+        // Apply preset & save
+        vm.ApplyPresetCommand.Execute(vm.Presets[0]); // Video
+        vm.EditPattern = "*.mp4, *.mkv";
+        await vm.SaveRuleCommand.ExecuteAsync(null);
+        Assert.Single(vm.Rules);
+        Assert.False(vm.IsStatusError);
+
+        // Add wildcard domain rule
+        vm.NewRuleCommand.Execute(null);
+        vm.EditCategoryName = "GitHub Assets";
+        vm.EditRuleType = CategoryRuleType.RegexDomain;
+        vm.EditPattern = "*.github.com, *.githubusercontent.com";
+        vm.EditTargetDirectory = Path.Combine(_tempDir, "GH");
+        vm.EditPriority = 10;
+        await vm.SaveRuleCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Rules.Count);
+
+        // Test live simulator matching wildcard domain
+        vm.TestFilename = "release.zip";
+        vm.TestUrl = "https://objects.githubusercontent.com/release.zip";
+        await vm.TestRuleCommand.ExecuteAsync(null);
+        Assert.True(vm.HasTestResult);
+        Assert.Contains("GitHub Assets", vm.TestResultSummary, StringComparison.Ordinal);
+        Assert.Equal(Path.Combine(_tempDir, "GH"), vm.TestResultFolder);
+
+        // Test wildcard extension matching
+        var extRes = await service.ResolveAsync("episode.mkv", new Uri("https://cdn.example.net/episode.mkv"), _tempDir);
+        Assert.Equal("Video", extRes.CategoryName);
+    }
+
+    private sealed class InMemoryCategoryRuleRepo : ICategoryRuleRepository
+    {
+        private readonly Dictionary<string, CategoryRule> _items = new(StringComparer.Ordinal);
+
+        public Task<IReadOnlyList<CategoryRule>> GetAllAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<CategoryRule>>(_items.Values.OrderBy(static r => r.Priority).ToList());
+
+        public Task UpsertAsync(CategoryRule rule, CancellationToken ct = default)
+        {
+            _items[rule.Id] = rule;
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string id, CancellationToken ct = default)
+        {
+            _items.Remove(id);
+            return Task.CompletedTask;
+        }
+    }
+
     private static string ExtractQuotedOutputPath(string args)
     {
         var lastQuote = args.LastIndexOf('"');
