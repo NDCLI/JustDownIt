@@ -165,12 +165,33 @@ public sealed class WindowNavigator : IWindowNavigator
     public void ShowSettingsWindow(int initialTabIndex)
     {
         var vm = _services.GetRequiredService<SettingsViewModel>();
-        vm.SelectedTabIndex = Math.Clamp(initialTabIndex, 0, 6);
+        vm.SelectedTabIndex = Math.Clamp(initialTabIndex, 0, 7);
 
         var window = new SettingsWindow(vm, _services.GetRequiredService<ThemeManagerService>())
         {
             Owner = GetVisibleOwner()
         };
+        window.ShowDialog();
+    }
+
+    public void ShowDonateDialog()
+    {
+        var vm = _services.GetRequiredService<DonateViewModel>();
+        var window = new DonateWindow(vm, _services.GetRequiredService<ThemeManagerService>());
+        var activeOwner = Application.Current?.Windows
+            .OfType<Window>()
+            .FirstOrDefault(w => w.IsActive && w.IsVisible)
+            ?? GetVisibleOwner();
+
+        if (activeOwner is not null && !ReferenceEquals(activeOwner, window))
+        {
+            window.Owner = activeOwner;
+        }
+        else
+        {
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+
         window.ShowDialog();
     }
 

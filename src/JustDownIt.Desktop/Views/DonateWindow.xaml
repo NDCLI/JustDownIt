@@ -1,0 +1,330 @@
+<controls:AppFluentWindow x:Class="JustDownIt.Desktop.Views.DonateWindow"
+                          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                          xmlns:controls="clr-namespace:JustDownIt.Desktop.Controls"
+                          xmlns:loc="clr-namespace:JustDownIt.Desktop.Localization"
+                          xmlns:vm="clr-namespace:JustDownIt.Desktop.ViewModels"
+                          Title="{loc:Loc Donate_WindowTitle}"
+                          Icon="pack://application:,,,/Resources/AppIcon.ico"
+                          Width="690"
+                          Height="635"
+                          MinWidth="630"
+                          MinHeight="560"
+                          WindowStartupLocation="CenterOwner"
+                          ExtendsContentIntoTitleBar="True"
+                          Background="{DynamicResource App.WindowBg}"
+                          Foreground="{DynamicResource App.TextPrimary}"
+                          UseLayoutRounding="True"
+                          SnapsToDevicePixels="True"
+                          PreviewKeyDown="OnWindowPreviewKeyDown">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Donate.AccentBrush" Color="#FFFF3B5C" />
+        <SolidColorBrush x:Key="Donate.AccentSubtleBrush" Color="#22FF3B5C" />
+        <SolidColorBrush x:Key="Donate.AccentBorderHoverBrush" Color="#88FF3B5C" />
+
+        <Style x:Key="DonateTierButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource App.CardBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource App.CardBorder}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Height" Value="52" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="12"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource App.CardInnerBg}" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource Donate.AccentBorderHoverBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource Donate.AccentSubtleBrush}" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource Donate.AccentBrush}" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DonateReadOnlyTextBox" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+            <Setter Property="CaretBrush" Value="Transparent" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <controls:ThemedTitleBar Grid.Row="0" Title="{loc:Loc Donate_WindowTitle}" ShowMaximize="False" />
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="22,10,22,20">
+                <!-- Subtitle Banner -->
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                    <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource Donate.AccentSubtleBrush}" Margin="0,0,10,0" VerticalAlignment="Top">
+                        <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   Text="&#xEB52;"
+                                   FontSize="13"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{StaticResource Donate.AccentBrush}" />
+                    </Border>
+                    <TextBlock Text="{loc:Loc Donate_Subtitle}"
+                               Foreground="{DynamicResource App.TextSecondary}"
+                               FontSize="{DynamicResource App.FontSize.Sm}"
+                               TextWrapping="Wrap"
+                               MaxWidth="590"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Top 2-column area: 5 tier cards on the left, dynamic VietQR card on the right -->
+                <Grid Height="296">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition Width="226" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: 5 selectable donate tiers -->
+                    <ItemsControl Grid.Column="0" ItemsSource="{Binding Tiers}" VerticalAlignment="Top">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:DonateTierItem}">
+                                <Button Style="{StaticResource DonateTierButton}"
+                                        Margin="0,0,0,8"
+                                        Command="{Binding DataContext.SelectTierCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Tier icon -->
+                                        <Border Grid.Column="0" Width="32" Height="32" CornerRadius="9" Margin="0,0,12,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource App.CardInnerBg}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="Background" Value="{StaticResource Donate.AccentSubtleBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                       Text="{Binding Glyph}"
+                                                       FontSize="15"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource Donate.AccentBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+
+                                        <!-- Tier title -->
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Title}"
+                                                   VerticalAlignment="Center"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,0,10,0" />
+
+                                        <!-- Tier amount -->
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding AmountDisplay}"
+                                                   FontFamily="Consolas"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,12,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Donate.AccentBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+
+                                        <!-- Radio / check indicator -->
+                                        <Border Grid.Column="3" Width="20" Height="20" CornerRadius="10"
+                                                BorderThickness="2" VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource App.CardBorder}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="Background" Value="{StaticResource Donate.AccentBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{StaticResource Donate.AccentBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                       Text="&#xE73E;"
+                                                       FontSize="10"
+                                                       FontWeight="Bold"
+                                                       Foreground="White"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Right: Dynamic VietQR image card matching the selected tier -->
+                    <Border Grid.Column="2"
+                            Background="#FFFFFFFF"
+                            BorderBrush="{DynamicResource App.CardBorder}"
+                            BorderThickness="1"
+                            CornerRadius="16"
+                            Padding="8"
+                            Height="292"
+                            VerticalAlignment="Top">
+                        <Image Source="{Binding SelectedTier.QrPackUri}"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               SnapsToDevicePixels="True" />
+                    </Border>
+                </Grid>
+
+                <!-- Bottom: Account details card with inline copy buttons -->
+                <Border Background="{DynamicResource App.CardBg}"
+                        BorderBrush="{DynamicResource App.CardBorder}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Margin="0,12,0,0">
+                    <StackPanel>
+                        <!-- Row 1: Bank -->
+                        <Grid Margin="16,10,12,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="136" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{loc:Loc Donate_BankLabel}" Foreground="{DynamicResource App.TextSecondary}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Style="{StaticResource DonateReadOnlyTextBox}" FontWeight="SemiBold"
+                                     Text="{Binding BankName, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource App.DividerBrush}" />
+
+                        <!-- Row 2: Account Number -->
+                        <Grid Margin="16,8,12,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="136" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{loc:Loc Donate_AccountNumberLabel}" Foreground="{DynamicResource App.TextSecondary}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Style="{StaticResource DonateReadOnlyTextBox}" FontFamily="Consolas" FontWeight="SemiBold"
+                                     Text="{Binding AccountNumber, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ui:Button Grid.Column="2"
+                                       Command="{Binding CopyValueCommand}"
+                                       CommandParameter="{Binding AccountNumber}"
+                                       Padding="8,5"
+                                       ToolTip="{loc:Loc Donate_CopyTooltip}">
+                                <ui:SymbolIcon Symbol="Copy24" FontSize="14" />
+                            </ui:Button>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource App.DividerBrush}" />
+
+                        <!-- Row 3: Account Holder -->
+                        <Grid Margin="16,8,12,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="136" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{loc:Loc Donate_AccountHolderLabel}" Foreground="{DynamicResource App.TextSecondary}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Style="{StaticResource DonateReadOnlyTextBox}" FontWeight="SemiBold"
+                                     Text="{Binding AccountHolder, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ui:Button Grid.Column="2"
+                                       Command="{Binding CopyValueCommand}"
+                                       CommandParameter="{Binding AccountHolder}"
+                                       Padding="8,5"
+                                       ToolTip="{loc:Loc Donate_CopyTooltip}">
+                                <ui:SymbolIcon Symbol="Copy24" FontSize="14" />
+                            </ui:Button>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource App.DividerBrush}" />
+
+                        <!-- Row 4: Transfer Content (changes dynamically with selected tier) -->
+                        <Grid Margin="16,8,12,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="136" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{loc:Loc Donate_ContentLabel}" Foreground="{DynamicResource App.TextSecondary}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Style="{StaticResource DonateReadOnlyTextBox}" FontFamily="Consolas" FontWeight="SemiBold"
+                                     Foreground="{StaticResource Donate.AccentBrush}"
+                                     Text="{Binding SelectedTier.TransferContent, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ui:Button Grid.Column="2"
+                                       Command="{Binding CopyValueCommand}"
+                                       CommandParameter="{Binding SelectedTier.TransferContent}"
+                                       Padding="8,5"
+                                       ToolTip="{loc:Loc Donate_CopyTooltip}">
+                                <ui:SymbolIcon Symbol="Copy24" FontSize="14" />
+                            </ui:Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Feedback + Close bar -->
+                <DockPanel Margin="0,12,0,0">
+                    <ui:Button DockPanel.Dock="Right" Content="{loc:Loc Common_Close}" Click="OnClose" Padding="16,6" />
+                    <TextBlock Text="{Binding CopiedFeedback}"
+                               Foreground="#22C55E"
+                               FontSize="{DynamicResource App.FontSize.Xs}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,12,0"
+                               Visibility="{Binding CopiedFeedback, Converter={StaticResource NullToVisibilityConverter}}" />
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</controls:AppFluentWindow>

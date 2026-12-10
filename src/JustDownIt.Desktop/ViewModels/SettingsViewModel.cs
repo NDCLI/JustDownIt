@@ -2150,6 +2150,27 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public string CurrentRuntimeInfo => $".NET {Environment.Version.Major}.{Environment.Version.Minor} · Windows x64";
+
+    [RelayCommand]
+    private void OpenDonate()
+    {
+        _windowNavigator?.ShowDonateDialog();
+    }
+
+    [RelayCommand]
+    private void OpenGitHubRepo()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(UpdateRepositoryUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore browser launch failures.
+        }
+    }
+
     [RelayCommand]
     private void OpenReleasesPage()
     {

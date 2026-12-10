@@ -94,6 +94,12 @@
                             <TextBlock Text="{loc:Loc Settings_Tab_Diagnostics}" VerticalAlignment="Center" />
                         </StackPanel>
                     </ListBoxItem>
+                    <ListBoxItem>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Info24" FontSize="16" Margin="0,0,8,0" />
+                            <TextBlock Text="{loc:Loc Settings_Tab_About}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
                 </ListBox>
             </Border>
 
@@ -1921,6 +1927,267 @@
                                              BorderThickness="1"
                                              Padding="8"
                                              Visibility="{Binding DiagnosticReportText, Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Tab 7: About Application, Integrated Technologies & Donate -->
+                <TabItem Header="About">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="{DynamicResource App.CardMaxWidth}">
+                            <!-- Hero Card: Logo, App Info, Author & Donate CTA -->
+                            <Border Style="{StaticResource AppCardStyle}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0"
+                                                Width="76"
+                                                Height="76"
+                                                CornerRadius="16"
+                                                ClipToBounds="True"
+                                                VerticalAlignment="Top">
+                                            <Image Source="pack://application:,,,/JustDownIt;component/Resources/AppIconSource.png"
+                                                   Stretch="UniformToFill"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <WrapPanel VerticalAlignment="Center" Margin="0,0,0,4">
+                                                <TextBlock Text="JustDownIt"
+                                                           FontSize="22"
+                                                           FontWeight="Bold"
+                                                           Foreground="{DynamicResource App.TextPrimary}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,10,0" />
+                                                <Border Background="{DynamicResource App.CardInnerBg}"
+                                                        BorderBrush="{DynamicResource App.AccentVividBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="8,2"
+                                                        VerticalAlignment="Center"
+                                                        Margin="0,0,6,0">
+                                                    <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource App.AccentVividBrush}">
+                                                        <Run Text="v" /><Run Text="{Binding CurrentAppVersion, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </Border>
+                                                <Border Background="{DynamicResource App.CardInnerBg}"
+                                                        BorderBrush="{DynamicResource App.CardBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="8,2"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding CurrentRuntimeInfo, Mode=OneWay}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource App.TextSecondary}" />
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <TextBlock Text="From Longtygu with Luv &lt;3"
+                                                       FontSize="{DynamicResource App.FontSize.Sm}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#FFFF5C7A"
+                                                       Margin="0,0,0,6" />
+
+                                            <TextBlock Text="{loc:Loc About_Summary}"
+                                                       FontSize="{DynamicResource App.FontSize.Sm}"
+                                                       Foreground="{DynamicResource App.TextSecondary}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource App.DividerBrush}" Margin="0,0,0,12" />
+
+                                    <WrapPanel>
+                                        <!-- Prominent Donate Button (ported from JustCryptDns) -->
+                                        <Button Command="{Binding OpenDonateCommand}"
+                                                Cursor="Hand"
+                                                Margin="0,0,10,6"
+                                                MinHeight="38"
+                                                Padding="16,8">
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Background" Value="#FFE11D48" />
+                                                    <Setter Property="BorderBrush" Value="#FFFF3B5C" />
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="Foreground" Value="White" />
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="DonateBtnBg"
+                                                                        Background="{TemplateBinding Background}"
+                                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                                                        CornerRadius="8"
+                                                                        Padding="{TemplateBinding Padding}">
+                                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="DonateBtnBg" Property="Background" Value="#FFFF3B5C" />
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsPressed" Value="True">
+                                                                        <Setter TargetName="DonateBtnBg" Property="Background" Value="#FFBE123C" />
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </Button.Style>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           Text="&#xEB52;"
+                                                           FontSize="14"
+                                                           Foreground="White"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,7,0" />
+                                                <TextBlock Text="{loc:Loc About_DonateBtn}"
+                                                           Foreground="White"
+                                                           FontWeight="Bold"
+                                                           FontSize="13.5"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <ui:Button Command="{Binding OpenGitHubRepoCommand}" MinHeight="38" Padding="14,8" Margin="0,0,8,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Code24" FontSize="15" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc About_OpenGitHubBtn}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </ui:Button>
+
+                                        <ui:Button Command="{Binding OpenReleasesPageCommand}" MinHeight="38" Padding="14,8" Margin="0,0,8,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Open24" FontSize="15" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc Settings_UpdateOpenReleasesBtn}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </ui:Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Integrated Technologies Overview Card -->
+                            <Border Style="{StaticResource AppCardStyle}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <ui:SymbolIcon Symbol="Sparkle24" FontSize="19" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
+                                        <TextBlock Text="{loc:Loc About_TechHeader}"
+                                                   FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextPrimary}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{loc:Loc About_TechSubtitle}"
+                                               FontSize="{DynamicResource App.FontSize.Xs}"
+                                               Foreground="{DynamicResource App.TextSecondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,12" />
+
+                                    <UniformGrid Columns="2">
+                                        <!-- Tech 1: Adaptive Engine -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="0,0,6,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="Flash24" FontSize="15" Foreground="#FF38BDF8" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech1_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC) · Multi-IP DNS" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech1_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 2: Zero-Merge Storage & SQLite -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="6,0,0,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="Database24" FontSize="15" Foreground="#FF34D399" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech2_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="RandomAccess · NTFS Sparse · SQLite WAL · Dapper" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech2_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 3: Media & Post-Processing -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="0,0,6,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="VideoClip24" FontSize="15" Foreground="#FFA78BFA" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech3_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="yt-dlp · FFmpeg Auto Convert · SharpCompress" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech3_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 4: Multi-Protocol & Ecosystem -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="6,0,0,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="Globe24" FontSize="15" Foreground="#FFFBBF24" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech4_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="MonoTorrent · FluentFTP · SSH.NET · Debrid" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech4_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 5: Browser Extension MV3 & IPC -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="0,0,6,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="PlugConnected24" FontSize="15" Foreground="#FF2DD4BF" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech5_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="MV3 Extension · Shadow DOM · Loopback + Named Pipe" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech5_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 6: Fluent UI & OS Skin Studio -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="6,0,0,8">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="PaintBrush24" FontSize="15" Foreground="#FFF472B6" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech6_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="WPF-UI 4 · DWM Mica/Acrylic · 22 Themes · 7 Langs" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech6_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 7: Remote Web API, Aria2 RPC & MCP -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="0,0,6,0">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="Server24" FontSize="15" Foreground="#FF60A5FA" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech7_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="ASP.NET Core · SignalR · Aria2 JSON-RPC · MCP" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech7_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tech 8: EcoQoS, Diagnostics & Auto-Update -->
+                                        <Border Background="{DynamicResource App.CardInnerBg}" BorderBrush="{DynamicResource App.CardBorder}" BorderThickness="1" CornerRadius="9" Padding="11" Margin="6,0,0,0">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="15" Foreground="#FF4ADE80" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{loc:Loc About_Tech8_Title}" FontWeight="SemiBold" Foreground="{DynamicResource App.TextPrimary}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Text="Win32 EcoQoS · Serilog · GitHub SHA-256 Updater" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                <TextBlock Text="{loc:Loc About_Tech8_Desc}" FontSize="{DynamicResource App.FontSize.Xs}" Foreground="{DynamicResource App.TextSecondary}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

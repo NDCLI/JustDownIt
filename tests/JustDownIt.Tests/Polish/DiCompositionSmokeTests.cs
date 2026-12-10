@@ -76,6 +76,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         services.AddTransient<CategoryRulesViewModel>();
         services.AddTransient<PowerCountdownViewModel>();
         services.AddTransient<SettingsViewModel>();
+        services.AddTransient<DonateViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
         services.AddTransient<DropZoneViewModel>();
 
@@ -107,6 +108,7 @@ public sealed class DiCompositionSmokeTests : IAsyncLifetime
         Assert.NotNull(provider.GetRequiredService<CategoryRulesViewModel>());
         Assert.NotNull(provider.GetRequiredService<PowerCountdownViewModel>());
         Assert.NotNull(provider.GetRequiredService<SettingsViewModel>());
+        Assert.NotNull(provider.GetRequiredService<DonateViewModel>());
         Assert.NotNull(provider.GetRequiredService<TaskDetailsViewModel>());
         Assert.NotNull(provider.GetRequiredService<DropZoneViewModel>());
 
