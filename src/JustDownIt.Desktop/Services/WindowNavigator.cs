@@ -174,27 +174,6 @@ public sealed class WindowNavigator : IWindowNavigator
         window.ShowDialog();
     }
 
-    public void ShowDonateDialog()
-    {
-        var vm = _services.GetRequiredService<DonateViewModel>();
-        var window = new DonateWindow(vm, _services.GetRequiredService<ThemeManagerService>());
-        var activeOwner = Application.Current?.Windows
-            .OfType<Window>()
-            .FirstOrDefault(w => w.IsActive && w.IsVisible)
-            ?? GetVisibleOwner();
-
-        if (activeOwner is not null && !ReferenceEquals(activeOwner, window))
-        {
-            window.Owner = activeOwner;
-        }
-        else
-        {
-            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        }
-
-        window.ShowDialog();
-    }
-
     public void ShowTaskDetailsWindow(string downloadId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(downloadId);

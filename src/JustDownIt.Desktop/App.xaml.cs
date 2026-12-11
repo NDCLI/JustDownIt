@@ -145,7 +145,6 @@ public partial class App : Application, IDisposable
         services.AddTransient<CategoryRulesViewModel>();
         services.AddTransient<PowerCountdownViewModel>();
         services.AddTransient<SettingsViewModel>();
-        services.AddTransient<DonateViewModel>();
         services.AddTransient<TaskDetailsViewModel>();
         services.AddTransient<RefreshAddressViewModel>();
         services.AddTransient<DropZoneViewModel>();

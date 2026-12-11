@@ -50,16 +50,16 @@ public interface IAppUpdater
 }
 
 /// <summary>
-/// Checks GitHub Releases for https://github.com/longtygu/JustDownIt, downloads the newest
+/// Checks GitHub Releases for https://github.com/NDCLI/JustDownIt, downloads the newest
 /// Windows portable ZIP or executable asset with progress + optional SHA-256 verification,
 /// and stages an atomic handoff script that replaces binaries while preserving portable user data
 /// and relaunches JustDownIt immediately.
 /// </summary>
 public sealed class GitHubAppUpdater : IAppUpdater, IDisposable
 {
-    public const string DefaultOwner = "longtygu";
+    public const string DefaultOwner = "NDCLI";
     public const string DefaultRepo = "JustDownIt";
-    public const string DefaultRepositoryUrl = "https://github.com/longtygu/JustDownIt";
+    public const string DefaultRepositoryUrl = $"https://github.com/{DefaultOwner}/{DefaultRepo}";
 
     private static readonly Uri LatestReleaseApiUri =
         new($"https://api.github.com/repos/{DefaultOwner}/{DefaultRepo}/releases/latest");

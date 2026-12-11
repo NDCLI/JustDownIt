@@ -3,7 +3,7 @@
 ; optional Windows autostart, browser extension payload, and seamless in-place upgrades.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.6"
+  #define AppVersion "0.2.7"
 #endif
 
 #ifndef SourceDir
@@ -16,7 +16,7 @@
 
 #define AppName "JustDownIt"
 #define AppPublisher "Longtygu"
-#define AppURL "https://github.com/longtygu/JustDownIt"
+#define AppURL "https://github.com/NDCLI/JustDownIt"
 #define AppExeName "JustDownIt.exe"
 
 [Setup]

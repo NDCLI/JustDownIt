@@ -16,7 +16,6 @@ public interface IWindowNavigator
     void ShowPowerCountdownDialog(PostCompletionAction action);
     void ShowSettingsWindow();
     void ShowSettingsWindow(int initialTabIndex) => ShowSettingsWindow();
-    void ShowDonateDialog() { }
     void ShowTaskDetailsWindow(string downloadId);
     bool ShowRefreshAddressDialog(string downloadId) => false;
     void ShowBrowserDownloadPopup(BrowserDownloadInterceptedEventArgs args);

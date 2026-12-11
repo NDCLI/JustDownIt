@@ -18,7 +18,6 @@
   <ItemGroup>
     <Resource Include="Resources\AppIcon.ico" />
     <Resource Include="Resources\AppIconSource.png" />
-    <Resource Include="Resources\Donate\*.jpg" />
   </ItemGroup>
 
   <ItemGroup>

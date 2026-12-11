@@ -91,10 +91,15 @@ public sealed class AutoUpdaterAndUiOverhaulTests : IDisposable
     public async Task GitHubAppUpdater_Handles404Gracefully_AndStagesPortableZipUpdateWithSha256()
     {
         // 1. 404 (no releases published yet)
-        using var notFoundClient = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
+        using var notFoundClient = new HttpClient(new StubHandler(request =>
+        {
+            Assert.Equal("https://api.github.com/repos/NDCLI/JustDownIt/releases/latest", request.RequestUri?.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }));
         using var notFoundUpdater = new GitHubAppUpdater(NullLogger<GitHubAppUpdater>.Instance, notFoundClient, "0.1.0", _tempDir);
         var noRel = await notFoundUpdater.CheckForUpdateAsync();
         Assert.False(noRel.IsUpdateAvailable);
+        Assert.Equal("https://github.com/NDCLI/JustDownIt/releases", noRel.ReleasePageUrl);
         Assert.Contains("No GitHub releases", noRel.StatusMessage, StringComparison.OrdinalIgnoreCase);
 
         // 2. Real portable ZIP asset + SHA-256 verification + PowerShell handoff script generation
