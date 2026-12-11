@@ -163,14 +163,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
         throw lastFailure ?? new InvalidOperationException("yt-dlp probe failed.");
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunYtDlpProbeOnceAsync(
-        string ytDlpExe,
-        string validatedUrl,
-        string? cookies,
-        string? referer,
-        string? userAgent,
-        string? extractorArgs,
-        CancellationToken ct)
+    private static ProcessStartInfo CreateYtDlpStartInfo(string ytDlpExe)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -181,6 +174,40 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8
         };
+        // Some Windows launch contexts reject the Codex bin junction (WinError 448)
+        // when yt-dlp searches the inherited PATH for helper programs.
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (OperatingSystem.IsWindows()
+            && !string.IsNullOrEmpty(localAppData)
+            && startInfo.Environment.TryGetValue("PATH", out var path)
+            && !string.IsNullOrEmpty(path))
+        {
+            var codexBin = Path.Combine(localAppData, "Programs", "OpenAI", "Codex", "bin");
+            var entries = path.Split(Path.PathSeparator);
+            var filtered = entries.Where(entry => !string.Equals(
+                Environment.ExpandEnvironmentVariables(entry.Trim().Trim('"'))
+                    .Replace('/', '\\').TrimEnd('\\'),
+                codexBin,
+                StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (filtered.Length != entries.Length)
+            {
+                startInfo.Environment["PATH"] = string.Join(Path.PathSeparator, filtered);
+            }
+        }
+
+        return startInfo;
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunYtDlpProbeOnceAsync(
+        string ytDlpExe,
+        string validatedUrl,
+        string? cookies,
+        string? referer,
+        string? userAgent,
+        string? extractorArgs,
+        CancellationToken ct)
+    {
+        var startInfo = CreateYtDlpStartInfo(ytDlpExe);
         startInfo.ArgumentList.Add("-J");
         startInfo.ArgumentList.Add("--no-playlist");
         startInfo.ArgumentList.Add("--skip-download");
@@ -536,15 +563,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                     }
                 }
 
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = ytDlpExe,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                };
+                var startInfo = CreateYtDlpStartInfo(ytDlpExe);
                 foreach (var arg in argList)
                 {
                     startInfo.ArgumentList.Add(arg);
