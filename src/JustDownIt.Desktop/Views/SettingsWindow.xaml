@@ -7,18 +7,15 @@
                           x:Name="SettingsRoot"
                           Title="{loc:Loc Settings_Title}"
                           Icon="pack://application:,,,/Resources/AppIcon.ico"
-                          Width="940"
-                          Height="720"
-                          MinWidth="800"
+                          Width="1060"
+                          Height="740"
+                          MinWidth="900"
                           MinHeight="600"
                           WindowStartupLocation="CenterOwner"
                           ExtendsContentIntoTitleBar="True"
                           Foreground="{DynamicResource App.TextPrimary}"
                           Background="{DynamicResource App.WindowBg}">
     <Window.Resources>
-        <Style TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
-        </Style>
         <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
             <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
         </Style>
@@ -209,31 +206,33 @@
                             <!-- 2. Cài đặt Theme & OS Skin Studio (ComboBox + Side-by-Side Live Preview) -->
                             <Border Style="{StaticResource AppCardStyle}">
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,12">
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <ui:Button Content="Nhập (JSON / Base16 / pywal)"
-                                                       Command="{Binding ImportThemeJsonCommand}"
-                                                       Margin="0,0,6,0" />
-                                            <ui:Button Content="{loc:Loc Settings_ExportTheme}"
-                                                       Command="{Binding ExportThemeJsonCommand}"
-                                                       Margin="0,0,6,0" />
-                                            <ui:Button Content="{loc:Loc Common_Reset}"
-                                                       Command="{Binding ResetAppearanceDefaultsCommand}" />
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <ui:SymbolIcon Symbol="PaintBrush24" FontSize="18" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
-                                            <TextBlock Text="Theme &amp; Giả lập Giao diện OS (22 Chủ đề)"
-                                                       FontSize="{DynamicResource App.FontSize.Subtitle}"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource App.TextPrimary}" />
-                                        </StackPanel>
-                                    </DockPanel>
+                                    <!-- Stacked header + action buttons: prevents button overlap at any width/DPI -->
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                        <ui:SymbolIcon Symbol="PaintBrush24" FontSize="18" Foreground="{DynamicResource App.AccentVividBrush}" Margin="0,0,8,0" />
+                                        <TextBlock Text="Theme &amp; Giả lập Giao diện OS (22 Chủ đề)"
+                                                   FontSize="{DynamicResource App.FontSize.Subtitle}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextPrimary}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <WrapPanel Margin="0,0,0,12">
+                                        <ui:Button Content="Nhập (JSON / Base16 / pywal)"
+                                                   Command="{Binding ImportThemeJsonCommand}"
+                                                   Margin="0,0,8,6" />
+                                        <ui:Button Content="{loc:Loc Settings_ExportTheme}"
+                                                   Command="{Binding ExportThemeJsonCommand}"
+                                                   Margin="0,0,8,6" />
+                                        <ui:Button Content="{loc:Loc Common_Reset}"
+                                                   Command="{Binding ResetAppearanceDefaultsCommand}"
+                                                   Margin="0,0,0,6" />
+                                    </WrapPanel>
 
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="1.05*" MinWidth="270" />
                                             <ColumnDefinition Width="16" />
-                                            <ColumnDefinition Width="385" />
+                                            <ColumnDefinition Width="1.15*" MinWidth="320" />
                                         </Grid.ColumnDefinitions>
 
                                         <!-- Left: Category Filter + Theme ComboBox + Mode + Font -->
@@ -253,18 +252,23 @@
                                                       Margin="0,0,0,12">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,2">
-                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,3,0"
-                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                    Background="{Binding LightTitleBarStartHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,3,0"
-                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                    Background="{Binding AccentHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,8,0"
-                                                                    BorderBrush="#55FFFFFF" BorderThickness="1"
-                                                                    Background="{Binding ProgressHex, Converter={StaticResource HexToBrushConverter}}" />
-                                                            <TextBlock Text="{Binding PickerLabel}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                                        </StackPanel>
+                                                        <DockPanel Margin="0,2">
+                                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,3,0"
+                                                                        BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                        Background="{Binding LightTitleBarStartHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                                <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,3,0"
+                                                                        BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                        Background="{Binding AccentHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                                <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,8,0"
+                                                                        BorderBrush="#55FFFFFF" BorderThickness="1"
+                                                                        Background="{Binding ProgressHex, Converter={StaticResource HexToBrushConverter}}" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding PickerLabel}"
+                                                                       VerticalAlignment="Center"
+                                                                       FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </DockPanel>
                                                     </DataTemplate>
                                                 </ComboBox.ItemTemplate>
                                             </ComboBox>
@@ -285,7 +289,7 @@
                                                        FontSize="11"
                                                        Foreground="{DynamicResource App.TextSecondary}"
                                                        TextWrapping="Wrap"
-                                                       Margin="0,2,0,0" />
+                                                       Margin="0,2,0,4" />
                                         </StackPanel>
 
                                         <!-- Right: Side-by-Side Live Miniature OS Window Preview -->

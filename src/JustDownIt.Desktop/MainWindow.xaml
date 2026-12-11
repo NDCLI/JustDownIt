@@ -333,14 +333,160 @@
                 </ScrollViewer>
             </Border>
 
-            <!-- Center DataGrid + Welcome Empty State + Collapsible Live Inspector -->
+            <!-- Center Selection Mode Bar + DataGrid + Welcome Empty State + Collapsible Live Inspector -->
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0">
+                <!-- Sleek Selection Mode Switcher (Single vs Bulk) + Contextual Bulk Action Strip -->
+                <Border Grid.Row="0"
+                        Padding="12,6"
+                        Background="{DynamicResource App.ToolbarBg}"
+                        BorderBrush="{DynamicResource App.DividerBrush}"
+                        BorderThickness="0,0,0,1">
+                    <DockPanel>
+                        <!-- Left: Single / Bulk Mode Switcher -->
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource App.CardInnerBg}"
+                                    BorderBrush="{DynamicResource App.CardBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="7"
+                                    Padding="2">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton GroupName="MainSelectionMode"
+                                                 IsChecked="{Binding IsSingleSelectionMode, Mode=OneWay}"
+                                                 Command="{Binding SetSelectionModeCommand}"
+                                                 CommandParameter="single"
+                                                 Cursor="Hand"
+                                                 Padding="10,3.5">
+                                        <RadioButton.Template>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Bd" CornerRadius="5" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <ui:SymbolIcon Symbol="Cursor24" FontSize="12.5" Margin="0,0,5,0" Foreground="{TemplateBinding Foreground}" />
+                                                        <TextBlock Text="{loc:Loc Main_SelectSingle}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource App.AccentBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource App.AccentForegroundBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsChecked" Value="False">
+                                                        <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </RadioButton.Template>
+                                    </RadioButton>
+
+                                    <RadioButton GroupName="MainSelectionMode"
+                                                 IsChecked="{Binding IsBulkSelectionMode, Mode=OneWay}"
+                                                 Command="{Binding SetSelectionModeCommand}"
+                                                 CommandParameter="bulk"
+                                                 Cursor="Hand"
+                                                 Padding="10,3.5">
+                                        <RadioButton.Template>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Bd" CornerRadius="5" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <ui:SymbolIcon Symbol="CheckboxChecked24" FontSize="12.5" Margin="0,0,5,0" Foreground="{TemplateBinding Foreground}" />
+                                                        <TextBlock Text="{loc:Loc Main_SelectBulk}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource App.AccentBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource App.AccentForegroundBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsChecked" Value="False">
+                                                        <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </RadioButton.Template>
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Bulk selection counter & select/clear controls -->
+                            <StackPanel Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="10,0,0,0"
+                                        Visibility="{Binding IsBulkSelectionMode, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border Background="{DynamicResource App.AccentSubtleBrush}"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource App.AccentVividBrush}">
+                                        <Run Text="{loc:Loc Main_BulkSelectedLabel}" /><Run Text=" " /><Run Text="{Binding SelectionModeSummary, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                                <ui:Button Content="{loc:Loc Main_SelectAllBtn}"
+                                           Command="{Binding SelectAllVisibleCommand}"
+                                           Padding="8,3"
+                                           FontSize="11.5"
+                                           Margin="0,0,6,0" />
+                                <ui:Button Content="{loc:Loc Main_ClearSelectionBtn}"
+                                           Command="{Binding ClearSelectionCommand}"
+                                           Padding="8,3"
+                                           FontSize="11.5" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Right: Contextual Bulk Actions (Start / Pause / Remove / Delete w/ File) -->
+                        <StackPanel DockPanel.Dock="Right"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasCheckedDownloads, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Button Style="{StaticResource ActionGreenButtonStyle}"
+                                    Command="{Binding StartSelectedCommand}"
+                                    Padding="9,3.5"
+                                    FontSize="11.5"
+                                    Margin="0,0,6,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Play24" FontSize="12" Foreground="White" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Nav_Start}" Foreground="White" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ActionOrangeButtonStyle}"
+                                    Command="{Binding PauseSelectedCommand}"
+                                    Padding="9,3.5"
+                                    FontSize="11.5"
+                                    Margin="0,0,6,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Pause24" FontSize="12" Foreground="White" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Nav_Pause}" Foreground="White" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <ui:Button Command="{Binding RemoveSelectedCommand}"
+                                       Padding="9,3.5"
+                                       FontSize="11.5"
+                                       Margin="0,0,6,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Dismiss24" FontSize="12" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Main_BulkRemoveBtn}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </ui:Button>
+                            <Button Style="{StaticResource ActionRedButtonStyle}"
+                                    Command="{Binding DeleteSelectedWithFileCommand}"
+                                    Padding="9,3.5"
+                                    FontSize="11.5">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Delete24" FontSize="12" Foreground="White" Margin="0,0,4,0" />
+                                    <TextBlock Text="{loc:Loc Main_BulkDeleteFileBtn}" Foreground="White" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <Grid Grid.Row="1">
                     <DataGrid x:Name="DownloadsGrid"
                               ItemsSource="{Binding FilteredDownloads}"
                               SelectedItem="{Binding SelectedDownload}"
@@ -350,7 +496,18 @@
                               CanUserAddRows="False"
                               SelectionMode="Single"
                               AreRowDetailsFrozen="True"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              VirtualizingPanel.ScrollUnit="Pixel"
+                              VirtualizingPanel.CacheLength="12,12"
+                              VirtualizingPanel.CacheLengthUnit="Item"
+                              ScrollViewer.CanContentScroll="True"
+                              ScrollViewer.IsDeferredScrollingEnabled="False"
                               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              TextOptions.TextFormattingMode="Display"
+                              TextOptions.TextRenderingMode="Auto"
+                              PreviewMouseWheel="OnDownloadsGridPreviewMouseWheel"
+                              PreviewKeyDown="OnDownloadsGridPreviewKeyDown"
                               RowDetailsVisibilityMode="VisibleWhenSelected">
                         <DataGrid.RowDetailsTemplate>
                             <DataTemplate>
@@ -553,6 +710,24 @@
                         </DataGrid.ContextMenu>
 
                         <DataGrid.Columns>
+                            <!-- Bulk Selection CheckBox Column (visible in Bulk Selection Mode) -->
+                            <DataGridTemplateColumn x:Name="BulkCheckColumn" Width="40" CanUserResize="False" Visibility="Collapsed">
+                                <DataGridTemplateColumn.Header>
+                                    <CheckBox IsChecked="{Binding DataContext.IsAllFilteredChecked, ElementName=MainRoot, Mode=TwoWay}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              ToolTip="{loc:Loc Main_SelectAllBtn}" />
+                                </DataGridTemplateColumn.Header>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  Click="OnRowCheckBoxClicked"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
                             <!-- Thumbnail / File-Type Icon Column -->
                             <DataGridTemplateColumn Width="58" CanUserResize="False">
                                 <DataGridTemplateColumn.Header>
@@ -745,7 +920,7 @@
                 </Grid>
 
                 <!-- Redesigned Slide-Up Live Monitor Drawer (mở rộng trượt lên từ cạnh dưới) -->
-                <Border Grid.Row="1"
+                <Border Grid.Row="2"
                         Background="{DynamicResource App.SidebarBg}"
                         BorderBrush="{DynamicResource App.DividerBrush}"
                         BorderThickness="0,1,0,0">

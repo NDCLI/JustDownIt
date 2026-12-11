@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Text;
 
 namespace JustDownIt.Core.Media;
 
@@ -179,9 +180,14 @@ public sealed class YtDlpMediaEngine : IMediaEngine
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
+        startInfo.Environment["PYTHONUTF8"] = "1";
+        startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
         startInfo.ArgumentList.Add("-J");
+        startInfo.ArgumentList.Add("--encoding");
+        startInfo.ArgumentList.Add("utf-8");
         startInfo.ArgumentList.Add("--no-playlist");
         startInfo.ArgumentList.Add("--skip-download");
         startInfo.ArgumentList.Add("--ignore-no-formats-error");
@@ -543,8 +549,13 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
                 };
+                startInfo.Environment["PYTHONUTF8"] = "1";
+                startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
+                startInfo.ArgumentList.Add("--encoding");
+                startInfo.ArgumentList.Add("utf-8");
                 foreach (var arg in argList)
                 {
                     startInfo.ArgumentList.Add(arg);
@@ -565,7 +576,7 @@ public sealed class YtDlpMediaEngine : IMediaEngine
                         if (TryExtractDestinationPath(line, out var outputPath))
                         {
                             item.FinalPath = outputPath;
-                            item.Filename = Path.GetFileName(outputPath);
+                            item.Filename = FilenameEncodingHelper.NormalizeFilename(Path.GetFileName(outputPath));
                         }
 
                         if (YtDlpParser.TryParseProgressLine(line, out var update) && update is not null)

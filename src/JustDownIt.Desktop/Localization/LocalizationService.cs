@@ -182,6 +182,13 @@ public sealed class LocalizationManager : ILocalizationService
         ["Nav_DropZone"] = "Drop Zone",
         ["Nav_Settings"] = "Settings",
         ["Main_SearchPlaceholder"] = "Search filename or URL...",
+        ["Main_SelectSingle"] = "Single Select",
+        ["Main_SelectBulk"] = "Bulk Select",
+        ["Main_BulkSelectedLabel"] = "Selected:",
+        ["Main_SelectAllBtn"] = "Select All",
+        ["Main_ClearSelectionBtn"] = "Clear",
+        ["Main_BulkRemoveBtn"] = "Remove",
+        ["Main_BulkDeleteFileBtn"] = "Delete + File",
 
         // Sidebar & Filters
         ["Sidebar_Status"] = "STATUS",
@@ -697,6 +704,13 @@ public sealed class LocalizationManager : ILocalizationService
         ["Nav_DropZone"] = "Vùng thả",
         ["Nav_Settings"] = "Cài đặt",
         ["Main_SearchPlaceholder"] = "Tìm tên tệp hoặc đường dẫn URL...",
+        ["Main_SelectSingle"] = "Chọn 1",
+        ["Main_SelectBulk"] = "Chọn hàng loạt",
+        ["Main_BulkSelectedLabel"] = "Đã chọn:",
+        ["Main_SelectAllBtn"] = "Chọn tất cả",
+        ["Main_ClearSelectionBtn"] = "Bỏ chọn",
+        ["Main_BulkRemoveBtn"] = "Xóa khỏi DS",
+        ["Main_BulkDeleteFileBtn"] = "Xóa + tệp",
 
         // Sidebar & Filters
         ["Sidebar_Status"] = "TRẠNG THÁI",

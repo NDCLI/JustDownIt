@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <!-- Default Dynamic Design Tokens (overwritten cleanly at runtime by ThemeManagerService) -->
@@ -15,6 +16,7 @@
     <SolidColorBrush x:Key="App.TextSecondary" Color="#FF9CA8BA" />
     <SolidColorBrush x:Key="App.TextMuted" Color="#FF6D798C" />
     <SolidColorBrush x:Key="App.AccentBrush" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="App.AccentForegroundBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="App.AccentVividBrush" Color="#FF38BDF8" />
     <SolidColorBrush x:Key="App.ProgressFillBrush" Color="#FF38BDF8" />
     <CornerRadius x:Key="App.ButtonCornerRadius">8</CornerRadius>
@@ -52,6 +54,19 @@
         <Setter Property="Padding" Value="{DynamicResource App.CardPadding}" />
         <Setter Property="Margin" Value="{DynamicResource App.SectionGap}" />
         <Setter Property="TextElement.Foreground" Value="{DynamicResource App.TextPrimary}" />
+    </Style>
+
+    <!-- Enforce razor-sharp button text contrast across ALL Light/Dark switches & 22 OS Skins -->
+    <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource {x:Type ui:Button}}">
+        <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource App.TextPrimary}" />
+        <Style.Triggers>
+            <Trigger Property="Appearance" Value="Primary">
+                <Setter Property="Foreground" Value="{DynamicResource App.AccentForegroundBrush}" />
+                <Setter Property="TextElement.Foreground" Value="{DynamicResource App.AccentForegroundBrush}" />
+                <Setter Property="Background" Value="{DynamicResource App.AccentBrush}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Semantic Action Toolbar Buttons (Resume = Green, Pause = Orange, Stop All = Red) -->

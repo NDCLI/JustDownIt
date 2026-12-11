@@ -9,10 +9,16 @@
             CornerRadius="10"
             Padding="12">
         <StackPanel>
-            <!-- Preview Header -->
-            <DockPanel Margin="0,0,0,8">
+            <!-- Preview Header (2-row stack prevents chrome badge from overlapping title) -->
+            <StackPanel Margin="0,0,0,8">
+                <TextBlock Text="Mẫu xem thử trực tiếp (Live Preview)"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.TextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
                 <Border x:Name="ChromeBadgeBorder"
-                        DockPanel.Dock="Right"
+                        HorizontalAlignment="Left"
+                        Margin="0,5,0,0"
                         CornerRadius="6"
                         Padding="8,2"
                         Background="{DynamicResource App.AccentSubtleBrush}">
@@ -20,14 +26,10 @@
                                Text="Windows 11 Fluent Chrome"
                                FontSize="10.5"
                                FontWeight="SemiBold"
-                               Foreground="{DynamicResource App.AccentVividBrush}" />
+                               Foreground="{DynamicResource App.AccentVividBrush}"
+                               TextTrimming="CharacterEllipsis" />
                 </Border>
-                <TextBlock Text="Mẫu xem thử trực tiếp (Live Preview)"
-                           FontSize="12"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource App.TextPrimary}"
-                           VerticalAlignment="Center" />
-            </DockPanel>
+            </StackPanel>
 
             <!-- Miniature OS Window Frame -->
             <Border x:Name="MiniWindowFrame"

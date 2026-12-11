@@ -229,10 +229,7 @@ public sealed class ThemeManagerService : IDisposable
 
         var isDark = ResolveIsDark(_currentSettings.Theme);
         TextElement.SetFontSize(window, _currentSettings.BaseFontSize);
-        if (!string.IsNullOrWhiteSpace(_currentSettings.FontFamilyName))
-        {
-            TextElement.SetFontFamily(window, new FontFamily(_currentSettings.FontFamilyName));
-        }
+        TextElement.SetFontFamily(window, BuildUnicodeFontFamily(_currentSettings.FontFamilyName));
 
         var palette = BuildCurrentPalette(isDark);
         if (window is AppFluentWindow)
@@ -314,6 +311,8 @@ public sealed class ThemeManagerService : IDisposable
                     return;
                 }
 
+                // Re-apply design tokens after WPF-UI finishes dictionary merge so contrast brushes never revert.
+                ApplyDesignTokens(Application.Current.Resources, isDark, palette, _currentSettings);
                 foreach (Window win in Application.Current.Windows)
                 {
                     ApplyToWindow(win);
@@ -377,10 +376,35 @@ public sealed class ThemeManagerService : IDisposable
 
         var vividAccent = EnsureHighContrastAccent(palette.Accent, isDark);
         var progressColor = EnsureHighContrastAccent(palette.EffectiveProgressFill, isDark);
+        var accentForeground = GetContrastForegroundColor(palette.Accent);
+        var accentHover = AppearancePaletteBuilder.Mix(palette.Accent, accentForeground == Colors.White ? Colors.White : Colors.Black, 0.14);
+        var accentPressed = AppearancePaletteBuilder.Mix(palette.Accent, accentForeground == Colors.White ? Colors.Black : Colors.White, 0.16);
+
         SetBrush(resources, "App.AccentBrush", palette.Accent);
+        SetBrush(resources, "App.AccentForegroundBrush", accentForeground);
         SetBrush(resources, "App.AccentVividBrush", vividAccent);
         SetBrush(resources, "App.ProgressFillBrush", progressColor);
         SetBrush(resources, "App.AccentSubtleBrush", Color.FromArgb(isDark ? (byte)0x38 : (byte)0x24, vividAccent.R, vividAccent.G, vividAccent.B));
+
+        // Override WPF-UI button & text tokens so Light <-> Dark transitions never render black text on dark buttons.
+        SetBrush(resources, "AccentFillColorDefaultBrush", palette.Accent);
+        SetBrush(resources, "AccentFillColorSecondaryBrush", accentHover);
+        SetBrush(resources, "AccentFillColorTertiaryBrush", accentPressed);
+        SetBrush(resources, "TextOnAccentFillColorPrimaryBrush", accentForeground);
+        SetBrush(resources, "TextOnAccentFillColorSecondaryBrush", Color.FromArgb(0xE0, accentForeground.R, accentForeground.G, accentForeground.B));
+        SetBrush(resources, "TextOnAccentFillColorDisabledBrush", Color.FromArgb(0x90, accentForeground.R, accentForeground.G, accentForeground.B));
+        SetBrush(resources, "TextOnAccentFillColorSelectedTextBrush", accentForeground);
+        SetBrush(resources, "AccentButtonForeground", accentForeground);
+        SetBrush(resources, "AccentButtonForegroundPointerOver", accentForeground);
+        SetBrush(resources, "AccentButtonForegroundPressed", accentForeground);
+        SetBrush(resources, "AccentTextFillColorPrimaryBrush", vividAccent);
+        SetBrush(resources, "TextFillColorPrimaryBrush", isDark ? Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFC) : Color.FromArgb(0xFF, 0x11, 0x18, 0x27));
+        SetBrush(resources, "TextFillColorSecondaryBrush", isDark ? Color.FromArgb(0xFF, 0x9C, 0xA8, 0xBA) : Color.FromArgb(0xFF, 0x4B, 0x55, 0x63));
+        SetBrush(resources, "ControlFillColorDefaultBrush", isDark ? Color.FromArgb(0xFF, 0x2B, 0x31, 0x3D) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        SetBrush(resources, "ControlFillColorSecondaryBrush", isDark ? Color.FromArgb(0xFF, 0x36, 0x3E, 0x4E) : Color.FromArgb(0xFF, 0xF1, 0xF5, 0xF9));
+        SetBrush(resources, "ControlFillColorTertiaryBrush", isDark ? Color.FromArgb(0xFF, 0x23, 0x28, 0x33) : Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
+        SetBrush(resources, "ControlStrokeColorDefaultBrush", palette.CardBorder);
+
         SetBrush(resources, "App.GraphStroke", progressColor);
         var graphFill = new LinearGradientBrush(
             Color.FromArgb(isDark ? (byte)0x78 : (byte)0x4D, progressColor.R, progressColor.G, progressColor.B),
@@ -399,7 +423,7 @@ public sealed class ThemeManagerService : IDisposable
         resources["App.FontSize.Subtitle"] = Math.Round(baseSize + 2.0, 1);
         resources["App.FontSize.Title"] = Math.Round(baseSize + 5.0, 1);
         resources["ControlContentThemeFontSize"] = baseSize;
-        resources["App.FontFamily"] = new FontFamily(string.IsNullOrWhiteSpace(settings.FontFamilyName) ? "Segoe UI" : settings.FontFamilyName);
+        resources["App.FontFamily"] = BuildUnicodeFontFamily(settings.FontFamilyName);
 
         resources["App.CardMaxWidth"] = settings.CardMaxWidth;
         resources["App.CardCornerRadius"] = new CornerRadius(settings.CardCornerRadius);
@@ -412,6 +436,27 @@ public sealed class ThemeManagerService : IDisposable
             : string.Equals(settings.UiDensity, "Spacious", StringComparison.OrdinalIgnoreCase)
                 ? new Thickness(0, 0, 0, 16)
                 : new Thickness(0, 0, 0, 12);
+    }
+
+    internal static Color GetContrastForegroundColor(Color background)
+    {
+        var r = background.R / 255.0;
+        var g = background.G / 255.0;
+        var b = background.B / 255.0;
+        var luminance = (0.2126 * r) + (0.7152 * g) + (0.0722 * b);
+        return luminance >= 0.56
+            ? Color.FromArgb(0xFF, 0x11, 0x18, 0x27)
+            : Colors.White;
+    }
+
+    internal static FontFamily BuildUnicodeFontFamily(string? primaryFont)
+    {
+        var primary = string.IsNullOrWhiteSpace(primaryFont) ? "Segoe UI" : primaryFont.Trim();
+        // Always include broad Windows multilingual fallbacks (Vietnamese, CJK, Japanese, Korean, Thai, Cyrillic, Emoji)
+        // so selecting OS Skin fonts like Tahoma/Consolas never renders broken boxes or wrong script glyphs.
+        const string fallbackChain =
+            "Segoe UI, Segoe UI Variable, Microsoft YaHei UI, Meiryo UI, Malgun Gothic, Leelawadee UI, Segoe UI Emoji, Segoe UI Symbol";
+        return new FontFamily($"{primary}, {fallbackChain}");
     }
 
     internal static Color EnsureHighContrastAccent(Color accent, bool isDark)

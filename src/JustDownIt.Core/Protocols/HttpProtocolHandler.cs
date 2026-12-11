@@ -9,6 +9,7 @@ using System.Text;
 using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Engine;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Text;
 using Microsoft.Extensions.Logging;
 
 namespace JustDownIt.Core.Protocols;
@@ -1529,7 +1530,8 @@ public sealed class HttpProtocolHandler : IDownloadProtocolHandler, IDisposable
 
     private static string SanitizeFilename(string name)
     {
-        var leaf = Path.GetFileName(name);
+        var normalized = FilenameEncodingHelper.NormalizeFilename(name);
+        var leaf = Path.GetFileName(normalized);
         var invalid = Path.GetInvalidFileNameChars();
         var cleaned = new string(leaf.Where(c => !invalid.Contains(c)).ToArray()).Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? "download.bin" : cleaned;
