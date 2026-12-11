@@ -103,6 +103,7 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
     private readonly IMediaEngine _mediaEngine;
     private readonly PortableSettings _settings;
     private readonly IMediaToolUpdater? _mediaToolUpdater;
+    private readonly INotificationService? _notifications;
     private readonly Action<string> _clipboardSetter;
     private string? _browserCookies;
     private string? _browserReferer;
@@ -180,11 +181,13 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
         IMediaEngine mediaEngine,
         PortableSettings settings,
         IMediaToolUpdater? mediaToolUpdater = null,
-        Action<string>? clipboardSetter = null)
+        Action<string>? clipboardSetter = null,
+        INotificationService? notifications = null)
     {
         _mediaEngine = mediaEngine ?? throw new ArgumentNullException(nameof(mediaEngine));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _mediaToolUpdater = mediaToolUpdater;
+        _notifications = notifications;
         _clipboardSetter = clipboardSetter ?? Clipboard.SetText;
         _saveDirectory = _settings.DefaultDownloadDirectory;
         RefreshToolAvailability();
@@ -555,6 +558,7 @@ public sealed partial class MediaDownloadViewModel : ObservableObject, IDisposab
                 DownloadProgressPercent = 100;
                 StatusMessage = $"Hoàn tất: {result.Filename}";
                 CloseRequested?.Invoke(this, true);
+                _notifications?.ShowDownloadCompleted(result.Filename, result.FinalPath);
                 return;
             }
 

@@ -37,6 +37,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly List<double> _rawSpeedSamples = [];
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private readonly ConcurrentDictionary<string, byte> _pendingDeletionIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _completedDownloads = new(StringComparer.Ordinal);
+    private bool _completionHistoryLoaded;
     private HashSet<string> _lastActiveDownloadIds = new(StringComparer.Ordinal);
     private long _lastAutoWorkloadRefreshTick;
     private bool _syncingFilters;
@@ -359,6 +361,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 AllDownloads.Clear();
                 foreach (var item in items)
                 {
+                    ObserveCompletion(item);
                     var row = new DownloadRowViewModel(item);
                     var activeSnap = activeSnapshots.FirstOrDefault(s => string.Equals(s.DownloadId, item.Id, StringComparison.Ordinal));
                     if (activeSnap is not null)
@@ -368,6 +371,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                     AllDownloads.Add(row);
                 }
+                _completionHistoryLoaded = true;
 
                 _syncingFilters = true;
                 try
@@ -769,6 +773,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
+                    ObserveCompletion(item);
                     var row = AllDownloads.FirstOrDefault(r => string.Equals(r.Id, item.Id, StringComparison.Ordinal));
                     if (row is null)
                     {
@@ -794,11 +799,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     if (previousStatus != item.Status)
                     {
                         changed = true;
-                        if (item.Status == DownloadStatus.Completed)
-                        {
-                            _notifications.ShowDownloadCompleted(item.Filename, item.FinalPath);
-                        }
-                        else if (item.Status == DownloadStatus.Failed)
+                        if (item.Status == DownloadStatus.Failed)
                         {
                             _notifications.ShowDownloadFailed(item.Filename, item.ErrorMessage ?? "Download failed.");
                         }
@@ -814,6 +815,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch
         {
             // Ignore transient shutdown repository reads.
+        }
+    }
+
+    private void ObserveCompletion(DownloadItem item)
+    {
+        // Media downloads report completion directly from their download workflow.
+        if (item.Protocol == DownloadProtocol.Media || item.Status != DownloadStatus.Completed)
+        {
+            return;
+        }
+
+        if (_completedDownloads.Add(item.Id) && _completionHistoryLoaded)
+        {
+            _notifications.ShowDownloadCompleted(item.Filename, item.FinalPath);
         }
     }
 
@@ -983,6 +998,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _uiDispatcher(() =>
         {
             var row = AllDownloads.FirstOrDefault(r => string.Equals(r.Id, snapshot.DownloadId, StringComparison.Ordinal));
+            if (snapshot.Status == DownloadStatus.Completed && row?.Status != DownloadStatus.Completed)
+            {
+                _ = SyncNonActiveRowsFromRepositoryAsync(_lastActiveDownloadIds);
+            }
+
             if (row is not null)
             {
                 row.ApplyTorrentSnapshot(snapshot);

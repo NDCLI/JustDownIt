@@ -327,7 +327,7 @@ public sealed class WindowNavigator : IWindowNavigator
             return;
         }
 
-        var dir = Path.GetDirectoryName(filePath);
+        var dir = Directory.Exists(filePath) ? filePath : Path.GetDirectoryName(filePath);
         if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
         {
             Process.Start(new ProcessStartInfo

@@ -1,6 +1,8 @@
 using CommunityToolkit.WinUI.Notifications;
 using JustDownIt.Core.Models;
+using JustDownIt.Desktop.Views;
 using Microsoft.Extensions.Logging;
+using System.Windows;
 
 namespace JustDownIt.Desktop.Services;
 
@@ -16,15 +18,18 @@ public sealed class ToastNotificationService : INotificationService
     private readonly PortableSettings _settings;
     private readonly ILogger<ToastNotificationService> _logger;
     private readonly Action<string, string>? _fallbackNotifier;
+    private readonly IWindowNavigator? _navigator;
 
     public ToastNotificationService(
         PortableSettings settings,
         ILogger<ToastNotificationService> logger,
-        Action<string, string>? fallbackNotifier = null)
+        Action<string, string>? fallbackNotifier = null,
+        IWindowNavigator? navigator = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _fallbackNotifier = fallbackNotifier;
+        _navigator = navigator;
     }
 
     public void ShowDownloadCompleted(string filename, string finalPath)
@@ -34,7 +39,19 @@ public sealed class ToastNotificationService : INotificationService
             return;
         }
 
-        TryShowToast("Download Complete", $"{filename} saved to {finalPath}");
+        if (Application.Current is not { } app || _navigator is not { } navigator)
+        {
+            TryShowToast("Download Complete", $"{filename} saved to {finalPath}");
+            return;
+        }
+
+        _ = app.Dispatcher.InvokeAsync(() =>
+        {
+            if (!app.Dispatcher.HasShutdownStarted)
+            {
+                new DownloadCompletedWindow(filename, finalPath, navigator).Show();
+            }
+        });
     }
 
     public void ShowDownloadFailed(string filename, string errorMessage)
