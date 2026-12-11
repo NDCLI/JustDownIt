@@ -48,6 +48,96 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private DownloadRowViewModel? _selectedDownload;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSingleSelectionMode))]
+    [NotifyPropertyChangedFor(nameof(CheckedDownloadCount))]
+    [NotifyPropertyChangedFor(nameof(HasCheckedDownloads))]
+    [NotifyPropertyChangedFor(nameof(SelectionModeSummary))]
+    private bool _isBulkSelectionMode;
+
+    public bool IsSingleSelectionMode => !IsBulkSelectionMode;
+    public int CheckedDownloadCount => FilteredDownloads.Count(static r => r.IsChecked);
+    public bool HasCheckedDownloads => CheckedDownloadCount > 0;
+    public string SelectionModeSummary => $"{CheckedDownloadCount} / {FilteredDownloads.Count}";
+
+    public bool IsAllFilteredChecked
+    {
+        get => FilteredDownloads.Count > 0 && FilteredDownloads.All(static r => r.IsChecked);
+        set
+        {
+            foreach (var row in FilteredDownloads)
+            {
+                row.IsChecked = value;
+            }
+
+            NotifyRowCheckedChanged();
+        }
+    }
+
+    partial void OnIsBulkSelectionModeChanged(bool value)
+    {
+        if (!value)
+        {
+            foreach (var row in AllDownloads)
+            {
+                row.IsChecked = false;
+            }
+        }
+
+        NotifyRowCheckedChanged();
+    }
+
+    public void NotifyRowCheckedChanged()
+    {
+        OnPropertyChanged(nameof(CheckedDownloadCount));
+        OnPropertyChanged(nameof(HasCheckedDownloads));
+        OnPropertyChanged(nameof(SelectionModeSummary));
+        OnPropertyChanged(nameof(IsAllFilteredChecked));
+    }
+
+    [RelayCommand]
+    private void SetSelectionMode(string? mode)
+    {
+        IsBulkSelectionMode = string.Equals(mode, "bulk", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
+    private void SelectAllVisible()
+    {
+        IsBulkSelectionMode = true;
+        foreach (var row in FilteredDownloads)
+        {
+            row.IsChecked = true;
+        }
+
+        NotifyRowCheckedChanged();
+    }
+
+    [RelayCommand]
+    private void ClearSelection()
+    {
+        foreach (var row in AllDownloads)
+        {
+            row.IsChecked = false;
+        }
+
+        NotifyRowCheckedChanged();
+    }
+
+    private List<DownloadRowViewModel> GetActionTargetRows()
+    {
+        if (IsBulkSelectionMode)
+        {
+            var checkedRows = FilteredDownloads.Where(static r => r.IsChecked).ToList();
+            if (checkedRows.Count > 0)
+            {
+                return checkedRows;
+            }
+        }
+
+        return SelectedDownload is not null ? [SelectedDownload] : [];
+    }
+
+    [ObservableProperty]
     private string _selectedStatusFilter = "All";
 
     [ObservableProperty]
@@ -353,6 +443,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _uiDispatcher(() =>
             {
                 var selectedId = SelectedDownload?.Id;
+                var checkedIds = AllDownloads
+                    .Where(static r => r.IsChecked)
+                    .Select(static r => r.Id)
+                    .ToHashSet(StringComparer.Ordinal);
                 var previousQueue = string.IsNullOrWhiteSpace(SelectedQueueFilter) ? "All" : SelectedQueueFilter;
 
                 // Clear selection before clearing ItemsSource so WPF DataGrid cleanly tears down RowDetailsTemplate.
@@ -362,7 +456,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var item in items)
                 {
                     ObserveCompletion(item);
-                    var row = new DownloadRowViewModel(item);
+                    var row = new DownloadRowViewModel(item)
+                    {
+                        IsChecked = IsBulkSelectionMode && checkedIds.Contains(item.Id)
+                    };
                     var activeSnap = activeSnapshots.FirstOrDefault(s => string.Equals(s.DownloadId, item.Id, StringComparison.Ordinal));
                     if (activeSnap is not null)
                     {
@@ -641,6 +738,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         UpdateFilterCounts();
+        NotifyRowCheckedChanged();
     }
 
     public void HandleWindowHiddenToTray()
@@ -1094,62 +1192,71 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task StartSelectedAsync()
     {
-        var row = SelectedDownload;
-        if (row is null)
+        var targets = GetActionTargetRows();
+        if (targets.Count == 0)
         {
             return;
         }
 
-        try
+        foreach (var row in targets)
         {
-            if (row.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+            try
             {
-                await _torrentEngine.ResumeTorrentAsync(row.Id).ConfigureAwait(false);
+                if (row.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+                {
+                    await _torrentEngine.ResumeTorrentAsync(row.Id).ConfigureAwait(false);
+                }
+                else if (row.Protocol == DownloadProtocol.Media)
+                {
+                    if (targets.Count == 1)
+                    {
+                        _uiDispatcher(() => _navigator.ShowMediaDownloadDialog(row.Url));
+                        return;
+                    }
+                }
+                else
+                {
+                    await _engine.ResumeAsync(row.Id).ConfigureAwait(false);
+                }
             }
-            else if (row.Protocol == DownloadProtocol.Media)
+            catch (Exception ex)
             {
-                _uiDispatcher(() => _navigator.ShowMediaDownloadDialog(row.Url));
-                return;
+                _notifications.ShowDownloadFailed(row.Filename, ex.Message);
             }
-            else
-            {
-                await _engine.ResumeAsync(row.Id).ConfigureAwait(false);
-            }
+        }
 
-            await LoadAsync().ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _notifications.ShowDownloadFailed(row.Filename, ex.Message);
-        }
+        await LoadAsync().ConfigureAwait(false);
     }
 
     [RelayCommand]
     private async Task PauseSelectedAsync()
     {
-        var row = SelectedDownload;
-        if (row is null)
+        var targets = GetActionTargetRows();
+        if (targets.Count == 0)
         {
             return;
         }
 
-        try
+        foreach (var row in targets)
         {
-            if (row.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+            try
             {
-                await _torrentEngine.PauseTorrentAsync(row.Id).ConfigureAwait(false);
+                if (row.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+                {
+                    await _torrentEngine.PauseTorrentAsync(row.Id).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _engine.PauseAsync(row.Id).ConfigureAwait(false);
+                }
             }
-            else
+            catch
             {
-                await _engine.PauseAsync(row.Id).ConfigureAwait(false);
+                // Keep UI responsive on transient pause failures.
             }
+        }
 
-            await LoadAsync().ConfigureAwait(false);
-        }
-        catch
-        {
-            // Keep UI responsive on transient pause failures.
-        }
+        await LoadAsync().ConfigureAwait(false);
     }
 
     [RelayCommand]
@@ -1227,53 +1334,65 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task DeleteSelectedCoreAsync(bool deleteFiles)
     {
-        var row = SelectedDownload;
-        if (row is null)
+        var targets = GetActionTargetRows();
+        if (targets.Count == 0)
         {
             return;
         }
 
-        var id = row.Id;
-        var isTorrent = row.Protocol == DownloadProtocol.Torrent;
-        _pendingDeletionIds.TryAdd(id, 0);
+        foreach (var row in targets)
+        {
+            _pendingDeletionIds.TryAdd(row.Id, 0);
+        }
 
-        // Immediately detach selection and remove row on UI thread so WPF DataGrid RowDetails
+        // Immediately detach selection and remove rows on UI thread so WPF DataGrid RowDetails
         // tears down cleanly without freezing while multi-GB files & sockets clean up in background.
         _uiDispatcher(() =>
         {
-            if (ReferenceEquals(SelectedDownload, row))
+            foreach (var row in targets)
             {
-                SelectedDownload = null;
+                if (ReferenceEquals(SelectedDownload, row))
+                {
+                    SelectedDownload = null;
+                }
+
+                FilteredDownloads.Remove(row);
+                AllDownloads.Remove(row);
             }
 
-            FilteredDownloads.Remove(row);
-            AllDownloads.Remove(row);
             UpdateFilterCounts();
+            NotifyRowCheckedChanged();
         });
 
-        try
+        var hadError = false;
+        foreach (var row in targets)
         {
-            if (isTorrent && _torrentEngine is not null)
+            try
             {
-                await _torrentEngine.StopAndRemoveTorrentAsync(id, deleteFiles: deleteFiles).ConfigureAwait(false);
-            }
-            else
-            {
-                await _engine.CancelAsync(id, deleteFiles: deleteFiles).ConfigureAwait(false);
-            }
+                if (row.Protocol == DownloadProtocol.Torrent && _torrentEngine is not null)
+                {
+                    await _torrentEngine.StopAndRemoveTorrentAsync(row.Id, deleteFiles: deleteFiles).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _engine.CancelAsync(row.Id, deleteFiles: deleteFiles).ConfigureAwait(false);
+                }
 
-            await _downloadRepository.DeleteAsync(id).ConfigureAwait(false);
+                await _downloadRepository.DeleteAsync(row.Id).ConfigureAwait(false);
+            }
+            catch
+            {
+                hadError = true;
+            }
+            finally
+            {
+                _pendingDeletionIds.TryRemove(row.Id, out _);
+            }
         }
-        catch
+
+        if (hadError)
         {
-            // Restore accurate list state from repository if cancel/delete encountered a transient error.
-            _pendingDeletionIds.TryRemove(id, out _);
             await LoadAsync().ConfigureAwait(false);
-            return;
-        }
-        finally
-        {
-            _pendingDeletionIds.TryRemove(id, out _);
         }
     }
 

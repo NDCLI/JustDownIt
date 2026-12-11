@@ -9,6 +9,7 @@ using JustDownIt.Core.Abstractions;
 using JustDownIt.Core.Automation;
 using JustDownIt.Core.Media;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Text;
 using JustDownIt.Desktop.Services;
 using JustDownIt.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -451,6 +452,56 @@ public sealed class AutoConvertDiagnosticsAndMediaUiTests : IDisposable
         // Test wildcard extension matching
         var extRes = await service.ResolveAsync("episode.mkv", new Uri("https://cdn.example.net/episode.mkv"), _tempDir);
         Assert.Equal("Video", extRes.CategoryName);
+    }
+
+    [Fact]
+    public void FilenameEncodingHelper_RepairsMojibakeRfc2047PercentAndPreservesValidUnicode()
+    {
+        // Classic UTF-8-as-Latin1 mojibake (Vietnamese, Japanese, Russian, Korean)
+        var viUtf8Bytes = Encoding.UTF8.GetBytes("Tài liệu Tiếng Việt.mp4");
+        var viMojibake = Encoding.Latin1.GetString(viUtf8Bytes);
+        Assert.Equal("Tài liệu Tiếng Việt.mp4", FilenameEncodingHelper.NormalizeFilename(viMojibake));
+
+        var jaMojibake = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("日本語のビデオ.mkv"));
+        Assert.Equal("日本語のビデオ.mkv", FilenameEncodingHelper.NormalizeFilename(jaMojibake));
+
+        var ruMojibake = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("Русский файл.zip"));
+        Assert.Equal("Русский файл.zip", FilenameEncodingHelper.NormalizeFilename(ruMojibake));
+
+        // RFC 2047 Base64 encoded word
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("Nhạc Việt 2026.mp3"));
+        Assert.Equal("Nhạc Việt 2026.mp3", FilenameEncodingHelper.NormalizeFilename($"=?UTF-8?B?{b64}?="));
+
+        // Percent-encoded UTF-8
+        Assert.Equal("Tiếng Việt.pdf", FilenameEncodingHelper.NormalizeFilename("Ti%E1%BA%BFng%20Vi%E1%BB%87t.pdf"));
+
+        // Already-valid Unicode & German Latin-1 must NEVER be corrupted
+        Assert.Equal("Über_Größe_日本語_Tiếng Việt.mkv", FilenameEncodingHelper.NormalizeFilename("Über_Größe_日本語_Tiếng Việt.mkv"));
+        Assert.Equal("Über.pdf", FilenameEncodingHelper.NormalizeFilename("Über.pdf"));
+
+        // DownloadRowViewModel automatically repairs legacy mojibake rows on display
+        var row = new DownloadRowViewModel(new DownloadItem { Id = "u1", Filename = viMojibake });
+        Assert.Equal("Tài liệu Tiếng Việt.mp4", row.Filename);
+    }
+
+    [Fact]
+    public void ThemeManagerService_ContrastForegroundAndUnicodeFallbackFont_AreAlwaysReadable()
+    {
+        // Dark Win98 navy (#000080) & Royal Blue (#2563EB) MUST get pure white foreground (never black!)
+        Assert.Equal(System.Windows.Media.Colors.White, ThemeManagerService.GetContrastForegroundColor(System.Windows.Media.Color.FromRgb(0x00, 0x00, 0x80)));
+        Assert.Equal(System.Windows.Media.Colors.White, ThemeManagerService.GetContrastForegroundColor(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)));
+
+        // Bright pastel yellow (#FDE047) MUST get dark text for contrast
+        var darkFg = ThemeManagerService.GetContrastForegroundColor(System.Windows.Media.Color.FromRgb(0xFD, 0xE0, 0x47));
+        Assert.NotEqual(System.Windows.Media.Colors.White, darkFg);
+
+        // Composite Unicode font family preserves primary font + CJK/Thai/Vietnamese/Emoji fallback chain
+        var ff = ThemeManagerService.BuildUnicodeFontFamily("Tahoma");
+        Assert.Contains("Tahoma", ff.Source, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Segoe UI", ff.Source, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Meiryo UI", ff.Source, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Malgun Gothic", ff.Source, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Leelawadee UI", ff.Source, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class InMemoryCategoryRuleRepo : ICategoryRuleRepository

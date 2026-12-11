@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using JustDownIt.Core.Models;
+using JustDownIt.Core.Text;
 using Wpf.Ui.Controls;
 
 namespace JustDownIt.Desktop.ViewModels;
@@ -17,6 +18,9 @@ public sealed partial class DownloadRowViewModel : ObservableObject
     }
 
     public string Id { get; }
+
+    [ObservableProperty]
+    private bool _isChecked;
 
     [ObservableProperty]
     private string _filename = string.Empty;
@@ -289,7 +293,7 @@ public sealed partial class DownloadRowViewModel : ObservableObject
     public void ApplyItem(DownloadItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        Filename = item.Filename;
+        Filename = FilenameEncodingHelper.NormalizeFilename(item.Filename);
         Url = item.Url;
         FinalPath = item.FinalPath;
         Category = item.Category;
@@ -315,7 +319,7 @@ public sealed partial class DownloadRowViewModel : ObservableObject
         var hadChunks = Chunks.Count > 0;
         var prevSummary = ChunksSummary;
 
-        Filename = snapshot.Filename;
+        Filename = FilenameEncodingHelper.NormalizeFilename(snapshot.Filename);
         Status = snapshot.Status;
         TotalBytes = snapshot.TotalBytes;
         DownloadedBytes = snapshot.DownloadedBytes;

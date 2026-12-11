@@ -12,7 +12,7 @@
     </a>
     <img src="https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge" alt=".NET 8.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D4?style=for-the-badge" alt="Windows 10/11" />
-    <img src="https://img.shields.io/badge/Package-Installer%20%7C%20Portable-0D9488?style=for-the-badge" alt="Installer or Portable" />
+    <img src="https://img.shields.io/badge/Package-Installer-0D9488?style=for-the-badge" alt="Installer" />
   </p>
   <p>
     <a href="#-tiếng-việt">🇻🇳 Tiếng Việt</a> •
